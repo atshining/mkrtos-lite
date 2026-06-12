@@ -1,0 +1,36 @@
+#pragma once
+
+#include <types.h>
+#include <util.h>
+
+typedef struct region_info
+{
+    umword_t start_addr; //!< 内存申请的开始地址
+    umword_t size;       //!< 实际申请的内存大小
+#if IS_ENABLED(CONFIG_MPU)
+    umword_t block_start_addr; //!< 块申请的开始地址
+    umword_t block_size;       //!< 保护的块大小
+    umword_t rbar;             //!< mpu保护寄存器信息
+    umword_t rasr;             //!< mpu保护寄存器信息
+    uint8_t region;            //!< 区域禁止信息
+#endif
+} region_info_t;
+
+#define MPU_PAGE_FAULT_SUPPORT CONFIG_MPU_PAGE_FAULT_SUPPORT
+#define MPU_PAGE_FAULT_REGIONS_NUM CONFIG_MPU_PAGE_FAULT_REGIONS_NUM
+
+typedef struct task_mem
+{
+    region_info_t pt_regions[CONFIG_REGION_NUM];                                    //!< mpu内存保护块
+    umword_t pt_regions_bit_map[ROUND_UP(CONFIG_REGION_NUM, sizeof(umword_t) * 8)]; //!< 位图，表示pt_regions的使用情况
+                                                                                    // mln_rbtree_t alloc_tree;                                         //!< 分配了那些内存
+#if IS_ENABLED(MPU_PAGE_FAULT_SUPPORT)
+    region_info_t *mem_pages_pt_regions[MPU_PAGE_FAULT_REGIONS_NUM]; //!< 用多少个regions模拟缺页
+#if MPU_PAGE_FAULT_REGIONS_NUM == 0
+#error "MPU_PAGE_FAULT_REGIONS_NUM not is 0."
+#endif
+    uint8_t pt_regions_sel; //!< 用于确定下次选用那个region进行映射
+#endif
+} task_mem_t;
+
+void task_mem_init(task_mem_t *mem);

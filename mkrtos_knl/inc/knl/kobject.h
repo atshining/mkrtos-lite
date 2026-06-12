@@ -1,0 +1,79 @@
+#pragma once
+
+#include <assert.h>
+#include <slist.h>
+#include <spinlock.h>
+#include <types.h>
+#include <util.h>
+#include <ref.h>
+
+struct kobject;
+typedef struct kobject kobject_t;
+
+typedef void (*kobj_release_t)(kobject_t *kobj);
+
+#define KOBJ_NAME_SIZE 4
+
+/**
+ * @brief 对象的类型
+ *
+ */
+enum knl_obj_type
+{
+    BASE_KOBJ_TYPE,
+    THREAD_KOBJ_TYPE,
+    TASK_KOBJ_TYPE,
+    KNL_OBJ_TYPE_MAX,
+};
+/**
+ * @brief 以下信息用于调试
+ *
+ */
+typedef struct kobj_dbg
+{
+    char name[KOBJ_NAME_SIZE]; //!< 对象名字
+} kobj_dbg_t;
+
+/**
+ * @brief 内核对象
+ *
+ */
+typedef struct kobject
+{
+    spinlock_t lock; //!< 锁对象
+    kobj_dbg_t dbg;  //!< 调试用对象
+    slist_head_t node;   //!< 链表节点
+    slist_head_t task_node; //!< 线程链表节点
+    ref_counter_t inc;
+    kobj_release_t release; //!< 释放函数
+    enum knl_obj_type kobj_type; //!< 当前对象类型
+} kobject_t;
+
+void kobject_set_name(kobject_t *kobj, const char *name);
+char *kobject_get_name(kobject_t *kobj);
+void kobject_invalidate(kobject_t *kobj);
+bool_t kobject_put(kobject_t *kobj);
+static inline void kobject_init(kobject_t *kobj, enum knl_obj_type type)
+{
+    spinlock_init(&kobj->lock);
+    ref_counter_init(&kobj->inc);
+    kobj->release = NULL;
+    slist_init(&kobj->node);
+    slist_init(&kobj->task_node);
+    kobj->kobj_type = type;
+    kobj->dbg.name[0] = '\0';
+}
+
+static inline mword_t kobject_lock(kobject_t *kobj)
+{
+    return spinlock_lock(&kobj->lock);
+}
+static inline void kobject_unlock(kobject_t *kobj, mword_t key)
+{
+    spinlock_unlock(&kobj->lock, key);
+}
+
+
+void kobject_list_init(void);
+void kobject_list_add(kobject_t *kobj);
+void kobject_list_remove(kobject_t *kobj);
