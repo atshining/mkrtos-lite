@@ -45,10 +45,12 @@ static void mem_merge(mem_t *_this, struct mem_heap *mem)
         t_mem = prev_mem;
         prev_mem = t_mem->prev;
     }
-    // if (t_mem < _this->l_heap || _this->l_heap->used == 1)
-    // {
-    //     _this->l_heap = t_mem;
-    // }
+    /* 合并后更新 l_heap，防止其指向已被吸收的块 */
+    if (!_this->l_heap || _this->l_heap->used ||
+        (ptr_t)t_mem <= (ptr_t)_this->l_heap)
+    {
+        _this->l_heap = t_mem;
+    }
 
     while (t_mem && t_mem != _this->heap_end && t_mem->used == 0)
     {
@@ -68,7 +70,7 @@ static void mem_merge(mem_t *_this, struct mem_heap *mem)
         {
             break;
         }
-        t_mem = t_mem->next;
+        /* 不移动 t_mem，继续用合并后的块检查是否还能与下一个合并 */
     }
 }
 /**
@@ -168,30 +170,55 @@ again_alloc:
     }
     else
     {
-        void *split_addr = mem_split(_this, mem, (ptr_t)align_ptr - (ptr_t)mem);
-        if (split_addr == NULL)
+        ptr_t prefix_size = (ptr_t)align_ptr - (ptr_t)mem;
+
+        /*
+         * 前缀够大时可以分裂为独立块:
+         *   [left:free] [right:used, 对齐, 返回给用户]
+         */
+        if (prefix_size >= MEM_HEAP_STRUCT_SIZE)
         {
-            *(((size_t *)(align_ptr)) - 1) = (size_t)mem;
-            return align_ptr;
+            void *split_addr = mem_split(_this, mem, prefix_size);
+            if (split_addr == NULL)
+            {
+                mem_free(_this, mem);
+                alloc_size += MEM_HEAP_STRUCT_SIZE;
+                goto again_alloc;
+            }
+            mem_free(_this, mem);
+            if (((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size < size)
+            {
+                alloc_size += size - ((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size;
+                mem_free(_this, split_addr);
+                goto again_alloc;
+            }
+            return split_addr;
         }
-        mem_free(_this, mem);
-        if (((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size < size)
-        {
-            alloc_size += size - ((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size;
-            mem_free(_this, split_addr);
-            goto again_alloc;
-        }
-        return split_addr;
+
+        /*
+         * 前缀太小无法分裂 (prefix_size < MEM_HEAP_STRUCT_SIZE)。
+         * 通过在对齐地址前 sizeof(size_t) 字节处隐藏原始指针来记录块起始地址。
+         *
+         * 安全性: mem_alloc 保证返回 4 字节对齐的地址，非零 prefix_size
+         * 最小为 4 = sizeof(size_t)，因此 align_ptr - sizeof(size_t) >= mem
+         * 始终成立，不存在越界写。
+         */
+        *(((size_t *)(align_ptr)) - 1) = (size_t)mem;
+        return align_ptr;
     }
-    return NULL;
 }
 /**
  * @brief 释放申请的对齐内存
+ *
+ * mem_alloc_align 可能采用两种方式分配:
+ * 1. 通过 mem_split 分裂: 块头就在 f_mem - MEM_HEAP_STRUCT_SIZE 处
+ * 2. 通过隐藏指针: 块头在对齐地址之前，需要从 f_mem 前的隐藏字段读取
+ *
+ * 先按方式 1 查找，失败则按方式 2 恢复原始指针再释放。
  */
 void mem_free_align(mem_t *_this, void *f_mem)
 {
     struct mem_heap *mem;
-    umword_t *real_mem;
 
     umword_t status = spinlock_lock(&_this->lock);
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
@@ -206,7 +233,8 @@ void mem_free_align(mem_t *_this, void *f_mem)
 
     if (mem == _this->heap_end)
     {
-        real_mem = (umword_t *)(*(((umword_t *)(f_mem)) - 1));
+        /* 未直接找到块头，通过隐藏指针恢复原始地址再释放 */
+        void *real_mem = (void *)(*(((size_t *)(f_mem)) - 1));
         mem_free(_this, real_mem);
         return;
     }
@@ -244,6 +272,8 @@ void *mem_alloc(mem_t *_this, uint32_t size)
                 mem->next->prev = mem_temp;
                 mem->next = mem_temp;
 
+                _this->l_heap = mem_temp; /* 下次分配从剩余空闲块开始 */
+
                 memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
                 spinlock_set(&_this->lock, status);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
@@ -251,6 +281,7 @@ void *mem_alloc(mem_t *_this, uint32_t size)
             else
             {
                 mem->used = 1;
+                _this->l_heap = mem->next; /* 下次分配从下一个块开始 */
                 memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
                 spinlock_set(&_this->lock, status);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
@@ -268,8 +299,11 @@ int mem_heap_add(mem_t *_this, void *mem, uint32_t size)
     {
         return -1;
     }
-    mem = (void *)(ALIGN((ptr_t)mem, 4));
-    size -= 4;
+    {
+        ptr_t original_mem = (ptr_t)mem;
+        mem = (void *)ALIGN(original_mem, 4);
+        size -= (ptr_t)mem - original_mem; /* 减去对齐损失的实际字节 */
+    }
 
     printk("total mem size:%d.\n", size);
 
@@ -290,6 +324,7 @@ int mem_heap_add(mem_t *_this, void *mem, uint32_t size)
         _this->heap_end->prev = _this->heap_start;
         _this->heap_end->next = NULL;
         _this->heap_end->used = 1;
+        _this->heap_end->size = 0;
         _this->heap_end->magic = MAGIC_NUM;
         _this->heap_end->name[0] = '\0';
     }
@@ -329,6 +364,10 @@ size_t mem_get_free_size(mem_t *_this)
 }
 /**
  * 获取内存中空余的块
+ *
+ * @note 此函数返回后锁已释放，调用者拿到的 *ret_addr 可能在
+ *       使用前被其他线程分配走（TOCTOU 竞争）。调用者需自行
+ *       处理此竞争条件。
  */
 struct mem_heap *mem_get_free(mem_t *_this, struct mem_heap *next,
                               int hope_size, uint32_t *ret_addr)
