@@ -13,25 +13,9 @@
 #include <types.h>
 #include <arch.h>
 #include <boot_info.h>
-#define PAGE_SIZE 512
-
-#define LOG_INTR_NO 37 // USART1_IRQn
-
-/// @brief 线程信息
-typedef struct
-{
-    umword_t rg0[4]; //!< r0-r3
-    umword_t r12;
-    umword_t lr;
-    umword_t pc;
-    umword_t xpsr;
-} pf_s_t;
-typedef struct pf
-{
-    umword_t regs[8]; //!< r4-r11
-    pf_s_t pf_s;
-} pf_t;
-
+#include <asm/regs.h>
+#include <asm/irq.h>
+#include <asm/context.h>
 
 
 #define flush_all_tlb()
@@ -40,26 +24,6 @@ typedef struct pf
 #define _isb(inx) asm volatile("isb" : : : "memory")
 #define PAGE_SHIFT CONFIG_PAGE_SHIFT
 #define cpu_sleep() asm volatile("wfi" : : : "memory")
-#define read_reg(addr) (*((volatile umword_t *)(addr)))
-#define write_reg(addr, data)                    \
-    do                                           \
-    {                                            \
-        (*((volatile umword_t *)(addr))) = data; \
-    } while (0)
-
-//! 读取系统寄存器
-#define read_sysreg(reg) ({      \
-    umword_t _val;               \
-    asm volatile("mrs %0, " #reg \
-                 : "=r"(_val));  \
-    _val;                        \
-})
-
-//! 写入系统寄存器
-#define write_sysreg(val, reg) ({                         \
-    umword_t _val = (umword_t)val;                        \
-    __asm__ __volatile__("msr " #reg ", %0" ::"r"(_val)); \
-})
 
 #define is_run_knl()           \
     ({                         \
@@ -72,8 +36,6 @@ typedef struct pf
         ((ret & 0x4) ? 0 : 1); \
     })
 
-void arch_to_sche(void);
-
 static inline umword_t arch_get_sp(void)
 {
     umword_t ret;
@@ -84,19 +46,11 @@ static inline umword_t arch_get_sp(void)
         :);
     return ret;
 }
-static inline umword_t arch_get_isr_no(void)
+
+__attribute__((always_inline)) static __inline uint32_t cmb_get_lr(void)
 {
-    umword_t num;
-    __asm__ __volatile__(
-        "mrs %0,IPSR"
-        : "=r"(num)
-        :
-        :);
-    return num;
-}
-__attribute__( (always_inline) ) static __inline uint32_t cmb_get_lr(void) {
     uint32_t result;
-    __asm volatile ("mov %0, lr" : "=r" (result) );
+    __asm volatile("mov %0, lr" : "=r"(result));
     return (result);
 }
 static inline void arch_set_knl_sp(umword_t sp)
@@ -126,16 +80,7 @@ static inline int arch_get_current_cpu_id(void)
 {
     return 0;
 }
-#define sti()                     \
-    do                            \
-    {                             \
-        write_sysreg(0, PRIMASK); \
-    } while (0)
-#define cli()                     \
-    do                            \
-    {                             \
-        write_sysreg(1, PRIMASK); \
-    } while (0)
+
 
 static inline __attribute__((optimize(0))) void preemption(void)
 {
@@ -158,3 +103,6 @@ boot_info_t *arch_get_boot_info(void);
 umword_t sys_tick_cnt_get(void);
 
 uint32_t arch_get_sys_clk(void);
+
+extern void *_sstack;
+extern void *_estack;

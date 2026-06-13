@@ -109,7 +109,7 @@ void irq_disable(int inx)
  */
 __USED void entry_handler(void)
 {
-    umword_t isr_no = arch_get_isr_no();
+    umword_t isr_no = arch_get_irq_hard_num();
 
     isr_no -= CONFIG_USER_ISR_START_NO; //!< 系统用的irq偏移
     if (isr_no >= CONFIG_IRQ_REG_TAB_SIZE)

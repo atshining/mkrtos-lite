@@ -2,11 +2,16 @@
 
 #include <types.h>
 
+#define THREAD_KNL_STACK_SIZE 1024
+
+#define REG0_ADDR 0xE000ED22
+#define REG1_ADDR 0xE000ED04
+
 typedef struct sp_info
 {
-    void *user_sp;   //!< 用户态的sp
-    void *knl_sp;    //!< 内核sp
-    mword_t sp_type; //!< 使用的栈类型
+    void *user_sp;    //!< 用户态的sp
+    void *knl_sp;     //!< 内核sp
+    mword_t ctrl_reg; //!< 使用的栈类型
 } sp_info_t;
 
 #define SC_REG0 8
@@ -27,8 +32,33 @@ typedef struct sp_info
 #define SC_XPSR 15
 #define SC_MAX (16)
 
-typedef struct entry_frame
+typedef struct entry_frame_regs
 {
     umword_t regs[SC_MAX];
+} entry_frame_regs_t;
+
+/**
+ * 硬件压栈的内容
+ */
+typedef struct
+{
+    umword_t rg0[4]; //!< r0-r3
+    umword_t r12;
+    umword_t lr;
+    umword_t pc;
+    umword_t xpsr;
+} entry_frame_hard_t;
+/**
+ * 系统调用的栈内容
+ */
+typedef struct entry_frame
+{
+    umword_t regs[8]; //!< r4-r11
+    entry_frame_hard_t ef_hard;
 } entry_frame_t;
 
+struct thread;
+typedef struct thread thread_t;
+
+void thread_sche_arch(void);
+void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0);

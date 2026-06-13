@@ -17,22 +17,18 @@
 #include <asm/mpu.h>
 #include <boot_info.h>
 #include <cm_backtrace.h>
+#include <asm/thread_arch.h>
+#include <asm/regs.h>
 
 #define HARDWARE_VERSION "V1.0.0"
 #define SOFTWARE_VERSION "V0.1.0"
 
 __ALIGN__(8)
-static uint8_t thread_knl_stack[1024] = {0};
+static uint8_t thread_knl_stack[THREAD_KNL_STACK_SIZE] = {0};
+void *_sstack = thread_knl_stack;
 void *_estack = thread_knl_stack + sizeof(thread_knl_stack);
 static boot_info_t boot_info; //!< 启动信息
-#define REG0_ADDR 0xE000ED22
-#define REG1_ADDR 0xE000ED04
 
-void arch_to_sche(void)
-{
-    // 开启pensv中断
-    write_reg(REG1_ADDR, 0x10000000);
-}
 void sys_startup(void)
 {
     // 设置 systick 与 pendsv优先级为最低

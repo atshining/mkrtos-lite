@@ -12,7 +12,7 @@ void kobject_list_init(void)
 }
 void kobject_release_dec_and_check(kobject_t *kobj)
 {
-    if (ref_counter_val(&kobj->inc) == 0)
+    if (ref_counter_dec(&kobj->inc) == 1)
     {
         if (kobj->release)
         {

@@ -2,30 +2,46 @@
 
 #include <types.h>
 #include <mm_chain.h>
-
-static mem_t kmem;
+#include <boot_info.h>
+#include <arch.h>
+#include <auto_call.h>
+static mem_t mem_manage[MEM_NODES_NUM];
 
 void kmem_init(void)
 {
-    mem_init(&kmem);
-    // mem_heap_add(&kmem, (void *)KERNEL_HEAP_START, KERNEL_HEAP_SIZE);
-    // TODO: 这块内存应该由bootloader分配
+    boot_info_t *info;
+
+    info = arch_get_boot_info();
+    for (int i = 0; i < info->mem.mem_num; i++)
+    {
+        mem_init(&mem_manage[i]);
+        if ((addr_t)_ebss >= info->mem.mem_list[i].addr && (addr_t)_ebss < info->mem.mem_list[i].addr + info->mem.mem_list[i].size)
+        {
+            /*该内存与系统共用，需要吧系统用到的内存扣掉*/
+            mem_heap_add(&mem_manage[i], (void *)_ebss, info->mem.mem_list[i].size - ((umword_t)_ebss - (umword_t)_sdata));
+        }
+        else
+        {
+            mem_heap_add(&mem_manage[i], (void *)info->mem.mem_list[i].addr, info->mem.mem_list[i].size);
+        }
+    }
 }
+INIT_MEM(kmem_init);
 
 void *kmem_alloc(size_t size)
 {
-    return mem_alloc(&kmem, size);
+    return mem_alloc(&mem_manage[0], size);
 }
 void kmem_free(void *mem)
 {
-    mem_free(&kmem, mem);
+    mem_free(&mem_manage[0], mem);
 }
 
 void *kmem_alloc_align(size_t size, size_t align)
 {
-    return mem_alloc_align(&kmem, size, align);
+    return mem_alloc_align(&mem_manage[0], size, align);
 }
 void kmem_free_align(void *mem)
 {
-    mem_free_align(&kmem, mem);
+    mem_free_align(&mem_manage[0], mem);
 }

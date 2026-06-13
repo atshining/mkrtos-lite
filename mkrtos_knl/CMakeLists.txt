@@ -19,6 +19,7 @@ include_directories(
     ${CMAKE_CURRENT_LIST_DIR}/inc/knl/
     ${CMAKE_CURRENT_LIST_DIR}/inc/lib/
     ${CMAKE_CURRENT_LIST_DIR}/arch/inc
+    ${CMAKE_CURRENT_LIST_DIR}/test
     ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/inc
     
 )

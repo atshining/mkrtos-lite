@@ -34,14 +34,15 @@ typedef struct flash_layer_list
     flash_layer_t flash_layer_list[FLASH_LAYER_NUM];
     int flash_layer_num;
 } flash_layer_list_t;
+
 #define BOOTSTARP_LAYER_0 0
 #define DTBO_LAYER_1 1
 #define KNL_LAYER_2 2
 #define BOOTFS_LAYER_3 3
+
 typedef struct boot_info
 {
     mem_list_t mem;
     flash_list_t flash;
     flash_layer_list_t flash_layer;
 } boot_info_t;
-

@@ -35,6 +35,11 @@ config SYS_SCHE_HZ
     help
         Set the time slice size of the system.
 
+config PRIO_MAX
+    int "The maximum priority of the system."
+    default 32
+    help
+        The maximum priority of the system.
 
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."

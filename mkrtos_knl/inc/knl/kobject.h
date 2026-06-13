@@ -54,6 +54,7 @@ static inline void kobject_ref_inc(kobject_t *kobj)
 {
     ref_counter_inc(&kobj->inc);
 }
+void kobject_release_dec_and_check(kobject_t *kobj);
 
 void kobject_set_name(kobject_t *kobj, const char *name);
 char *kobject_get_name(kobject_t *kobj);

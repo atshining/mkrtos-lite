@@ -21,11 +21,7 @@ void scheduler_reset(void)
 {
     scheduler_t *sched = scheduler_get_current();
 
-    sched->sched_reset = 0;
-    sched->cur_sche = NULL;
-#if SCHEDULER_DEBUG
-    printk("%s set to null\n", __func__);
-#endif
+    sched->next_sche = NULL;
 }
 
 scheduler_t *scheduler_get_current(void)
@@ -38,52 +34,69 @@ scheduler_t *scheduler_get_cpu(int inx)
 }
 void scheduler_init(void)
 {
+    scheduler_t *sched;
+
     for (int j = 0; j < CONFIG_CPU; j++)
     {
+        sched = scheduler_get_cpu(j);
+        sched->cur_sche = NULL;
+        sched->next_sche = NULL;
+        sched->max_prio = -1;
         for (int i = 0; i < PRIO_MAX; i++)
         {
-            slist_init(&(scheduler_get_cpu(j)->prio_list[i]));
+            slist_init(&(sched->prio_list[i]));
         }
+        spinlock_init(&(sched->lock));
     }
 }
 INIT_KOBJ(scheduler_init);
+
+static mword_t scheduler_lock(scheduler_t *sched)
+{
+    return spinlock_lock(&sched->lock);
+}
+
+static void scheduler_unlock(scheduler_t *sched, mword_t status)
+{
+    spinlock_set(&sched->lock, status);
+}
+
 bool_t scheduler_add(sched_t *node)
 {
-    return scheduler_add_to_cpu(node, arch_get_current_cpu_id());
-}
-bool_t scheduler_add_to_cpu(sched_t *node, int cpu)
-{
+    int cpu = arch_get_current_cpu_id();
     int ret = 0;
     thread_t *node_th = container_of(node, thread_t, sche);
 
-    assert(cpulock_get_status());
+    mword_t status;
+    status = scheduler_lock(scheduler_get_cpu(cpu));
 
     assert(node_th->magic == THREAD_MAGIC);
-
     scheduler_t *sched = scheduler_get_cpu(cpu);
     assert(node->prio >= 0);
     assert(node->prio < PRIO_MAX);
 
     if (node->prio > sched->max_prio)
     {
+        /** 更新最大优先级和当前调度节点 */
         sched->max_prio = node->prio;
-        sched->cur_sche = NULL;
-#if SCHEDULER_DEBUG
-        printk("%s set to null\n", __func__);
-#endif
+        sched->next_sche = NULL;
         ret = 1;
     }
 
     MK_SET_BIT(sched->bitmap[node->prio / PRIO_MAX], node->prio % PRIO_MAX);
 
     slist_add(&(sched->prio_list[node->prio]), &node->node);
+    scheduler_unlock(scheduler_get_cpu(cpu), status);
     return ret;
 }
+
 void scheduler_del(sched_t *node)
 {
     scheduler_t *sched = scheduler_get_current();
     thread_t *th = container_of(node, thread_t, sche);
+    mword_t status;
 
+    status = scheduler_lock(sched);
     assert(cpulock_get_status());
     assert(thread_get_status(th) == THREAD_SUSPEND);
     assert(node->prio >= 0);
@@ -104,26 +117,29 @@ void scheduler_del(sched_t *node)
                 break;
             }
         }
-        sched->cur_sche = NULL;
-#if SCHEDULER_DEBUG
-        printk("%s set to null\n", __func__);
-#endif
+        sched->next_sche = NULL;
     }
+    scheduler_unlock(sched, status);
 }
-sched_t *scheduler_next_cpu(int cpu)
+
+sched_t *scheduler_next(void)
 {
+    int cpu = arch_get_current_cpu_id();
     scheduler_t *sche = scheduler_get_cpu(cpu);
     sched_t *next_sch = NULL;
     slist_head_t *next = NULL;
+    mword_t status;
+
     assert(cpulock_get_status());
 
-    if (sche->cur_sche == NULL || slist_is_empty(&sche->cur_sche->node))
+    status = scheduler_lock(sche);
+    if (sche->next_sche == NULL || slist_is_empty(&sche->next_sche->node))
     {
         next = slist_first(&sche->prio_list[sche->max_prio]);
     }
     else
     {
-        next = sche->cur_sche->node.next;
+        next = sche->next_sche->node.next;
         if (next == &(sche->prio_list[sche->max_prio]))
         {
             next = slist_first(&sche->prio_list[sche->max_prio]);
@@ -131,15 +147,7 @@ sched_t *scheduler_next_cpu(int cpu)
     }
     next_sch = container_of(next, sched_t, node);
     assert(next_sch->prio < PRIO_MAX);
-    sche->cur_sche = next_sch;
+    sche->next_sche = next_sch;
+    scheduler_unlock(sche, status);
     return next_sch;
-}
-sched_t *scheduler_next(void)
-{
-    return scheduler_next_cpu(arch_get_current_cpu_id());
-}
-
-void sched_tail(void)
-{
-    sti();
 }

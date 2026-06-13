@@ -15,12 +15,14 @@
  * @brief 声明外部测试套件
  */
 extern test_suite_t chardev_test_suite;
+extern test_suite_t thread_test_suite;
 
 /**
  * @brief 已注册的测试套件列表
  */
 static test_suite_t *test_suites[] = {
     &chardev_test_suite,
+    &thread_test_suite,
 };
 
 /**
@@ -78,9 +80,7 @@ void run_all_tests(void)
 /**
  * @brief 在 INIT_STAGE2 阶段运行测试
  */
-static void test_init(void)
+void test_init(void)
 {
     run_all_tests();
 }
-
-INIT_STAGE2(test_init);

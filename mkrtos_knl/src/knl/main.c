@@ -1,7 +1,8 @@
 
 #include <auto_call.h>
 #include <printk.h>
-
+#include <task_knl.h>
+#include <test.h>
 static void print_mkrtos_info(void)
 {
     static const char *start_info[] = {
@@ -23,8 +24,14 @@ static void print_mkrtos_info(void)
 
 void start_kernel(void *boot_info)
 {
+    cli();
+    arch_set_boot_info(boot_info);
     sys_auto_call_init();
     printk("mkrtos init done..\n");
     printk("mkrtos running..\n");
     print_mkrtos_info();
+    knl_task_init();
+    while (1)
+    {
+    }
 }
