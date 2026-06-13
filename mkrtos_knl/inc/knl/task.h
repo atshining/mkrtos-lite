@@ -28,4 +28,19 @@ typedef struct task
     pid_t pid;                //!< 进程ID
 } task_t;
 
+static inline char *task_get_name(task_t *task)
+{
+    return kobject_get_name(&task->kobj);
+}
+
 void task_attach_thread(task_t *task, thread_t *th);
+static inline char *task_get_current_name(void)
+{
+    return kobject_get_name(&thread_get_current()->kobj);
+}
+static inline task_t *task_get_current(void)
+{
+    return thread_get_current()->tk;
+}
+
+task_t *task_create(void);

@@ -10,9 +10,11 @@
  */
 #include <types.h>
 #include <app.h>
-#include <errno.h>
+#include <err.h>
 #include <appfs_tiny.h>
 #include <printk.h>
+#include <task.h>
+#include <kmem.h>
 
 #define APP_MAGIC "MKRTOS."
 
@@ -36,11 +38,10 @@ app_info_t *app_info_get(void *addr)
     }
     return app;
 }
-#include <kmem.h>
 #define INIT_APP_NAME "init"
 static int app_mem_init(app_info_t *app, task_t *tk)
 {
-    void *ram = kmem_alloc_align(app->i.ram_size, );
+    void *ram = kmem_alloc_align(app->i.ram_size, 0 /*TODO:*/);
     if (!ram)
     {
         printk("Failed to request process memory.\n");
@@ -62,7 +63,7 @@ int app_lunch(const char *name)
         printk("app %s not found\n", name);
         return -ENOENT;
     }
-    app = app_info_get(addr);
+    app = app_info_get((void *)ret_addr);
     if (!app)
     {
         printk("app %s is not valid\n", name);
@@ -70,7 +71,7 @@ int app_lunch(const char *name)
     }
     printk("Launching app: %s, text: %p\n", name, (void *)ret_addr);
 
-    tk = task_create(name);
+    tk = task_create();
     if (!tk)
     {
         printk("failed to create task for app %s\n", name);

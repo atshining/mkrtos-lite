@@ -3,8 +3,11 @@
 #include <slist.h>
 #include <kobject.h>
 #include <task.h>
+#include <string.h>
+#include <kmem.h>
 
 static pid_m_t pid_manager;
+
 void pid_m_init(pid_m_t *pid_m)
 {
     memset(pid_m, 0, sizeof(pid_m_t));
@@ -21,11 +24,11 @@ pid_t pid_m_alloc(pid_m_t *pid_m, task_t *tk)
             MK_SET_BIT(pid_m->bit_map[i / (sizeof(umword_t) * 8)], i % (sizeof(umword_t) * 8));
             tk->pid = i;
             pid_m->tks[i] = tk;
-            spinlock_unlock(&pid_m->lock, status);
+            spinlock_set(&pid_m->lock, status);
             return i;
         }
     }
-    spinlock_unlock(&pid_m->lock, status);
+    spinlock_set(&pid_m->lock, status);
     return -1;
 }
 void pid_m_free(pid_m_t *pid_m, pid_t pid)
@@ -38,7 +41,7 @@ void pid_m_free(pid_m_t *pid_m, pid_t pid)
     status = spinlock_lock(&pid_m->lock);
     MK_CLR_BIT(pid_m->bit_map[pid / (sizeof(umword_t) * 8)], pid % (sizeof(umword_t) * 8));
     pid_m->tks[pid] = NULL;
-    spinlock_unlock(&pid_m->lock, status);
+    spinlock_set(&pid_m->lock, status);
 }
 
 static void task_release(kobject_t *kobj)
@@ -65,7 +68,8 @@ void task_attach_thread(task_t *task, thread_t *th)
     mword_t status;
 
     status = kobject_lock(&task->kobj);
-    ref_counter_inc(&task->kobj);
+    kobject_ref_inc(&task->kobj);
+    th->tk = task;
     slist_add_append(&task->thread_list, &th->kobj.task_node);
     kobject_unlock(&task->kobj, status);
 }

@@ -1,6 +1,4 @@
 
-#pragma once
-
 #include <types.h>
 #include <scheduler.h>
 #include <ref.h>
@@ -9,6 +7,7 @@
 #include <string.h>
 #include <thread.h>
 #include <task.h>
+#include <scheduler.h>
 
 void thread_init(thread_t *th)
 {
@@ -42,5 +41,11 @@ thread_t *thread_create_attach(task_t *tk)
     }
     return th;
 }
+thread_t *thread_get_current(void)
+{
+    scheduler_t *sc;
 
+    sc = scheduler_get_current();
 
+    return container_of(sc->cur_sche, thread_t, sche);
+}

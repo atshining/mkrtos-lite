@@ -4,12 +4,12 @@
  *  Created on: ATShining
  *      Author: Administrator
  */
-#include "types.h"
-#include "mpu.h"
-#include <mk_sys.h>
-#include <mpu_armv7.h>
-#include "thread.h"
-#include "task.h"
+#include <types.h>
+#include <asm/mpu.h>
+#include <asm/sys.h>
+#include <asm/mpu_armv7.h>
+#include <thread.h>
+#include <task.h>
 #if CONFIG_MPU
 static volatile umword_t *MPUCR = (umword_t *)0xE000ED94;
 
@@ -25,9 +25,9 @@ void mpu_enable(void)
 {
     ARM_MPU_Enable(4);
 }
-void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t regions_bits)
+void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
 {
-    region->rbar = ARM_MPU_RBAR(region->region_inx, addr);
+    region->rbar = ARM_MPU_RBAR(region_inx, addr);
     region->rasr = ARM_MPU_RASR(0, attrs, 0UL, 0UL,
                                 1UL, 1UL, regions_bits, ffs(size) - 1);
 }
@@ -43,31 +43,36 @@ void mpu_region_clr(int inx)
 }
 void mpu_switch_to_task(struct task *tk)
 {
-    mpu_disable();
-    for (int i = 0; i < CONFIG_REGION_NUM; i++)
-    {
-        region_info_t *ri = &tk->mm_space->mem_vma.pt_regions[i];
-        if (ri->region_inx >= 0)
-        {
-            if (ri->rbar == 0 && ri->rasr == 0)
-            {
-                ARM_MPU_ClrRegion(i);
-            }
-            else
-            {
-                ARM_MPU_SetRegionEx(ri->region_inx, ri->rbar, ri->rasr);
-            }
-        }
-        else
-        {
-            ARM_MPU_ClrRegion(i);
-        }
-    }
-    mpu_enable();
+    // task_mem_t *tk_mem;
+
+    // tk_mem = &tk->mem;
+    // mpu_disable();
+    // for (int i = 0; i < CONFIG_REGION_NUM; i++)
+    // {
+    //     region_info_t *ri = &tk->mm_space->mem_vma.pt_regions[i];
+
+    //     if (ri->region_inx >= 0)
+    //     {
+    //         if (ri->rbar == 0 && ri->rasr == 0)
+    //         {
+    //             ARM_MPU_ClrRegion(i);
+    //         }
+    //         else
+    //         {
+    //             ARM_MPU_SetRegionEx(ri->region_inx, ri->rbar, ri->rasr);
+    //         }
+    //     }
+    //     else
+    //     {
+    //         ARM_MPU_ClrRegion(i);
+    //     }
+    // }
+    // mpu_enable();
+    // TODO:
 }
 void mpu_switch_to(void)
 {
-    struct task *tk = thread_get_current_task();
+    struct task *tk = task_get_current();
 
     mpu_switch_to_task(tk);
 }

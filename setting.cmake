@@ -36,15 +36,12 @@ set(CMAKE_AR "${CROSS_COMPILE}ar" CACHE PATH "" FORCE)
 endif()
 
 set(PROJECT_BINARY_DIR ${CMAKE_SOURCE_DIR}/build)
-
+include(mkrtos_cmake/top.cmake)
 if (${CONFIG_ARCH} STREQUAL "cortex-m3" OR 
     ${CONFIG_ARCH} STREQUAL "cortex-m4" OR 
     ${CONFIG_ARCH} STREQUAL "cortex-m33"
     )
     include(armv7_8.cmake)
-elseif(${CONFIG_ARCH} STREQUAL "aarch64" )
-    include(aarch64.cmake)
-    link_directories(${CMAKE_SOURCE_DIR}/build/libc/output/lib)
 endif()
 
 

@@ -869,12 +869,13 @@ int xatof(			  /* 0:Failed, 1:Successful */
 
 #endif /* XF_USE_INPUT */
 
-#include "init.h"
-#include "uart/uart.h"
+#include <auto_call.h>
+// #include <uart/uart.h>
 
 static void xprintf_putc(int c)
 {
-	uart_putc(uart_get_global(), c);
+	// uart_putc(uart_get_global(), c);
+	/*TODO:*/
 }
 static void init_xprintf(void)
 {

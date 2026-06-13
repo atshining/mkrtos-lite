@@ -49,6 +49,12 @@ typedef struct kobject
     enum knl_obj_type kobj_type; //!< 当前对象类型
 } kobject_t;
 
+
+static inline void kobject_ref_inc(kobject_t *kobj)
+{
+    ref_counter_inc(&kobj->inc);
+}
+
 void kobject_set_name(kobject_t *kobj, const char *name);
 char *kobject_get_name(kobject_t *kobj);
 void kobject_invalidate(kobject_t *kobj);
@@ -68,9 +74,9 @@ static inline mword_t kobject_lock(kobject_t *kobj)
 {
     return spinlock_lock(&kobj->lock);
 }
-static inline void kobject_unlock(kobject_t *kobj, mword_t key)
+static inline void kobject_unlock(kobject_t *kobj, mword_t status)
 {
-    spinlock_unlock(&kobj->lock, key);
+    spinlock_set(&kobj->lock, status);
 }
 
 

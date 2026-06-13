@@ -3,6 +3,27 @@
 #include <types.h>
 #include <util.h>
 
+
+enum vpage_prot_attrs
+{
+    VPAGE_PROT_RO = 1, //!< 只读
+    VPAGE_PROT_WO = 0x2,
+    VPAGE_PROT_RW = VPAGE_PROT_RO | VPAGE_PROT_WO, //!< 读写
+    VPAGE_PROT_X = 0x4,
+    VPAGE_PROT_RWX = (VPAGE_PROT_RO | VPAGE_PROT_RW | VPAGE_PROT_X), //!< 读写执行
+    VPAGE_PROT_N_ACCESS_FLAG = 0x08,                                 //!< 访问是否缺页，设置代表缺页
+
+    VPAGE_PROT_UNCACHE = 0x10, //!< 不使用缓存
+    VPAGE_PROT_IN_KNL = 0x20,  //!< 内核中使用
+};
+
+enum region_rights
+{
+    REGION_PRIV = 1,
+    REGION_RO = 2,
+    REGION_RWX = 3,
+};
+
 typedef struct region_info
 {
     umword_t start_addr; //!< 内存申请的开始地址

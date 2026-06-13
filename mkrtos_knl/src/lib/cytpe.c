@@ -1,5 +1,5 @@
 
-#include "ctype.h"
+#include <ctype.h>
 
 int isupper(int ch)
 {

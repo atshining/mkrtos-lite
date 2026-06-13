@@ -1,6 +1,6 @@
 
 #include <auto_call.h>
-
+#include <printk.h>
 
 static void print_mkrtos_info(void)
 {
@@ -23,7 +23,7 @@ static void print_mkrtos_info(void)
 
 void start_kernel(void *boot_info)
 {
-    sys_call_init();
+    sys_auto_call_init();
     printk("mkrtos init done..\n");
     printk("mkrtos running..\n");
     print_mkrtos_info();

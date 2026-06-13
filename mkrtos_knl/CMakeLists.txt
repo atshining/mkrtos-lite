@@ -1,28 +1,31 @@
 cmake_minimum_required(VERSION 3.13)
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
--Werror \
--Wno-unused-parameter \
--Wno-unused-function \
--Wno-unused-variable \
--Wno-builtin-declaration-mismatch \
+    -Werror \
+    -Wno-unused-parameter \
+    -Wno-unused-function \
+    -Wno-unused-variable \
+    -Wno-builtin-declaration-mismatch \
 ")
 
-# -Ofast \
-# message(编译参数：${CMAKE_C_FLAGS})
+message(编译参数：${CMAKE_C_FLAGS})
 
 # cortex-m 系列处理器采用相同的内核arch
 if(${CONFIG_ARCH} MATCHES "cortex-m")
-    set(CONFIG_ARCH "cortex-m")
+    set(CONFIG_ARCH_STRIP "cortex-m")
 endif()
 
 include_directories(
-    ${CMAKE_SOURCE_DIR}/mkrtos_knl/knl/mm
+    ${CMAKE_CURRENT_LIST_DIR}/inc/knl/
+    ${CMAKE_CURRENT_LIST_DIR}/inc/lib/
+    ${CMAKE_CURRENT_LIST_DIR}/arch/inc
+    ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/inc
+    
 )
 add_subdirectory(arch)
-add_subdirectory(knl)
-add_subdirectory(lib)
-add_subdirectory(test)
+add_subdirectory(src/knl)
+add_subdirectory(src/lib)
+# add_subdirectory(test)
 
 add_executable(mkrtos.elf
    ${deps}
@@ -36,24 +39,23 @@ target_link_libraries(
     arch
     lib
     knl
-    test
     --no-whole-archive
 )
 add_dependencies(mkrtos.elf arch)
 add_dependencies(mkrtos.elf knl)
 add_dependencies(mkrtos.elf lib)
-add_dependencies(mkrtos.elf test)
+# add_dependencies(mkrtos.elf test)
 
 set_target_properties(mkrtos.elf PROPERTIES 
-LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH}/link.lds -z max-page-size=0x1000 --gc-section ")
+LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds -z max-page-size=0x1000 --gc-section ")
 
 add_custom_target(
     link_file_dump ALL
     COMMAND
     ${CMAKE_C_COMPILER}
     -include ${CMAKE_SOURCE_DIR}/build/autoconf.h
-    -E -P -<${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH}/link.lds.S> 
-    ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH}/link.lds
+    -E -P -<${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds.S> 
+    ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds
 )
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output)
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output/cpio)

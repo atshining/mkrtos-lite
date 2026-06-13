@@ -8,9 +8,11 @@
  * @copyright Copyright (c) 2023
  *
  */
-#include "mm.h"
-#include "thread.h"
-#include "string.h"
+#include <mm_chain.h>
+#include <thread.h>
+#include <string.h>
+#include <task.h>
+
 void mem_init(mem_t *_this)
 {
     spinlock_init(&_this->lock);
@@ -120,14 +122,14 @@ void *mem_split(mem_t *_this, void *mem, uint32_t size)
     r_mem->next = t_mem->next;
     r_mem->prev = t_mem;
     r_mem->magic = MAGIC_NUM;
-    memcpy(r_mem->name, thread_get_current_task_name(), MEM_HEAP_NAME);
+    memcpy(r_mem->name, task_get_current_name(), MEM_HEAP_NAME);
 
     t_mem->next->prev = r_mem;
     t_mem->next = r_mem;
     t_mem->used = 1;
     t_mem->size = size - MEM_HEAP_STRUCT_SIZE;
 
-    memcpy(t_mem->name, thread_get_current_task_name(), MEM_HEAP_NAME);
+    memcpy(t_mem->name, task_get_current_name(), MEM_HEAP_NAME);
     spinlock_set(&_this->lock, status);
     // mem_trace(_this);
 
@@ -242,14 +244,14 @@ void *mem_alloc(mem_t *_this, uint32_t size)
                 mem->next->prev = mem_temp;
                 mem->next = mem_temp;
 
-                memcpy(mem->name, thread_get_current_task_name(), MEM_HEAP_NAME);
+                memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
                 spinlock_set(&_this->lock, status);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }
             else
             {
                 mem->used = 1;
-                memcpy(mem->name, thread_get_current_task_name(), MEM_HEAP_NAME);
+                memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
                 spinlock_set(&_this->lock, status);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }

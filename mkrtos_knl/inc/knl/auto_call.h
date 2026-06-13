@@ -3,7 +3,7 @@
 #include <util.h>
 typedef void (*init_func)(void);
 
-void sys_call_init(void);
+void sys_auto_call_init(void);
 
 #define INIT_LOW_HARD(f) static __USED __attribute__((__section__(".init_array." \
                                                                 "102"))) init_func init_##f = f

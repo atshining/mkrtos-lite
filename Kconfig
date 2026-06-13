@@ -1,44 +1,4 @@
-mainmenu "MKRTOS Project Configuration"
+mainmenu "MKRTOS-Lite Project Configuration"
 source "mkrtos_knl/Kconfig"
-source "mkrtos_user/Kconfig"
 
-config BOARD_NAME
-    string "board name."
-    default "stm32f103zet6"
-
-config CPU_TYPE
-    string "mkrtos set cpu type."
-    default "stm32f1"
-
-config ARCH
-    string "cpu arch"
-    default "cortex-m3"
-
-config FLOAT_TYPE
-    string "float type is soft or hard"
-    default "soft"
-
-config ELF_LAUNCH
-    bool "elf app launch"
-    default n
-
-config DTBO_SUPPORT
-    bool "dtb support."
-    default n
-
-config DTBO_OFFSET
-    hex "dtbo img offset."
-    default 0x1000
-
-config CPIO_SUPPORT
-    bool "support cpio img."
-    default y
-
-config APP_PARAMS_NR
-    int "app params nr"
-    default 8
-
-config APP_ENV_NR
-    int "app env nr"
-    default 8
 

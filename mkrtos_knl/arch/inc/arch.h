@@ -10,9 +10,9 @@
  */
 #pragma once
 
-#include "types.h"
-#include "arch.h"
-#include "boot_info.h"
+#include <types.h>
+#include <arch.h>
+#include <boot_info.h>
 #define PAGE_SIZE 512
 
 #define LOG_INTR_NO 37 // USART1_IRQn

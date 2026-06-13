@@ -8,22 +8,22 @@
  * @copyright Copyright (c) 2023
  *
  */
-#include "arch.h"
-#include "types.h"
-#include "util.h"
-#include "init.h"
-#include "config.h"
-#include "thread.h"
-#include "mk_sys.h"
-#include "mpu.h"
-#include "boot_info.h"
+#include <arch.h>
+#include <types.h>
+#include <util.h>
+#include <auto_call.h>
+#include <thread.h>
+#include <asm/sys.h>
+#include <asm/mpu.h>
+#include <boot_info.h>
 #include <cm_backtrace.h>
-#define HARDWARE_VERSION               "V1.0.0"
-#define SOFTWARE_VERSION               "V0.1.0"
 
-__ALIGN__(CONFIG_THREAD_BLOCK_SIZE)
-static uint8_t thread_knl_stack[CONFIG_THREAD_BLOCK_SIZE] = {0};
-void *_estack = thread_knl_stack + CONFIG_THREAD_BLOCK_SIZE;
+#define HARDWARE_VERSION "V1.0.0"
+#define SOFTWARE_VERSION "V0.1.0"
+
+__ALIGN__(8)
+static uint8_t thread_knl_stack[1024] = {0};
+void *_estack = thread_knl_stack + sizeof(thread_knl_stack);
 static boot_info_t boot_info; //!< 启动信息
 #define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04
@@ -114,7 +114,7 @@ void arch_init(void)
     SystemInit();
     mpu_init();
 
-    cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
+    // cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
 
     // RCC_ClocksTypeDef RCC_ClocksStatus;
     // RCC_GetClocksFreq(&RCC_ClocksStatus);

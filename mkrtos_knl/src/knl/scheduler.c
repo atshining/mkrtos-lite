@@ -10,7 +10,7 @@
  */
 #include <scheduler.h>
 #include <assert.h>
-#include <init.h>
+#include <auto_call.h>
 #include <thread.h>
 #include <util.h>
 #include <arch.h>

@@ -5,10 +5,10 @@ SET(CMAKE_SYSTEM_NAME mkrtos)
 set(CMAKE_SYSTEM_PROCESSOR arm)
 
 # 包含项目配置文件
-include(project_config.cmake)
 
 # 包含工具链设置文件
 include(setting.cmake)
+include(project_config.cmake)
 enable_language(ASM C CXX)
 project(mkrtos)
 
@@ -44,9 +44,7 @@ set(compile_time "${DATE} ${TIME}" CACHE STRING " " FORCE)
 message(=======code_version :${code_version})
 message(=======compile_time :${compile_time})
 
-add_subdirectory(mkrtos_bootstrap)
+add_subdirectory(mkrtos_boot)
 add_subdirectory(mkrtos_knl)
-if ((NOT DEFINED CONFIG_MMU) OR (CONFIG_MMU STREQUAL "n"))
-    add_subdirectory(mkrtos_img)
-endif()
-add_subdirectory(mkrtos_user)
+#     add_subdirectory(mkrtos_img)
+# add_subdirectory(mkrtos_user)
