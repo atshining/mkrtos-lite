@@ -5,6 +5,7 @@
 #include <thread.h>
 #include <util.h>
 #include <atomics.h>
+#include <asm/mpu.h>
 /**
  * @brief 调度函数
  *
@@ -32,6 +33,7 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
         cur_th->sp.ctrl_reg = ctrl_reg;
     }
     sche->cur_sche = next;
+    mpu_switch_to();
 
     return &next_th->sp;
 }
