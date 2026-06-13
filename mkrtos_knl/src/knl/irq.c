@@ -81,6 +81,28 @@ irq_entry_t *irq_get(int inx)
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
     return &irqs[inx];
 }
+
+/**
+ * @brief 使能指定 IRQ 的中断
+ *
+ * @param inx IRQ 表索引
+ */
+void irq_enable(int inx)
+{
+    assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
+    arch_enable_irq(inx + CONFIG_USER_ISR_START_NO);
+}
+
+/**
+ * @brief 禁止指定 IRQ 的中断
+ *
+ * @param inx IRQ 表索引
+ */
+void irq_disable(int inx)
+{
+    assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
+    arch_disable_irq(inx + CONFIG_USER_ISR_START_NO);
+}
 /**
  * @brief 中断的入口函数
  *

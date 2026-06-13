@@ -1,0 +1,86 @@
+/**
+ * @file test_main.c
+ * @author ATShining (1358745329@qq.com)
+ * @brief 测试运行器 - 运行所有内核测试套件
+ * @version 0.1
+ * @date 2024-01-01
+ *
+ * @copyright Copyright (c) 2024
+ *
+ */
+#include <test.h>
+#include <auto_call.h>
+
+/**
+ * @brief 声明外部测试套件
+ */
+extern test_suite_t chardev_test_suite;
+
+/**
+ * @brief 已注册的测试套件列表
+ */
+static test_suite_t *test_suites[] = {
+    &chardev_test_suite,
+};
+
+/**
+ * @brief 运行单个测试套件
+ */
+static void run_suite(test_suite_t *suite)
+{
+    int passed = 0;
+    int failed = 0;
+
+    printkln("=== Test Suite: %s ===", suite->name);
+
+    for (int i = 0; i < suite->count; i++)
+    {
+        test_case_t *tc = &suite->tests[i];
+        printk("  %s ... ", tc->name);
+
+        int ret = tc->func();
+        if (ret == 0)
+        {
+            printkln("PASS");
+            passed++;
+        }
+        else
+        {
+            failed++;
+        }
+    }
+
+    printkln("  Result: %d passed, %d failed\n", passed, failed);
+}
+
+/**
+ * @brief 运行所有测试套件
+ */
+void run_all_tests(void)
+{
+    int suite_count = (int)ARRARY_LEN(test_suites);
+
+    printkln("========================================");
+    printkln("  MKRTOS Kernel Test Runner");
+    printkln("========================================");
+    printkln("");
+
+    for (int i = 0; i < suite_count; i++)
+    {
+        run_suite(test_suites[i]);
+    }
+
+    printkln("========================================");
+    printkln("  All tests done.");
+    printkln("========================================");
+}
+
+/**
+ * @brief 在 INIT_STAGE2 阶段运行测试
+ */
+static void test_init(void)
+{
+    run_all_tests();
+}
+
+INIT_STAGE2(test_init);

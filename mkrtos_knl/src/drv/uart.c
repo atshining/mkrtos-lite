@@ -1,0 +1,313 @@
+/**
+ * @file uart.c
+ * @author ATShining (1358745329@qq.com)
+ * @brief STM32F205 USART1 字符设备驱动（中断接收 + ioctl 配置）
+ * @version 0.3
+ * @date 2024-01-01
+ *
+ * @copyright Copyright (c) 2024
+ *
+ */
+#include <chardev.h>
+#include <irq.h>
+#include <queue.h>
+#include <uart.h>
+#include <auto_call.h>
+#include <err.h>
+
+#include <stm32f2xx_usart.h>
+#include <stm32f2xx_gpio.h>
+#include <stm32f2xx_rcc.h>
+#include <misc.h>
+
+/**
+ * @brief 接收环形缓冲区大小
+ */
+#define UART_RX_BUF_SIZE 256
+
+/**
+ * @brief USART1 在 IRQ 表中的索引
+ *        USART1_IRQn = 37, IRQ 索引 = 37 - 16 = 21
+ */
+#define UART1_IRQ_INX nvic_to_irq_inx(USART1_IRQn)
+
+/**
+ * @brief 接收环形缓冲区
+ */
+static uint8_t uart_rx_buf[UART_RX_BUF_SIZE];
+static queue_t uart_rx_queue;
+
+/**
+ * @brief 当前 UART 配置（与硬件保持同步）
+ */
+static uart_config_t uart_cur_config;
+
+/**
+ * @brief UART 中断处理函数
+ *
+ * 在中断上下文中被调用，读取 USART1 接收到的数据并放入环形缓冲区
+ */
+static void uart_irq_handler(irq_entry_t *irq)
+{
+    USART_TypeDef *usart = (USART_TypeDef *)irq->priv;
+
+    (void)irq;
+
+    /* 检查 RXNE（接收数据寄存器非空）中断 */
+    if (USART_GetFlagStatus(usart, USART_FLAG_RXNE) != RESET)
+    {
+        uint8_t ch = (uint8_t)USART_ReceiveData(usart);
+        q_enqueue(&uart_rx_queue, ch);
+
+        /* 检查并清除溢出错误 */
+        if (USART_GetFlagStatus(usart, USART_FLAG_ORE) != RESET)
+        {
+            (void)USART_ReceiveData(usart); /* 读取 DR 清除 ORE */
+        }
+    }
+}
+
+/**
+ * @brief 应用 UART 配置到硬件
+ *
+ * 临时禁用 UART，应用新配置后重新使能
+ */
+static void uart_apply_config(USART_TypeDef *usart, const uart_config_t *cfg)
+{
+    USART_InitTypeDef init;
+
+    USART_Cmd(usart, DISABLE);
+
+    USART_StructInit(&init);
+    init.USART_BaudRate = cfg->baudrate;
+    init.USART_WordLength = cfg->word_len;
+    init.USART_StopBits = cfg->stop_bits;
+    init.USART_Parity = cfg->parity;
+    init.USART_HardwareFlowControl = cfg->flow_ctrl;
+    init.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
+    USART_Init(usart, &init);
+
+    USART_Cmd(usart, ENABLE);
+
+    /* 同步保存当前配置 */
+    uart_cur_config = *cfg;
+}
+
+/**
+ * @brief UART 写操作 - 通过 USART1 轮询发送数据
+ */
+static int uart_write(void *priv, const uint8_t *buf, size_t len)
+{
+    USART_TypeDef *usart = (USART_TypeDef *)priv;
+    size_t i;
+
+    if (!usart || !buf)
+    {
+        return -EINVAL;
+    }
+
+    for (i = 0; i < len; i++)
+    {
+        while (USART_GetFlagStatus(usart, USART_FLAG_TXE) == RESET)
+        {
+        }
+        USART_SendData(usart, buf[i]);
+    }
+
+    while (USART_GetFlagStatus(usart, USART_FLAG_TC) == RESET)
+    {
+    }
+
+    return (int)len;
+}
+
+/**
+ * @brief UART 读操作 - 从环形缓冲区非阻塞读取
+ */
+static int uart_read(void *priv, uint8_t *buf, size_t len)
+{
+    size_t count = 0;
+
+    (void)priv;
+
+    if (!buf)
+    {
+        return -EINVAL;
+    }
+
+    while (count < len)
+    {
+        uint8_t ch;
+        if (q_dequeue(&uart_rx_queue, &ch) != 0)
+        {
+            break;
+        }
+        buf[count++] = ch;
+    }
+
+    return (int)count;
+}
+
+/**
+ * @brief UART ioctl 操作
+ *
+ * 支持的命令:
+ *   UART_IOC_SET_BAUDRATE - 设置波特率
+ *   UART_IOC_GET_BAUDRATE - 获取波特率
+ *   UART_IOC_SET_CONFIG   - 设置完整配置
+ *   UART_IOC_GET_CONFIG   - 获取完整配置
+ *   UART_IOC_GET_BUF_INFO - 获取缓冲区信息
+ *   UART_IOC_FLUSH_RX     - 清空接收缓冲区
+ */
+static int uart_ioctl(void *priv, int cmd, void *arg)
+{
+    USART_TypeDef *usart = (USART_TypeDef *)priv;
+    uart_config_t new_cfg;
+
+    if (!usart)
+    {
+        return -EINVAL;
+    }
+
+    switch (cmd)
+    {
+    /* ---- 波特率 ---- */
+    case UART_IOC_SET_BAUDRATE:
+        if (!arg)
+        {
+            return -EINVAL;
+        }
+        new_cfg = uart_cur_config;
+        new_cfg.baudrate = *(const uint32_t *)arg;
+        uart_apply_config(usart, &new_cfg);
+        return 0;
+
+    case UART_IOC_GET_BAUDRATE:
+        if (!arg)
+        {
+            return -EINVAL;
+        }
+        *(uint32_t *)arg = uart_cur_config.baudrate;
+        return 0;
+
+    /* ---- 完整配置 ---- */
+    case UART_IOC_SET_CONFIG:
+        if (!arg)
+        {
+            return -EINVAL;
+        }
+        uart_apply_config(usart, (const uart_config_t *)arg);
+        return 0;
+
+    case UART_IOC_GET_CONFIG:
+        if (!arg)
+        {
+            return -EINVAL;
+        }
+        *(uart_config_t *)arg = uart_cur_config;
+        return 0;
+
+    /* ---- 缓冲区信息 ---- */
+    case UART_IOC_GET_BUF_INFO:
+    {
+        uart_buf_info_t *info;
+
+        if (!arg)
+        {
+            return -EINVAL;
+        }
+        info = (uart_buf_info_t *)arg;
+        info->rx_count = q_queue_len(&uart_rx_queue);
+        info->rx_size = UART_RX_BUF_SIZE;
+        return 0;
+    }
+
+    case UART_IOC_FLUSH_RX:
+    {
+        /* 重新初始化环形缓冲区以清空 */
+        q_init(&uart_rx_queue, uart_rx_buf, UART_RX_BUF_SIZE);
+        return 0;
+    }
+
+    default:
+        return -ENOSYS;
+    }
+}
+
+/**
+ * @brief UART 操作接口
+ */
+static const chardev_ops_t uart_ops = {
+    .write = uart_write,
+    .read = uart_read,
+    .ioctl = uart_ioctl,
+};
+
+/**
+ * @brief UART 设备实例
+ */
+static chardev_t uart0_dev = {
+    .name = "uart0",
+    .priv = USART1,
+    .ops = &uart_ops,
+};
+
+/**
+ * @brief UART 硬件初始化
+ *
+ * 配置 USART1: PA9(TX), PA10(RX), 115200-8-N-1
+ * 注册中断处理函数实现接收
+ */
+static void uart_init(void)
+{
+    GPIO_InitTypeDef gpio_init;
+
+    /* 初始化接收环形缓冲区 */
+    q_init(&uart_rx_queue, uart_rx_buf, UART_RX_BUF_SIZE);
+
+    /* 初始化默认配置 */
+    uart_cur_config.baudrate = 115200;
+    uart_cur_config.word_len = USART_WordLength_8b;
+    uart_cur_config.stop_bits = USART_StopBits_1;
+    uart_cur_config.parity = USART_Parity_No;
+    uart_cur_config.flow_ctrl = USART_HardwareFlowControl_None;
+
+    /* 使能 GPIOA 和 USART1 时钟 */
+    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_USART1, ENABLE);
+
+    /* 配置 PA9 (USART1_TX) 为复用推挽输出 */
+    GPIO_PinAFConfig(GPIOA, GPIO_PinSource9, GPIO_AF_USART1);
+    gpio_init.GPIO_Pin = GPIO_Pin_9;
+    gpio_init.GPIO_Mode = GPIO_Mode_AF;
+    gpio_init.GPIO_OType = GPIO_OType_PP;
+    gpio_init.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio_init.GPIO_PuPd = GPIO_PuPd_UP;
+    GPIO_Init(GPIOA, &gpio_init);
+
+    /* 配置 PA10 (USART1_RX) 为复用输入 */
+    GPIO_PinAFConfig(GPIOA, GPIO_PinSource10, GPIO_AF_USART1);
+    gpio_init.GPIO_Pin = GPIO_Pin_10;
+    gpio_init.GPIO_Mode = GPIO_Mode_AF;
+    gpio_init.GPIO_OType = GPIO_OType_PP;
+    gpio_init.GPIO_Speed = GPIO_Speed_50MHz;
+    gpio_init.GPIO_PuPd = GPIO_PuPd_UP;
+    GPIO_Init(GPIOA, &gpio_init);
+
+    /* 应用硬件配置 */
+    uart_apply_config(USART1, &uart_cur_config);
+
+    /* 注册 IRQ 中断处理函数 */
+    irq_alloc(UART1_IRQ_INX, USART1, uart_irq_handler);
+
+    /* 使能 USART1 接收中断 (RXNE) */
+    USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
+
+    /* 使能 NVIC 中的 USART1 中断 */
+    irq_enable(UART1_IRQ_INX);
+
+    /* 注册字符设备 */
+    chardev_register(&uart0_dev);
+}
+
+INIT_HIGH_HAD(uart_init);

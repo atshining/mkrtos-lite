@@ -870,12 +870,11 @@ int xatof(			  /* 0:Failed, 1:Successful */
 #endif /* XF_USE_INPUT */
 
 #include <auto_call.h>
-// #include <uart/uart.h>
+#include <console.h>
 
 static void xprintf_putc(int c)
 {
-	// uart_putc(uart_get_global(), c);
-	/*TODO:*/
+	console_putc(c);
 }
 static void init_xprintf(void)
 {

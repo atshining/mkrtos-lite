@@ -25,7 +25,8 @@ include_directories(
 add_subdirectory(arch)
 add_subdirectory(src/knl)
 add_subdirectory(src/lib)
-# add_subdirectory(test)
+add_subdirectory(src/drv)
+add_subdirectory(test)
 
 add_executable(mkrtos.elf
    ${deps}
@@ -39,11 +40,15 @@ target_link_libraries(
     arch
     lib
     knl
+    drv
+    test
     --no-whole-archive
 )
 add_dependencies(mkrtos.elf arch)
 add_dependencies(mkrtos.elf knl)
 add_dependencies(mkrtos.elf lib)
+add_dependencies(mkrtos.elf drv)
+add_dependencies(mkrtos.elf test)
 # add_dependencies(mkrtos.elf test)
 
 set_target_properties(mkrtos.elf PROPERTIES 
