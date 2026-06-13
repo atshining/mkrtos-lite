@@ -7,6 +7,10 @@ export TOOLCHAIN_LIB=/home/zhangzheng/toolchains/gcc-arm-10.3-2021.07-x86_64-arm
 export CONFIG_NAME=netduino2_defconfig
 export CROSS_COMPILE_NAME=arm-none-eabi-
 
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+
 set -e -x
 cmake -G Ninja -B build/$KNL .
-cd build/$KNL && ninja
+cd build/$KNL && ninja && cmake --install .
+cd "$PROJECT_DIR"
+bash mkrtos_img/package_img.sh

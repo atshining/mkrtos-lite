@@ -11,4 +11,4 @@ fi
 qemu-system-arm -machine\
  	$1 -cpu cortex-m3 \
   	-nographic -m size=32 \
-   	-kernel $PWD/build/output/kernel.img
+   	-kernel $PWD/mkrtos_img/out/kernel.img

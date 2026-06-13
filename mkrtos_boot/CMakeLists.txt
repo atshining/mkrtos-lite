@@ -71,3 +71,11 @@ add_custom_target(
 add_dependencies(bootstrap_dump bootstrap.elf)
 add_dependencies(bootstrap.elf boot_bsp)
 add_dependencies(bootstrap.elf boot_link_file_dump)
+
+# install: 将 elf 和 bin 安装到 mkrtos_img/bin 目录
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/bootstrap.bin PROPERTIES GENERATED TRUE)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/bootstrap.bin
+    ${CMAKE_CURRENT_BINARY_DIR}/bootstrap.elf
+  DESTINATION ${CMAKE_SOURCE_DIR}/mkrtos_img/bin
+)

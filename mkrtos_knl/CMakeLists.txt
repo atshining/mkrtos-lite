@@ -84,4 +84,10 @@ add_dependencies(mkrtos_dump knl)
 add_dependencies(mkrtos_dump arch)
 add_dependencies(mkrtos_dump lib)
 
-
+# install: 将 elf 和 bin 安装到 mkrtos_img/bin 目录
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/mkrtos.bin PROPERTIES GENERATED TRUE)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/mkrtos.bin
+    ${CMAKE_CURRENT_BINARY_DIR}/mkrtos.elf
+  DESTINATION ${CMAKE_SOURCE_DIR}/mkrtos_img/bin
+)
