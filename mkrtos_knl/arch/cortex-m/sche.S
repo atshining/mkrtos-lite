@@ -13,10 +13,13 @@
 		.align 2
 		.global __sche_direct_base_save
 		.global __sche_direct_ctrl_save
+		.global __sche_direct_primask_save
 	__sche_direct_base_save:
 		.space 4           @ 恢复期间暂存 entry_frame_t *base
 	__sche_direct_ctrl_save:
 		.space 4           @ 恢复期间暂存 ctrl_reg
+	__sche_direct_primask_save:
+		.space 4           @ 恢复期间暂存 primask
 
 		.text
 
@@ -234,7 +237,9 @@
 		LDRD    R1, R2, [R0]            @ R1 = user_sp, R2 = knl_sp
 		LDR     R3, [R0, #8]            @ R3 = ctrl_reg
 		LDR     R12, [R0, #12]          @ R12 = primask
-		MSR     PRIMASK, R12            @ 为新线程恢复 PRIMASK
+		@ 将 primask 延迟到所有状态就绪后再恢复，避免中途中断破坏上下文。
+		LDR     R0, =__sche_direct_primask_save
+		STR     R12, [R0]               @ 暂存 primask
 
 		@ 3b. 暂存寄存器重载后还需要用到的值。
 		LDR     R12, =__sche_direct_ctrl_save
@@ -324,8 +329,13 @@
 		LDR     R1, [R2, #0x24]        @ R1 = saved_R1  (完成)
 		LDR     R2, [R2, #0x28]        @ R2 = saved_R2  (完成)
 
-		@ 3i. 14 个 GPR + xPSR 现在全部正确。POP saved_PC → PC。
-		@ CPSIE   I
+		@ 3i. 恢复新线程的 PRIMASK，然后跳转。
+		@     所有状态已就绪，此时开中断是安全的。
+		PUSH    {R2}                     @ 暂存 saved_R2
+		LDR     R2, =__sche_direct_primask_save
+		LDR     R2, [R2]                @ R2 = 新线程的 primask
+		MSR     PRIMASK, R2             @ 恢复 PRIMASK
+		POP     {R2}                    @ 恢复 saved_R2
 		DSB
 		ISB
 		POP     {PC}                    @ 跳转到 saved_PC（LR = saved_LR）
