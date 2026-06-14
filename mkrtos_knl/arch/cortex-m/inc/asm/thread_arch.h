@@ -13,10 +13,10 @@
  */
 typedef struct __attribute__((aligned(8))) sp_info
 {
-    void *user_sp;    //!< 用户态的sp
-    void *knl_sp;     //!< 内核sp
-    mword_t ctrl_reg; //!< 使用的栈类型
-    umword_t primask; //!< 保存的 PRIMASK (直接调度路径使用)
+    void *user_sp;    //!< 用户态的sp (offset 0)
+    void *knl_sp;     //!< 内核sp (offset 4)
+    mword_t ctrl_reg; //!< 使用的栈类型 (offset 8)
+    umword_t primask; //!< 保存的 PRIMASK (offset 12)
 } sp_info_t;
 
 #define SC_REG0 8
