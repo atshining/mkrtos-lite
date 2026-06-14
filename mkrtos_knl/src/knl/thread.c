@@ -108,7 +108,7 @@ void thread_run(thread_t *th)
     if (ret)
     {
         scheduler_next();
-        thread_sche_arch();
+        thread_sche_arch_direct();
     }
     cpulock_set(status);
 }
@@ -133,30 +133,11 @@ void thread_schedule(void)
     status = cpulock_lock();
     if (scheduler_next())
     {
-        thread_sche_arch();
+         thread_sche_arch_direct();
     }
     cpulock_set(status);
 }
-/**
- * @brief 直接调度函数 (不使用 PendSV)
- *
- * 与 thread_schedule() 不同，此函数不通过触发 PendSV 异常来切换上下文，
- * 而是在当前函数调用中直接保存当前线程的完整上下文并切换到下一个线程。
- * 切换是即时的，不会等待 PendSV 异常被处理。
- *
- * 调用者必须已持有 cpulock（中断已关闭）。
- */
-void thread_schedule_direct(void)
-{
-    mword_t status;
 
-    status = cpulock_lock();
-    if (scheduler_next())
-    {
-        thread_sche_arch_direct(); // 直接切换，不返回
-    }
-    cpulock_set(status);
-}
 void thread_suspend(void)
 {
     mword_t status;

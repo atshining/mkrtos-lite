@@ -66,7 +66,6 @@ syscall_kernel_entry:
 syscall_ret_user:
 #ifdef MKRTOS_USE_FPU
 	TST     lr, #0x10
-	IT      eq
 	addeq   r0, r0, #0x48
 #endif
 	@ SP == SYS_CALL 中 ef_hard 压栈后的 sp（保存的基址）
@@ -109,7 +108,6 @@ syscall_ret_user:
 SVC_Handler:
 	CPSID   I
 	TST.W   LR, #4
-	ITE     EQ
 	MRSEQ   R1, MSP
 	MRSNE   R1, PSP
 	@ 获得svc的调用号
@@ -148,7 +146,6 @@ SYS_CALL:
 #ifdef MKRTOS_USE_FPU
 	@ 如果支持浮点，预留惰性浮点空间
 	TST     lr, #0x10
-	IT      eq
 	subeq   sp, sp, #0x48
 #endif
 

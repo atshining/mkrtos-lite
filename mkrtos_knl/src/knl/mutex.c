@@ -165,7 +165,7 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     /*
      * 上下文切换 — 当前线程挂起。
      *
-     * 使用 PendSV 而非 thread_schedule_direct()，避免直接切换
+     * 使用 PendSV 而非 thread_schedule()，避免直接切换
      * 与 PendSV 混合使用时的栈帧兼容性问题（primask 恢复路径
      * 不同、STKALIGN 历史遗留等）。preemption() 在关中断环境
      * 下强制即时执行已 pending 的 PendSV。

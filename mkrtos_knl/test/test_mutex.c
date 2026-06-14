@@ -31,7 +31,7 @@ static void batch_run_threads(thread_t **threads, int count)
         scheduler_add(&threads[i]->sche);
     }
     scheduler_next();
-    thread_sche_arch();
+    thread_sche_arch_direct();
     cpulock_set(status);
 }
 

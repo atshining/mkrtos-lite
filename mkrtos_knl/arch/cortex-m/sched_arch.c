@@ -7,10 +7,11 @@
 #include <asm/mpu.h>
 #include <asm/irq.h>
 
-/**
- * @brief 待清理的死亡线程指针（由 schde_to 设置，PendSV 汇编内联清理）
- */
-
+void PendSV_Handler(void)
+{
+    // PendSV异常处理函数，用于线程切换
+    thread_sche_arch_direct();
+}
 /**
  * @brief 调度函数
  *

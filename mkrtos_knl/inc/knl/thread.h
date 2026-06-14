@@ -100,7 +100,6 @@ void thread_run(thread_t *th);
 thread_t *thread_create_run(size_t stack_size, int prio,
                             void (*entry)(void *arg), void *arg);
 void thread_schedule(void);
-void thread_schedule_direct(void);
 void thread_suspend(void);
 int thread_change_prio(thread_t *th, int new_prio);
 int thread_change_self_prio(int new_prio);

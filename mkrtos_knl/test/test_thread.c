@@ -17,7 +17,7 @@ static int thread_create_test(void)
 }
 
 /* ================================================================
- * thread_schedule_direct 测试
+ * thread_schedule 测试
  * 验证不使用 PendSV 的直接上下文切换功能
  * ================================================================ */
 static volatile int g_ds_count_a = 0;
@@ -27,9 +27,9 @@ static void ds_thread_a(void *arg)
 {
     (void)arg;
     g_ds_count_a++;
-    thread_schedule_direct();  // 直接切换到线程 B
+    thread_schedule();  // 直接切换到线程 B
     g_ds_count_a++;
-    thread_schedule_direct();  // 再次切换到线程 B
+    thread_schedule();  // 再次切换到线程 B
     g_ds_count_a++;
     thread_suspend();          // 完成，挂起自身
 }
@@ -38,17 +38,17 @@ static void ds_thread_b(void *arg)
 {
     (void)arg;
     g_ds_count_b++;
-    thread_schedule_direct();  // 直接切换到线程 A
+    thread_schedule();  // 直接切换到线程 A
     g_ds_count_b++;
-    thread_schedule_direct();  // 再次切换到线程 A
+    thread_schedule();  // 再次切换到线程 A
     g_ds_count_b++;
     thread_suspend();          // 完成，挂起自身
 }
 
 /**
- * @brief 测试 thread_schedule_direct 的基本功能
+ * @brief 测试 thread_schedule 的基本功能
  *
- * 创建两个同优先级线程，它们通过 thread_schedule_direct() 互相切换。
+ * 创建两个同优先级线程，它们通过 thread_schedule() 互相切换。
  * 验证每个线程都正确执行了 3 次计数递增。最后两个线程都挂起后，
  * 控制权通过 PendSV 返回给 idle 线程。
  */
@@ -103,7 +103,7 @@ static int thread_schedule_direct_test(void)
 
 static test_case_t thread_tests[] = {
     {"thread_create_test", thread_create_test},
-    // {"thread_schedule_direct_test", thread_schedule_direct_test},
+    {"thread_schedule_direct_test", thread_schedule_direct_test},
 };
 
 test_suite_t thread_test_suite = {

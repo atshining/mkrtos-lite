@@ -21,6 +21,7 @@ static void idle(void *arg)
 
 void knl_task_init(void)
 {
+    bool_t ret;
     char resv[128] = {0}; // 下面会重用内核栈空间，这里留一块出来，防止修改时破坏到了运行栈
 
     printk(resv);
@@ -38,8 +39,13 @@ void knl_task_init(void)
 
     task_attach_thread(knl_task, knl_thread);
     thread_knl_ef_set(knl_thread, idle, (umword_t)0xdeaddead);
-    thread_run(knl_thread);
-    thread_sche_arch();
+    thread_set_state(knl_thread, THREAD_READY);
+    ret = scheduler_add(&knl_thread->sche);
+    if (ret)
+    {
+        scheduler_next();
+    }
     sys_startup();
+    thread_sche_arch_direct();
     sti(); // 打开终端，允许调度
 }
