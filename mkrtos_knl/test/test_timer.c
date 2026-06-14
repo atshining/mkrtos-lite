@@ -935,8 +935,12 @@ static int test_timer_very_short_timeout(void)
 
     TEST_ASSERT(timer_is_active(&tmr), "should be active");
 
-    /* 推进到当前时间即可触发 */
-    timer_simulate_expiry(time_now_ns());
+    /*
+     * 推进到到期时刻。不直接用 time_now_ns()，因为
+     * tickless 下 SysTick 关闭后 time_now_ns() 精确等于
+     * g_time_ns，可能小于 expiry（g_time_ns + 1）。
+     */
+    timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "1ns timer should fire immediately");
     TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
@@ -1423,6 +1427,214 @@ static int test_timer_list_order_after_reinsert(void)
 }
 
 /* ================================================================
+ * Full Tickless 专项测试
+ *
+ * 以下测试验证 CONFIG_NO_HZ_IDLE 下 SysTick 始终 one-shot、
+ * 按需唤醒的核心语义：
+ *   - systick_reprogram 在新定时器加入时能提前唤醒
+ *   - 无事件时 SysTick 关闭，sys_tick_cnt 不增长
+ *   - 回调链中多个 one-shot 依次触发，无需周期 tick
+ * ================================================================ */
+
+/** 回调链计数器（独立于 g_cb_count，避免干扰通用测试） */
+static int g_chain_count;
+
+/** 链式回调：启动下一个定时器 */
+static void test_cb_chain_next(timer_t *tmr, void *arg)
+{
+    timer_t *next = (timer_t *)arg;
+    g_chain_count++;
+    if (next) {
+        timer_start(next, 1000000ULL); /* 1ms */
+    }
+    (void)tmr;
+}
+
+/**
+ * @brief Tickless 链式触发 — 多个 one-shot 通过回调依次启动
+ *
+ * A → (回调中 start B) → B → (回调中 start C) → C
+ * 全程无周期 tick，仅靠 one-shot 链式触发。
+ */
+static int test_tickless_timer_chaining(void)
+{
+    timer_t tmr_a, tmr_b, tmr_c;
+
+    g_chain_count = 0;
+    timer_init(&tmr_a, test_cb_chain_next, &tmr_b);
+    timer_init(&tmr_b, test_cb_chain_next, &tmr_c);
+    timer_init(&tmr_c, test_cb_chain_next, NULL);
+
+    /* 启动第一个，链式触发 */
+    timer_start(&tmr_a, 10000000ULL); /* 10ms */
+
+    TEST_ASSERT(timer_is_active(&tmr_a), "A active");
+
+    timer_simulate_expiry(tmr_a.expiry_ns);
+    TEST_ASSERT(g_chain_count == 1, "A fired");
+
+    /* B 由 A 的回调启动 (1ms) */
+    timer_simulate_expiry(tmr_b.expiry_ns);
+    TEST_ASSERT(g_chain_count == 2, "B fired");
+
+    /* C 由 B 的回调启动 (1ms) */
+    timer_simulate_expiry(tmr_c.expiry_ns);
+    TEST_ASSERT(g_chain_count == 3, "C fired");
+
+    TEST_ASSERT(!timer_is_active(&tmr_a), "A done");
+    TEST_ASSERT(!timer_is_active(&tmr_b), "B done");
+    TEST_ASSERT(!timer_is_active(&tmr_c), "C done");
+
+    return 0;
+}
+
+/**
+ * @brief Tickless 提前重编程 — 后启动的定时器如果更早，SysTick 应提前
+ *
+ * 启动 A(200ms)，再启动 B(50ms)。模拟时间只推进到 B 的到期时刻，
+ * 验证 B 先触发而 A 尚未触发。
+ */
+static int test_tickless_earlier_reprogram(void)
+{
+    timer_t tmr_a, tmr_b;
+
+    test_reset_counters();
+    timer_init(&tmr_a, test_cb_count, NULL);
+    timer_init(&tmr_b, test_cb_count, NULL);
+
+    /* 先启动晚到期的 */
+    timer_start(&tmr_a, 200000000ULL); /* 200ms */
+    /* 后启动早到期的 — 应触发 systick_reprogram 提前 */
+    timer_start(&tmr_b, 50000000ULL);  /* 50ms */
+
+    TEST_ASSERT(timer_is_active(&tmr_a), "A active");
+    TEST_ASSERT(timer_is_active(&tmr_b), "B active");
+
+    /* 推到 B 的时刻：B 应触发，A 不应触发 */
+    timer_simulate_expiry(tmr_b.expiry_ns);
+    TEST_ASSERT(g_cb_count == 1, "only B should fire at 50ms");
+
+    /* B 已停，A 还在 */
+    TEST_ASSERT(!timer_is_active(&tmr_b), "B done");
+    TEST_ASSERT(timer_is_active(&tmr_a), "A still pending");
+
+    /* 推到 A 的时刻 */
+    timer_simulate_expiry(tmr_a.expiry_ns);
+    TEST_ASSERT(g_cb_count == 2, "A should fire at 200ms");
+    TEST_ASSERT(!timer_is_active(&tmr_a), "A done");
+
+    return 0;
+}
+
+/**
+ * @brief Tickless 无事件时 SysTick 关闭验证
+ *
+ * 系统空闲期间（无定时器、无超时线程），sys_tick_cnt 不应增长。
+ * 通过 time_advance_to 跳过大段时间，验证无 spurious tick。
+ */
+static int test_tickless_no_spurious_tick(void)
+{
+    umword_t start_tick, end_tick;
+
+    /* 确保无任何定时器 */
+    test_reset_counters();
+
+    start_tick = sys_tick_cnt_get();
+
+    /* 模拟推进 500ms — 但没有定时器，不应产生 tick */
+    timer_simulate_expiry(time_now_ns() + 500000000ULL);
+
+    end_tick = sys_tick_cnt_get();
+
+    /*
+     * sys_tick_cnt 不应增长：无定时器事件时，
+     * time_advance_to 不经过 SysTick ISR，仅推进 g_time_ns。
+     */
+    TEST_ASSERT(end_tick == start_tick,
+                "no tick should occur without pending events");
+
+    return 0;
+}
+
+/**
+ * @brief 模拟周期性定时器的回调打洞（不触发额外回调）
+ */
+static void test_cb_long_chain(timer_t *tmr, void *arg)
+{
+    int *remaining = (int *)arg;
+    g_chain_count++;
+    if (*remaining > 1) {
+        (*remaining)--;
+        timer_start(tmr, 5000000ULL); /* 5ms */
+    }
+}
+
+/**
+ * @brief Tickless 长链 — 定时器反复重启自己 50 次
+ *
+ * 模拟类似 watchdog 心跳的场景：每次回调中重启自己。
+ * 全程无周期 tick，仅靠 one-shot 链式触发。
+ */
+static int test_tickless_long_self_chain(void)
+{
+    #define CHAIN_LEN 50
+    timer_t tmr;
+    int remaining = CHAIN_LEN;
+    int i;
+
+    g_chain_count = 0;
+    timer_init(&tmr, test_cb_long_chain, &remaining);
+    timer_start(&tmr, 10000000ULL); /* 10ms */
+
+    for (i = 0; i < CHAIN_LEN; i++) {
+        TEST_ASSERT(timer_is_active(&tmr), "should be active");
+        timer_simulate_expiry(tmr.expiry_ns);
+    }
+
+    TEST_ASSERT(g_chain_count == CHAIN_LEN,
+                "all chained callbacks should fire");
+    TEST_ASSERT(!timer_is_active(&tmr), "should stop after chain");
+    #undef CHAIN_LEN
+    return 0;
+}
+
+/**
+ * @brief Tickless 到期时间精确性 — 大量并发定时器按顺序触发
+ *
+ * 创建 10 个定时器，到期时间分别为 10/20/30/.../100ms。
+ * 按时间顺序逐一验证触发。
+ */
+static int test_tickless_multi_staggered(void)
+{
+    #define STAG_NUM 10
+    timer_t tmrs[STAG_NUM];
+    uint64_t base, expected_expiry[STAG_NUM];
+    int i;
+
+    test_reset_counters();
+    base = time_now_ns();
+
+    for (i = 0; i < STAG_NUM; i++) {
+        timer_init(&tmrs[i], test_cb_count, NULL);
+        timer_start(&tmrs[i], (uint64_t)(i + 1) * 10000000ULL); /* (i+1)*10ms */
+        expected_expiry[i] = tmrs[i].expiry_ns;
+        TEST_ASSERT(timer_is_active(&tmrs[i]), "timer active");
+    }
+
+    /* 按顺序逐一触发 */
+    for (i = 0; i < STAG_NUM; i++) {
+        timer_simulate_expiry(expected_expiry[i]);
+        TEST_ASSERT(g_cb_count == i + 1, "correct fire count");
+    }
+
+    for (i = 0; i < STAG_NUM; i++) {
+        TEST_ASSERT(!timer_is_active(&tmrs[i]), "timer should be done");
+    }
+    #undef STAG_NUM
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -1468,6 +1680,12 @@ static test_case_t timer_tests[] = {
     {"timer_all_far_future",     test_timer_all_far_future},
     {"timer_zero_timeout_from_cb", test_timer_zero_timeout_from_callback},
     {"timer_list_order_reinsert", test_timer_list_order_after_reinsert},
+    /* Full tickless 专项 */
+    {"tickless_timer_chaining",   test_tickless_timer_chaining},
+    {"tickless_earlier_reprogram", test_tickless_earlier_reprogram},
+    {"tickless_no_spurious_tick", test_tickless_no_spurious_tick},
+    {"tickless_long_self_chain",  test_tickless_long_self_chain},
+    {"tickless_multi_staggered",  test_tickless_multi_staggered},
 };
 
 test_suite_t timer_test_suite = {

@@ -215,11 +215,13 @@ void thread_timeout_add(thread_t *th, umword_t timeout_ticks)
         {
             /* 插入到 entry 之前 */
             slist_add(entry->timeout_node.prev, &th->timeout_node);
+            systick_reprogram();
             return;
         }
     }
     /* 未找到更大的，追加到末尾 */
     slist_add_append(&timeout_list, &th->timeout_node);
+    systick_reprogram();
 }
 
 /**

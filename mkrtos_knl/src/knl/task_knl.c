@@ -13,11 +13,14 @@ static void idle(void *arg)
     assert((umword_t)arg == 0xdeaddead);
     printk("Idle thread running\n");
     run_all_tests();
+    /*
+     * Full tickless idle: SysTick 始终 one-shot，按需唤醒。
+     * 无事件时 SysTick 关闭，仅由其他 IRQ 唤醒，然后
+     * thread_schedule()（在 ISR 中）或 PendSV 切换到就绪线程。
+     */
     while (1)
     {
-        nohz_prepare_idle();
         cpu_sleep();
-        nohz_resume_idle();
     }
 }
 

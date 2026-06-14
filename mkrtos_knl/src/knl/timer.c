@@ -98,6 +98,12 @@ void timer_start(timer_t *tmr, uint64_t timeout_ns)
     timer_insert_sorted(tmr);
 
     cpulock_set(status);
+
+    /*
+     * 新定时器可能早于 SysTick 当前编程的 one-shot 到期时间，
+     * 通知 systick 重新计算并可能提前唤醒。
+     */
+    systick_reprogram();
 }
 
 /**
@@ -121,6 +127,8 @@ void timer_start_periodic(timer_t *tmr, uint64_t period_ns)
     timer_insert_sorted(tmr);
 
     cpulock_set(status);
+
+    systick_reprogram();
 }
 
 /**
