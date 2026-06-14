@@ -16,7 +16,7 @@
         {                                                      \
             printk("\n%s:%d %s\n", __FILE__, __LINE__, #cond); \
             dumpstack();                                       \
-            sys_reset();                                       \
+           /* sys_reset();   */                                    \
             while (1)                                          \
                 ;                                              \
         }                                                      \

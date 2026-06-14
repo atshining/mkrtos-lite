@@ -12,6 +12,9 @@ umword_t sys_tick_cnt_get(void)
 
 void SysTick_Handler(void)
 {
+    bool_t sched = FALSE;
+
     sys_tick_cnt++;
-    thread_timeout_check();
+    sched = thread_timeout_check();
+    thread_schedule();
 }

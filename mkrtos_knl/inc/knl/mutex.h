@@ -1,0 +1,75 @@
+/**
+ * @file mutex.h
+ * @author ATShining (1358745329@qq.com)
+ * @brief 互斥锁 — 支持超时和优先级继承
+ * @version 0.1
+ * @date 2024-01-01
+ *
+ * @copyright Copyright (c) 2024
+ *
+ */
+#pragma once
+
+#include <types.h>
+#include <kobject.h>
+#include <slist.h>
+#include <thread.h>
+
+/**
+ * @brief 互斥锁结构体
+ *
+ * 非递归互斥锁，支持：
+ * - 优先级继承 (priority inheritance)
+ * - 超时等待
+ */
+typedef struct mutex
+{
+    kobject_t kobj;          //!< 内核对象
+    thread_t *holder;        //!< 当前持有者 (NULL = 空闲)
+    slist_head_t wait_list;  //!< 等待队列 (按优先级降序排列)
+    int saved_prio;          //!< 持有者加锁时的优先级
+} mutex_t;
+
+/**
+ * @brief 初始化静态分配的互斥锁
+ */
+void mutex_init(mutex_t *mutex);
+
+/**
+ * @brief 动态创建互斥锁
+ */
+mutex_t *mutex_create(void);
+
+/**
+ * @brief 锁定互斥锁 (无超时，永久等待)
+ *
+ * @return 0 成功，-EDEADLK 死锁
+ */
+int mutex_lock(mutex_t *mutex);
+
+/**
+ * @brief 带超时的锁定互斥锁
+ *
+ * @param timeout_ms 超时时间 (毫秒)，0 表示永久等待
+ * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
+ */
+int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms);
+
+/**
+ * @brief 尝试锁定互斥锁 (非阻塞)
+ *
+ * @return 0 成功，-EBUSY 已被持有
+ */
+int mutex_trylock(mutex_t *mutex);
+
+/**
+ * @brief 解锁互斥锁
+ *
+ * @return 0 成功，-EPERM 不是持有者
+ */
+int mutex_unlock(mutex_t *mutex);
+
+/**
+ * @brief 销毁动态创建的互斥锁
+ */
+void mutex_destroy(mutex_t *mutex);

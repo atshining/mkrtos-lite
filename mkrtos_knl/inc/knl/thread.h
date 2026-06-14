@@ -29,8 +29,8 @@ enum thread_state
     THREAD_IDLE = 0x0,    //!< 空闲状态
     THREAD_SUSPEND = 0x2, //!< 只有接收和发送ipc消息时才能挂起
     THREAD_READY = 0x4,   //!< 在就绪队列中
-    THREAD_DYING = 0x8,   //!< 即将退出
-    THREAD_DEAD = 0x10,   //!< 已退出
+    THREAD_DYING = 0x100, //!< 即将退出
+    THREAD_DEAD = 0x200,  //!< 已退出
 };
 
 #define THREAD_MAGIC 0xdeadead //!< 用于栈溢出检测
@@ -44,13 +44,18 @@ typedef struct thread
     task_t *tk;
     enum thread_state status; //!< 线程状态
 
-    void *k_stack;       //!< 内核栈内存
+    void *k_stack;       //!< 内核栈内存（对齐后）
     size_t k_stack_size; //!< 内核栈大小
 
     void *usp_bottom; //!< 用户栈低
     size_t usp_size;  //!< 用户栈大小
 
-    umword_t magic; //!< maigc
+    slist_head_t timeout_node;    //!< 全局超时链表节点
+    umword_t wakeup_tick;         //!< 唤醒tick (0 = 无超时)
+    slist_head_t wait_node;       //!< 同步对象等待链表节点
+    int original_prio;            //!< 优先级继承前的原始优先级
+    struct mutex *blocking_mutex; //!< 当前阻塞的互斥锁 (NULL = 未阻塞)
+    umword_t magic;               //!< maigc
 } thread_t;
 
 static inline int thread_get_prio(thread_t *th)
@@ -65,11 +70,28 @@ static inline enum thread_state thread_get_status(thread_t *th)
 {
     return th->status;
 }
-static inline void thread_set_state(thread_t *th, enum thread_state status)
+static inline void thread_set_state(thread_t *th,
+                                    enum thread_state status)
 {
     th->status = status;
     _dmb(ish);
 }
+static inline void thread_add_state(thread_t *th,
+                                    enum thread_state status)
+{
+    th->status |= status;
+    _dmb(ish);
+}
+static inline void thread_change_state(thread_t *th,
+                                       enum thread_state status, enum thread_state mask)
+{
+    th->status = (th->status & ~mask) | status;
+    _dmb(ish);
+}
+
+struct mutex;
+typedef struct mutex mutex_t;
+
 thread_t *thread_get_current(void);
 
 thread_t *thread_create_without_stack(int prio);
@@ -78,4 +100,13 @@ void thread_run(thread_t *th);
 thread_t *thread_create_run(size_t stack_size, int prio,
                             void (*entry)(void *arg), void *arg);
 void thread_schedule(void);
+void thread_schedule_direct(void);
 void thread_suspend(void);
+int thread_change_prio(thread_t *th, int new_prio);
+int thread_change_self_prio(int new_prio);
+
+/* 超时基础设施 */
+void thread_timeout_init(void);
+void thread_timeout_add(thread_t *th, umword_t timeout_ticks);
+void thread_timeout_del(thread_t *th);
+bool_t thread_timeout_check(void);

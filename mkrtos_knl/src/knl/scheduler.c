@@ -70,7 +70,7 @@ bool_t scheduler_add(sched_t *node)
     mword_t status;
     status = scheduler_lock(scheduler_get_cpu(cpu));
 
-    assert(node_th->magic == THREAD_MAGIC);
+    assert(thread_get_status(node_th) & THREAD_READY);
     scheduler_t *sched = scheduler_get_cpu(cpu);
     assert(node->prio >= 0);
     assert(node->prio < PRIO_MAX);
@@ -98,7 +98,7 @@ void scheduler_del(sched_t *node)
 
     status = scheduler_lock(sched);
     assert(cpulock_get_status());
-    assert(thread_get_status(th) == THREAD_SUSPEND);
+    assert(thread_get_status(th) & THREAD_SUSPEND);
     assert(node->prio >= 0);
     assert(node->prio < PRIO_MAX);
     slist_del(&node->node);

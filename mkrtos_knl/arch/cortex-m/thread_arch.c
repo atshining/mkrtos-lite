@@ -11,20 +11,44 @@ void thread_sche_arch(void)
  * @brief 架构相关的线程退出处理函数
  *
  * 在线程退出时执行架构特定的清理操作。
+ * 线程的内存不在此时释放，而是延迟到 schde_to() 中
+ * （线程上下文已完全保存后）安全释放，避免 use-after-free。
  *
  * @param 无x
- * @return 无
+ * @return 无（永远不返回）
  */
 void thread_exit_arch(void)
 {
     mword_t status;
     thread_t *cur_th = thread_get_current();
 
-    thread_set_state(cur_th, THREAD_DYING); // 标记线程将死亡
     status = cpulock_lock();
-    kobject_list_remove(&cur_th->kobj);
-    thread_suspend();
+
+    /*
+     * 设置状态为 SUSPEND | DYING：
+     * - THREAD_SUSPEND 满足 scheduler_del 的前置条件断言
+     * - THREAD_DYING   标记由 schde_to() 在上下文保存后安全释放
+     */
+    thread_set_state(cur_th, THREAD_SUSPEND);
+    thread_add_state(cur_th, THREAD_DYING);
+
+    /* 从就绪队列移除，确保不再被调度 */
+    scheduler_del(&cur_th->sche);
+
+    /* 触发 PendSV 上下文切换，当前线程的栈/TCB 将在 schde_to() 中释放 */
+    thread_schedule();
     cpulock_set(status);
+
+    /*
+     * 正常情况下 PendSV 在此处立即触发，永远不会到达下面的代码。
+     * 如果因任何原因 PendSV 未能触发（如就绪队列为空），
+     * 死循环防止当前函数返回后递归重入自身导致栈溢出 HardFault。
+     */
+    while (1)
+    {
+        /* PendSV 触发前不应到达此处 */
+        cpu_sleep();
+    }
 }
 void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
 {
@@ -38,4 +62,5 @@ void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
     cur_th->sp.knl_sp = (char *)cur_pf; // 设置内核栈
     cur_th->sp.user_sp = 0;
     cur_th->sp.ctrl_reg = 0xfffffff9; // 特权模式
+    cur_th->sp.primask = 0;           // 新线程中断使能
 }

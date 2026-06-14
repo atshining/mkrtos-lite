@@ -31,12 +31,21 @@ static boot_info_t boot_info; //!< 启动信息
 
 void sys_startup(void)
 {
+    /*
+     * 关闭 STKALIGN (SCB->CCR bit 9)。
+     * 启用时硬件会在异常入口对非 8 字节对齐的 SP 自动插入 4 字节 padding，
+     * 导致 PendSV 保存的 knl_sp 比直接切换期望的多偏移 4 字节。
+     * 直接切换恢复时不走异常返回，无法修正这个 padding，栈被逐步蚕食。
+     * 现所有线程栈均已通过 kmem_alloc_align(..., 8) 保证 8 字节对齐，
+     * STKALIGN 已无必要。
+     */
+    #define SCB_CCR (*(volatile uint32_t *)0xE000ED14)
+    SCB_CCR &= ~(1UL << 9);
+
     // 设置 systick 与 pendsv优先级为最低
     write_reg(REG0_ADDR, MASK_LSB(read_reg(REG0_ADDR), 16) | 0xffffUL);
     // 清空psp寄存器
     write_sysreg(0, psp);
-    // 开启pensv中断
-    write_reg(REG1_ADDR, 0x10000000);
     // 初始化systick时钟
     SysTick_Config(SystemCoreClock / CONFIG_SYS_SCHE_HZ);
 }
@@ -110,7 +119,7 @@ void arch_init(void)
     SystemInit();
     mpu_init();
 
-    // cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
+    cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
 
     // RCC_ClocksTypeDef RCC_ClocksStatus;
     // RCC_GetClocksFreq(&RCC_ClocksStatus);

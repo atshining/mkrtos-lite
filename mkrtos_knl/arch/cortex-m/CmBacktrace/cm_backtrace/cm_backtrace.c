@@ -53,10 +53,10 @@ extern const int CODE_SECTION_END(CMB_CODE_SECTION_NAME);
 #pragma section = CMB_CSTACK_BLOCK_NAME
 #pragma section = CMB_CODE_SECTION_NAME
 #elif defined(__GNUC__)
-extern const int CMB_CSTACK_BLOCK_START;
-extern const int CMB_CSTACK_BLOCK_END;
-extern const int CMB_CODE_SECTION_START;
-extern const int CMB_CODE_SECTION_END;
+// extern const int CMB_CSTACK_BLOCK_START;
+// extern const int CMB_CSTACK_BLOCK_END;
+// extern const int CMB_CODE_SECTION_START;
+// extern const int CMB_CODE_SECTION_END;
 #else
 #error "not supported compiler"
 #endif
@@ -465,13 +465,18 @@ static void print_call_stack(uint32_t sp)
 
     for (i = 0; i < cur_depth; i++)
     {
-        sprintf(call_stack_info + i * (8 + 1), "%08lx", (unsigned long)call_stack_buf[i] - (umword_t)(task_get_current()->text_addr));
+        // sprintf(call_stack_info + i * (8 + 1), "%08lx",
+        //         (unsigned long)call_stack_buf[i] - (umword_t)(task_get_current()->text_addr));TODO:
+        sprintf(call_stack_info + i * (8 + 1), "%08lx",
+                (unsigned long)call_stack_buf[i]);
         call_stack_info[i * (8 + 1) + 8] = ' ';
     }
 
     if (cur_depth)
     {
-        cmb_println(print_info[PRINT_CALL_STACK_INFO], kobject_get_name(&task_get_current()->kobj), CMB_ELF_FILE_EXTENSION_NAME, cur_depth * (8 + 1),
+        cmb_println(print_info[PRINT_CALL_STACK_INFO],
+                    kobject_get_name(&task_get_current()->kobj),
+                    CMB_ELF_FILE_EXTENSION_NAME, cur_depth * (8 + 1),
                     call_stack_info);
     }
     else
@@ -717,8 +722,8 @@ void cm_backtrace_fault(uint32_t fault_handler_lr, uint32_t fault_handler_sp)
     CMB_ASSERT(!on_fault);
 
 #ifdef MKRTOS
-    code_start_addr = ((umword_t)(task_get_current()->text_addr));
-    code_size = ((umword_t)(task_get_current()->text_size));
+    code_start_addr = 0; // ((umword_t)(task_get_current()->text_addr));TODO:
+    code_size = 0;       // ((umword_t)(task_get_current()->text_size));
 #endif
 
     on_fault = true;

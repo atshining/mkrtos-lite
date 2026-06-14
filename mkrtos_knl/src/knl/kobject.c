@@ -1,5 +1,6 @@
 #include <kobject.h>
 #include <string.h>
+#include <auto_call.h>
 
 static slist_head_t kobj_list[KNL_OBJ_TYPE_MAX];
 
@@ -10,6 +11,7 @@ void kobject_list_init(void)
         slist_init(&kobj_list[i]);
     }
 }
+INIT_KOBJ(kobject_list_init);
 void kobject_release_dec_and_check(kobject_t *kobj)
 {
     if (ref_counter_dec(&kobj->inc) == 1)

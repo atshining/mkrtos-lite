@@ -17,6 +17,7 @@
 extern test_suite_t chardev_test_suite;
 extern test_suite_t thread_test_suite;
 extern test_suite_t mm_chain_test_suite;
+extern test_suite_t mutex_test_suite;
 
 /**
  * @brief 已注册的测试套件列表
@@ -25,6 +26,7 @@ static test_suite_t *test_suites[] = {
     &chardev_test_suite,
     &thread_test_suite,
     &mm_chain_test_suite,
+    &mutex_test_suite,
 };
 
 /**

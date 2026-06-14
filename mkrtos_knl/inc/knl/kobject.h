@@ -23,6 +23,7 @@ enum knl_obj_type
     BASE_KOBJ_TYPE,
     THREAD_KOBJ_TYPE,
     TASK_KOBJ_TYPE,
+    MUTEX_KOBJ_TYPE,
     KNL_OBJ_TYPE_MAX,
 };
 /**
@@ -59,7 +60,6 @@ void kobject_release_dec_and_check(kobject_t *kobj);
 void kobject_set_name(kobject_t *kobj, const char *name);
 char *kobject_get_name(kobject_t *kobj);
 void kobject_invalidate(kobject_t *kobj);
-bool_t kobject_put(kobject_t *kobj);
 static inline void kobject_init(kobject_t *kobj, enum knl_obj_type type)
 {
     spinlock_init(&kobj->lock);

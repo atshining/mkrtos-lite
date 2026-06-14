@@ -88,10 +88,7 @@ static inline __attribute__((optimize(0))) void preemption(void)
     cli();
 }
 
-static inline umword_t intr_status(void)
-{
-    return read_sysreg(PRIMASK);
-}
+
 static inline void dumpstack(void)
 {
 }

@@ -29,6 +29,12 @@ config KNL_TEXT_SIZE
 
 endmenu
 
+config MUTEX
+    bool "Enable mutex support"
+    default y
+    help
+        Enable mutex with priority inheritance and timeout support.
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000

@@ -7,11 +7,16 @@
 #define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04
 
-typedef struct sp_info
+/*
+ * PendSV 和 thread_sche_arch_direct 用 LDRD 从 sp_info 加载 user_sp/knl_sp，
+ * LDRD 要求源地址 8 字节对齐，因此整个结构体必须 8 字节对齐。
+ */
+typedef struct __attribute__((aligned(8))) sp_info
 {
     void *user_sp;    //!< 用户态的sp
     void *knl_sp;     //!< 内核sp
     mword_t ctrl_reg; //!< 使用的栈类型
+    umword_t primask; //!< 保存的 PRIMASK (直接调度路径使用)
 } sp_info_t;
 
 #define SC_REG0 8

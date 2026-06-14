@@ -40,7 +40,7 @@ PendSV_Handler:
 	push {r4}
 	ldr r4, =scheduler
 	ldr r4, [r4]
-	//! psp为零时，立刻调度一次
+	//! next_sche为零时，立刻调度一次，不保存r4-r11
 	CBZ r4, thread_sche
 	pop {r4}
 	SUB R3, R3, #0x20 //R3 -= 32
@@ -254,6 +254,8 @@ call_schde_to_direct:
 	@ 3a. Extract sp_info_t from returned pointer.
 	LDRD    R1, R2, [R0]            @ R1 = user_sp, R2 = knl_sp
 	LDR     R3, [R0, #8]            @ R3 = ctrl_reg
+	LDR     R12, [R0, #12]          @ R12 = primask
+	MSR     PRIMASK, R12            @ restore PRIMASK for new thread
 
 	@ 3b. Stash values we'll need after registers are reloaded.
 	LDR     R12, =__sche_direct_ctrl_save
@@ -273,6 +275,11 @@ call_schde_to_direct:
 	@     extended by 0x48 (S0-S15 + FPSCR + padding).
 	MSR     MSP, R2
 	MSR     PSP, R1
+
+	@ NOTE: no cleanup on direct-switch path — pushing to the next
+	@ thread's stack here would leave an offset that PendSV restore
+	@ does not account for, causing stack misalignment.
+	@ Dying-thread cleanup happens exclusively in PendSV path.
 
 #ifdef MKRTOS_USE_FPU
 	@ Frame size: 0x88 with FPU (ctrl_reg bit 4 = 0), 0x40 without

@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.13)
 add_subdirectory(${CONFIG_BOARD_NAME})
 
 file(GLOB deps
-    # CmBacktrace/cm_backtrace/cm_backtrace.c
+    CmBacktrace/cm_backtrace/cm_backtrace.c
     *.c
     *.S
 )

@@ -15,6 +15,7 @@ static void idle(void *arg)
     run_all_tests();
     while (1)
     {
+        cpu_sleep();
     }
 }
 
@@ -39,5 +40,6 @@ void knl_task_init(void)
     thread_knl_ef_set(knl_thread, idle, (umword_t)0xdeaddead);
     thread_run(knl_thread);
     thread_sche_arch();
+    sys_startup();
     sti(); // 打开终端，允许调度
 }
