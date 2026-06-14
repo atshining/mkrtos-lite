@@ -101,6 +101,15 @@ void scheduler_del(sched_t *node)
     assert(thread_get_status(th) & THREAD_SUSPEND);
     assert(node->prio >= 0);
     assert(node->prio < PRIO_MAX);
+
+    /*
+     * 在 slist_del() 之前保存后继节点，用于更新 next_sche 的
+     * RR 位置。slist_del() 现在调用 slist_init() 重置被删除节点，
+     * 因此不能再依赖悬空指针做 RR 遍历。
+     */
+    slist_head_t *next_in_list = node->node.next;
+    bool_t next_sche_points_here = (sched->next_sche == node);
+
     slist_del(&node->node);
 
     if (slist_is_empty(&sched->prio_list[node->prio]))
@@ -119,6 +128,19 @@ void scheduler_del(sched_t *node)
         }
         sched->next_sche = NULL;
     }
+    else if (next_sche_points_here)
+    {
+        /*
+         * next_sche 指向被删除节点，将其推进到后继节点。
+         * 若后继是链表头（被删除节点是尾节点），
+         * 从头节点开始新一轮 RR。
+         */
+        if (next_in_list == &(sched->prio_list[node->prio]))
+        {
+            next_in_list = slist_first(&sched->prio_list[node->prio]);
+        }
+        sched->next_sche = container_of(next_in_list, sched_t, node);
+    }
     scheduler_unlock(sched, status);
 }
 
@@ -135,7 +157,18 @@ sched_t *scheduler_next(void)
     status = scheduler_lock(sche);
     if (sche->next_sche == NULL || slist_is_empty(&sche->next_sche->node))
     {
+        /*
+         * 从 max_prio 链表取第一个节点。
+         * 若链表为空（位图与实际状态不一致的防御），
+         * 必须回退到非空优先级，否则 container_of(head)
+         * 会产出垃圾指针。
+         */
         next = slist_first(&sche->prio_list[sche->max_prio]);
+        if (next == &(sche->prio_list[sche->max_prio]))
+        {
+            /* 所有优先级链表均为空 — 不应发生（idle 始终存在） */
+            assert(0);
+        }
     }
     else
     {

@@ -287,3 +287,21 @@ bool_t thread_timeout_check(void)
 
     return need_resched;
 }
+
+/**
+ * @brief 获取最早超时的 wakeup_tick 值
+ *
+ * 超时链表按 wakeup_tick 升序排列，第一个节点即为最早的超时。
+ * 用于 nohz 计算下一个定时器到期时间。
+ *
+ * @return 最早的绝对 wakeup_tick，无超时则返回 0
+ */
+umword_t thread_timeout_next_tick(void)
+{
+    if (slist_is_empty(&timeout_list)) {
+        return 0;
+    }
+    thread_t *first = container_of(slist_first(&timeout_list),
+                                   thread_t, timeout_node);
+    return first->wakeup_tick;
+}

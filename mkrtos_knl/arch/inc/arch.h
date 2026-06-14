@@ -101,5 +101,14 @@ umword_t sys_tick_cnt_get(void);
 
 uint32_t arch_get_sys_clk(void);
 
+/* High-resolution time base (ns precision) */
+uint64_t time_now_ns(void);
+void time_init_ns(void);
+void time_advance_to(uint64_t target_ns);
+
+/* nohz (tickless idle) support */
+void nohz_prepare_idle(void);
+void nohz_resume_idle(void);
+
 extern void *_sstack;
 extern void *_estack;

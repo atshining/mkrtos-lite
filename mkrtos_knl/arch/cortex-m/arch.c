@@ -48,6 +48,14 @@ void sys_startup(void)
     write_sysreg(0, psp);
     // 初始化systick时钟
     SysTick_Config(SystemCoreClock / CONFIG_SYS_SCHE_HZ);
+
+    /* 初始化高精度时间基准 */
+    time_init_ns();
+
+    /* 使能 DWT 周期计数器，用于高精度时间测量 */
+    (*(volatile uint32_t *)0xE000EDFC) |= (1UL << 24);   // DEMCR.TRCENA
+    (*(volatile uint32_t *)0xE0001004) = 0;               // DWT_CYCCNT = 0
+    (*(volatile uint32_t *)0xE0001000) |= 1;              // DWT_CTRL.CYCCNTENA
 }
 void sys_reset(void)
 {

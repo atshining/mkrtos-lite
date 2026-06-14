@@ -41,6 +41,24 @@ config SYS_SCHE_HZ
     help
         Set the time slice size of the system.
 
+config HIGH_RES_TIMER
+    bool "High-resolution software timer (ns precision)"
+    default y
+    help
+        Enable nanosecond-precision software timers based on SysTick.
+        Provides timer_start/timer_stop/timer_start_periodic API and
+        the time_now_ns() high-resolution time base.
+
+config NO_HZ_IDLE
+    bool "Tickless idle (nohz)"
+    depends on HIGH_RES_TIMER
+    default n
+    help
+        Skip unnecessary periodic ticks when the system is idle.
+        When only the idle thread is runnable, SysTick is programmed
+        as a one-shot for the next timer expiry, reducing power
+        consumption and interrupt overhead.
+
 config PRIO_MAX
     int "The maximum priority of the system."
     default 32

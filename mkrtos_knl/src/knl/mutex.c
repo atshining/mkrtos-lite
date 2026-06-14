@@ -171,7 +171,6 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
      * 下强制即时执行已 pending 的 PendSV。
      */
     thread_schedule();
-    preemption();
 
     /*
      * 被唤醒后继续执行。中断仍处于外层 cpulock_lock 的保护下，

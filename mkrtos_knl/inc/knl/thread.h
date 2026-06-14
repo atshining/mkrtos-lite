@@ -109,3 +109,9 @@ void thread_timeout_init(void);
 void thread_timeout_add(thread_t *th, umword_t timeout_ticks);
 void thread_timeout_del(thread_t *th);
 bool_t thread_timeout_check(void);
+
+/**
+ * @brief 获取下一个线程超时的绝对 tick 值（用于 nohz 计算）
+ * @return 最早的 wakeup_tick，无超时线程则返回 0
+ */
+umword_t thread_timeout_next_tick(void);

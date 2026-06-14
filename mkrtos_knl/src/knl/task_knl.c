@@ -15,7 +15,9 @@ static void idle(void *arg)
     run_all_tests();
     while (1)
     {
+        nohz_prepare_idle();
         cpu_sleep();
+        nohz_resume_idle();
     }
 }
 

@@ -108,7 +108,7 @@ static inline void slist_del(slist_head_t *item)
 	item->prev->next = item->next;
 	item->next->prev = item->prev;
 
-	// slist_init(item);
+	slist_init(item);
 }
 
 /**
