@@ -24,6 +24,9 @@ extern test_suite_t mpu_mem_test_suite;
 #if IS_ENABLED(CONFIG_VFS)
 extern test_suite_t vfs_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+extern test_suite_t littlefs_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -37,6 +40,9 @@ static test_suite_t *test_suites[] = {
     &mutex_test_suite,
 #if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,
+    #endif
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+        &littlefs_test_suite,
     #endif
     &mpu_mem_test_suite,
 };

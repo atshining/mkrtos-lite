@@ -14,6 +14,10 @@
 #include <auto_call.h>
 #include <util.h>
 
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+#include <littlefs_vfs.h>
+#endif
+
 #if IS_ENABLED(CONFIG_VFS)
 /**
  * @brief VFS 系统初始化 — 注册文件系统类型并创建默认挂载
@@ -28,6 +32,9 @@ static void vfs_system_init(void)
     /* 注册文件系统类型 */
     devfs_init();
     ramfs_init();
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+    littlefs_init();
+#endif
 
     /* 创建 ramfs 根文件系统 */
     vfs_type_t *ramfs_type = vfs_find_fs_type("ramfs");
@@ -42,7 +49,12 @@ static void vfs_system_init(void)
     {
         vfs_mount("/dev", devfs_type, NULL, 0);
     }
+
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+    /* 挂载 littlefs 到 /data */
+    littlefs_create_mount("/data", CONFIG_VFS_LITTLEFS_BLOCK_COUNT);
+#endif
 }
 
-INIT_STAGE1(vfs_system_init);
+INIT_STAGE2(vfs_system_init);
 #endif /* CONFIG_VFS */

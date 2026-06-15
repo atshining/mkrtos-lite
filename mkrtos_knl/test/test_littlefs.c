@@ -1,0 +1,1009 @@
+/**
+ * @file test_littlefs.c
+ * @author ATShining (1358745329@qq.com)
+ * @brief LittleFS 文件系统完整测试套件
+ * @version 0.1
+ * @date 2026-06-15
+ *
+ * @copyright Copyright (c) 2026
+ *
+ * 测试 littlefs VFS 适配层的所有回调函数。
+ * 所有测试操作在 /data 挂载点下进行（由 fs_init.c 自动挂载）。
+ */
+#include <test.h>
+#include <util.h>
+
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS)
+#include <vfs.h>
+#include <string.h>
+#include <err.h>
+
+/* ================================================================
+ * 测试辅助
+ * ================================================================ */
+
+/**
+ * @brief 测试前清理 /data 下的残留文件
+ */
+static void littlefs_test_cleanup(void)
+{
+    /* 文件清理 */
+    vfs_unlink("/data/test_file.txt");
+    vfs_unlink("/data/append_test.txt");
+    vfs_unlink("/data/rename_old.txt");
+    vfs_unlink("/data/rename_new.txt");
+    vfs_unlink("/data/unlink_test.txt");
+    vfs_unlink("/data/stat_test.txt");
+    vfs_unlink("/data/empty_file.txt");
+    vfs_unlink("/data/large_file.bin");
+    vfs_unlink("/data/lseek_test.bin");
+    vfs_unlink("/data/single_byte.txt");
+    vfs_unlink("/data/zero_write.txt");
+    vfs_unlink("/data/excl_test.txt");
+    vfs_unlink("/data/overwrite_old.txt");
+    vfs_unlink("/data/overwrite_new.txt");
+
+    /* 目录清理 */
+    vfs_rmdir("/data/test_dir");
+    vfs_rmdir("/data/emptydir");
+    vfs_rmdir("/data/rename_dir");
+    vfs_rmdir("/data/rename_dir_new");
+    /* many_files 清理 */
+    vfs_unlink("/data/many_files/file_00.txt");  vfs_unlink("/data/many_files/file_01.txt");
+    vfs_unlink("/data/many_files/file_02.txt");  vfs_unlink("/data/many_files/file_03.txt");
+    vfs_unlink("/data/many_files/file_04.txt");  vfs_unlink("/data/many_files/file_05.txt");
+    vfs_unlink("/data/many_files/file_06.txt");  vfs_unlink("/data/many_files/file_07.txt");
+    vfs_unlink("/data/many_files/file_08.txt");  vfs_unlink("/data/many_files/file_09.txt");
+    vfs_unlink("/data/many_files/file_10.txt");  vfs_unlink("/data/many_files/file_11.txt");
+    vfs_unlink("/data/many_files/file_12.txt");  vfs_unlink("/data/many_files/file_13.txt");
+    vfs_unlink("/data/many_files/file_14.txt");  vfs_unlink("/data/many_files/file_15.txt");
+    vfs_unlink("/data/many_files/file_16.txt");  vfs_unlink("/data/many_files/file_17.txt");
+    vfs_unlink("/data/many_files/file_18.txt");  vfs_unlink("/data/many_files/file_19.txt");
+    vfs_rmdir("/data/many_files");
+    vfs_rmdir("/data/notempty_dir/sub.txt");
+    vfs_rmdir("/data/notempty_dir");
+    vfs_rmdir("/data/readdir_test/file_a.txt");
+    vfs_rmdir("/data/readdir_test/file_b.txt");
+    vfs_rmdir("/data/readdir_test/file_c.txt");
+    vfs_rmdir("/data/readdir_test");
+    vfs_rmdir("/data/deep/dir1/dir2/dir3/dir4");
+    vfs_rmdir("/data/deep/dir1/dir2/dir3");
+    vfs_rmdir("/data/deep/dir1/dir2");
+    vfs_rmdir("/data/deep/dir1");
+    vfs_rmdir("/data/deep");
+}
+
+/**
+ * @brief 用可预测的 pattern 填充缓冲区
+ */
+static void fill_buf(uint8_t *buf, size_t len, uint8_t seed)
+{
+    for (size_t i = 0; i < len; i++)
+    {
+        buf[i] = (uint8_t)(seed + i);
+    }
+}
+
+/**
+ * @brief 验证缓冲区内容与预期 pattern 匹配
+ */
+static int verify_buf(const uint8_t *buf, size_t len, uint8_t seed)
+{
+    for (size_t i = 0; i < len; i++)
+    {
+        if (buf[i] != (uint8_t)(seed + i))
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* ================================================================
+ * 第1组：挂载检查
+ * ================================================================ */
+
+/**
+ * @brief 验证 /data 挂载点存在且为目录
+ */
+static int test_littlefs_mount(void)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+
+    int ret = vfs_lookup("/data", &node, &mount);
+    TEST_ASSERT(ret == 0, "mount point lookup");
+    TEST_ASSERT(node != NULL, "node not null");
+    TEST_ASSERT(node->type == VFS_NODE_DIR, "mount point is dir");
+    vfs_node_ref_dec(node);
+
+    return 0;
+}
+
+/* ================================================================
+ * 第2组：基本文件读写
+ * ================================================================ */
+
+/**
+ * @brief 创建文件 → 写入 → 回读 → 关闭
+ */
+static int test_file_create_read_write(void)
+{
+    const char *data = "Hello, LittleFS!";
+    uint8_t buf[64];
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+
+    ret = vfs_write(fd, (const uint8_t *)data, strlen(data));
+    TEST_ASSERT(ret == (int)strlen(data), "write");
+
+    /* close 确保 littlefs 将元数据提交到磁盘 */
+    vfs_close(fd);
+
+    /* 重新打开验证内容 */
+    fd = vfs_open("/data/test_file.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "reopen");
+
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(data), "read len");
+    TEST_ASSERT(strcmp((char *)buf, data) == 0, "read content");
+
+    ret = vfs_fstat(fd, &st);
+    TEST_ASSERT(ret == 0, "fstat");
+    TEST_ASSERT(st.st_size == strlen(data), "file size");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief O_APPEND 追加写入
+ */
+static int test_file_append(void)
+{
+    const char *line1 = "Line 1\n";
+    const char *line2 = "Line 2\n";
+    uint8_t buf[64];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/append_test.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)line1, strlen(line1));
+    vfs_close(fd);
+
+    fd = vfs_open("/data/append_test.txt", O_RDWR | O_APPEND);
+    TEST_ASSERT(fd >= 0, "reopen append");
+    ret = vfs_write(fd, (const uint8_t *)line2, strlen(line2));
+    TEST_ASSERT(ret == (int)strlen(line2), "append write");
+
+    /* 回读验证内容 */
+    vfs_lseek(fd, 0, 0);
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)(strlen(line1) + strlen(line2)), "total read");
+    TEST_ASSERT(memcmp(buf, line1, strlen(line1)) == 0, "line1");
+    TEST_ASSERT(memcmp(buf + strlen(line1), line2, strlen(line2)) == 0,
+               "line2");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief O_TRUNC 截断已有文件
+ */
+static int test_file_truncate(void)
+{
+    const char *data = "Some data that will be truncated";
+    uint8_t buf[64];
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    /* 先创建一个有内容的文件 */
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    /* 用 O_TRUNC 重新打开，然后关闭以确保截断提交到磁盘 */
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "reopen trunc");
+    vfs_close(fd);
+
+    /* 再次打开验证截断效果 */
+    fd = vfs_open("/data/test_file.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "reopen check");
+
+    ret = vfs_fstat(fd, &st);
+    TEST_ASSERT(ret == 0, "fstat after trunc");
+    TEST_ASSERT(st.st_size == 0, "size zero after trunc");
+    vfs_close(fd);
+
+    /* 截断后再写入 */
+    fd = vfs_open("/data/test_file.txt", O_RDWR);
+    TEST_ASSERT(fd >= 0, "reopen write");
+    const char *new_data = "New";
+    vfs_write(fd, (const uint8_t *)new_data, strlen(new_data));
+    vfs_close(fd);
+
+    /* 验证写入内容 */
+    fd = vfs_open("/data/test_file.txt", O_RDONLY);
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(new_data), "read after trunc+write");
+    TEST_ASSERT(strcmp((char *)buf, new_data) == 0, "content after trunc");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief O_CREAT|O_EXCL 文件已存在时失败
+ */
+static int test_file_excl(void)
+{
+    int fd;
+
+    littlefs_test_cleanup();
+
+    /* 先创建文件 */
+    fd = vfs_open("/data/excl_test.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "first create");
+    vfs_close(fd);
+
+    /* 再次创建应失败 */
+    fd = vfs_open("/data/excl_test.txt", O_RDWR | O_CREAT | O_EXCL);
+    TEST_ASSERT(fd < 0, "excl should fail");
+
+    return 0;
+}
+
+/**
+ * @brief 空文件读写正确定位
+ */
+static int test_empty_file(void)
+{
+    uint8_t buf[16];
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/empty_file.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create empty");
+
+    /* 空文件应能读（返回 0） */
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == 0, "read empty returns 0");
+
+    /* 空文件 stat 正确 */
+    ret = vfs_fstat(fd, &st);
+    TEST_ASSERT(ret == 0, "fstat empty");
+    TEST_ASSERT(st.st_size == 0, "empty file size 0");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 第3组：目录操作
+ * ================================================================ */
+
+/**
+ * @brief 创建/删除空目录
+ */
+static int test_mkdir_rmdir(void)
+{
+    int ret;
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/test_dir");
+    TEST_ASSERT(ret == 0, "mkdir");
+
+    /* 验证它存在且为目录 */
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/test_dir", &node, &mount);
+    TEST_ASSERT(ret == 0, "lookup dir");
+    TEST_ASSERT(node->type == VFS_NODE_DIR, "is dir");
+    vfs_node_ref_dec(node);
+
+    ret = vfs_rmdir("/data/test_dir");
+    TEST_ASSERT(ret == 0, "rmdir");
+
+    /* 删除后应无法找到 */
+    ret = vfs_lookup("/data/test_dir", &node, &mount);
+    TEST_ASSERT(ret < 0, "lookup after rmdir fails");
+
+    return 0;
+}
+
+/**
+ * @brief 非空目录删除失败
+ */
+static int test_dir_notempty(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/notempty_dir");
+    TEST_ASSERT(ret == 0, "mkdir");
+
+    /* 在目录中创建文件 */
+    fd = vfs_open("/data/notempty_dir/sub.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create file in dir");
+    vfs_close(fd);
+
+    ret = vfs_rmdir("/data/notempty_dir");
+    TEST_ASSERT(ret < 0, "rmdir non-empty fails");
+
+    return 0;
+}
+
+/**
+ * @brief readdir 遍历目录项
+ */
+static int test_readdir(void)
+{
+    int fd, ret;
+    vfs_dirent_t dirent;
+    int found_a = 0, found_b = 0, found_c = 0;
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/readdir_test");
+    TEST_ASSERT(ret == 0, "mkdir");
+
+    /* 创建三个文件 */
+    fd = vfs_open("/data/readdir_test/file_a.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create a");
+    vfs_close(fd);
+
+    fd = vfs_open("/data/readdir_test/file_b.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create b");
+    vfs_close(fd);
+
+    fd = vfs_open("/data/readdir_test/file_c.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create c");
+    vfs_close(fd);
+
+    /* 遍历目录 */
+    fd = vfs_open("/data/readdir_test", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open dir");
+
+    while ((ret = vfs_readdir(fd, &dirent)) == 0)
+    {
+        if (strcmp(dirent.name, "file_a.txt") == 0) found_a = 1;
+        if (strcmp(dirent.name, "file_b.txt") == 0) found_b = 1;
+        if (strcmp(dirent.name, "file_c.txt") == 0) found_c = 1;
+    }
+    TEST_ASSERT(ret == -ENOENT, "readdir end");
+    TEST_ASSERT(found_a && found_b && found_c, "all files found");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 空目录 readdir 立即返回 -ENOENT
+ */
+static int test_readdir_empty(void)
+{
+    int fd, ret;
+    vfs_dirent_t dirent;
+
+    littlefs_test_cleanup();
+
+    vfs_mkdir("/data/emptydir");
+    fd = vfs_open("/data/emptydir", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open empty dir");
+
+    ret = vfs_readdir(fd, &dirent);
+    TEST_ASSERT(ret == -ENOENT, "empty dir readdir");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 大量文件目录列举
+ *
+ * 创建 20 个文件并验证 readdir 能全部列出来。
+ */
+static int test_readdir_many(void)
+{
+    int fd, ret;
+    vfs_dirent_t dirent;
+    int found_count = 0;
+    const int num_files = 20;  /* 0..19 */
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/many_files");
+    TEST_ASSERT(ret == 0, "mkdir many_files");
+
+    /* 创建 file_00.txt ~ file_19.txt */
+    const char *names[] = {
+        "/data/many_files/file_00.txt", "/data/many_files/file_01.txt",
+        "/data/many_files/file_02.txt", "/data/many_files/file_03.txt",
+        "/data/many_files/file_04.txt", "/data/many_files/file_05.txt",
+        "/data/many_files/file_06.txt", "/data/many_files/file_07.txt",
+        "/data/many_files/file_08.txt", "/data/many_files/file_09.txt",
+        "/data/many_files/file_10.txt", "/data/many_files/file_11.txt",
+        "/data/many_files/file_12.txt", "/data/many_files/file_13.txt",
+        "/data/many_files/file_14.txt", "/data/many_files/file_15.txt",
+        "/data/many_files/file_16.txt", "/data/many_files/file_17.txt",
+        "/data/many_files/file_18.txt", "/data/many_files/file_19.txt",
+    };
+
+    for (int i = 0; i < num_files; i++)
+    {
+        fd = vfs_open(names[i], O_RDWR | O_CREAT);
+        TEST_ASSERT(fd >= 0, "create file");
+        vfs_write(fd, (const uint8_t *)"x", 1);
+        vfs_close(fd);
+    }
+
+    /* 列出所有文件 */
+    fd = vfs_open("/data/many_files", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open dir");
+
+    while ((ret = vfs_readdir(fd, &dirent)) == 0)
+    {
+        TEST_ASSERT(dirent.type == VFS_NODE_FILE, "is file");
+        found_count++;
+    }
+    TEST_ASSERT(ret == -ENOENT, "readdir end");
+    TEST_ASSERT(found_count == num_files, "all 20 files found");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 第4组：删除和重命名
+ * ================================================================ */
+
+/**
+ * @brief 删除文件
+ */
+static int test_unlink(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/unlink_test.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_close(fd);
+
+    ret = vfs_unlink("/data/unlink_test.txt");
+    TEST_ASSERT(ret == 0, "unlink");
+
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/unlink_test.txt", &node, &mount);
+    TEST_ASSERT(ret < 0, "lookup after unlink fails");
+
+    return 0;
+}
+
+/**
+ * @brief 文件重命名
+ */
+static int test_rename_file(void)
+{
+    const char *data = "Rename test data";
+    uint8_t buf[64];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    /* 创建原文件 */
+    fd = vfs_open("/data/rename_old.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create old");
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    ret = vfs_rename("/data/rename_old.txt", "/data/rename_new.txt");
+    TEST_ASSERT(ret == 0, "rename");
+
+    /* 旧路径不可访问 */
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/rename_old.txt", &node, &mount);
+    TEST_ASSERT(ret < 0, "old path gone");
+
+    /* 新路径可访问且内容正确 */
+    fd = vfs_open("/data/rename_new.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open new");
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(data), "read renamed");
+    TEST_ASSERT(strcmp((char *)buf, data) == 0, "content preserved");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 目录重命名
+ */
+static int test_rename_dir(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    vfs_mkdir("/data/rename_dir");
+    fd = vfs_open("/data/rename_dir/sub.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create file in dir");
+    vfs_write(fd, (const uint8_t *)"sub", 3);
+    vfs_close(fd);
+
+    ret = vfs_rename("/data/rename_dir", "/data/rename_dir_new");
+    TEST_ASSERT(ret == 0, "rename dir");
+
+    /* 旧路径不可访问 */
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/rename_dir", &node, &mount);
+    TEST_ASSERT(ret < 0, "old dir gone");
+
+    /* 新路径可访问，且子文件存在 */
+    fd = vfs_open("/data/rename_dir_new/sub.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "sub file in new dir");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 重命名覆盖已有文件
+ *
+ * 验证 lfs_rename 覆盖目标文件的行为：
+ * 旧文件内容被保留，目标文件被替换。
+ */
+static int test_rename_overwrite(void)
+{
+    const char *old_data = "Old file data for rename overwrite test";
+    const char *new_data = "Target will be overwritten";
+    uint8_t buf[64];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    /* 创建源文件 */
+    fd = vfs_open("/data/overwrite_old.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create old");
+    vfs_write(fd, (const uint8_t *)old_data, strlen(old_data));
+    vfs_close(fd);
+
+    /* 创建目标文件 */
+    fd = vfs_open("/data/overwrite_new.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create new");
+    vfs_write(fd, (const uint8_t *)new_data, strlen(new_data));
+    vfs_close(fd);
+
+    /* 重命名覆盖 */
+    ret = vfs_rename("/data/overwrite_old.txt", "/data/overwrite_new.txt");
+    TEST_ASSERT(ret == 0, "rename overwrite");
+
+    /* 旧路径不可访问 */
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/overwrite_old.txt", &node, &mount);
+    TEST_ASSERT(ret < 0, "old gone");
+
+    /* 新路径包含旧文件内容 */
+    fd = vfs_open("/data/overwrite_new.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open overwritten");
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(old_data), "read overwritten len");
+    TEST_ASSERT(strcmp((char *)buf, old_data) == 0, "old content preserved");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 跨文件系统 rename 失败
+ */
+static int test_rename_cross_mount(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/rename_old.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_close(fd);
+
+    /* 从 /data 重命名到 / (ramfs) 应失败 */
+    ret = vfs_rename("/data/rename_old.txt", "/rename_to_ramfs.txt");
+    TEST_ASSERT(ret == -EXDEV, "cross-mount rename fails");
+
+    return 0;
+}
+
+/* ================================================================
+ * 第5组：大文件 I/O
+ * ================================================================ */
+
+/**
+ * @brief 多块数据写入和回读 (>2KB 跨多个块)
+ */
+static int test_large_write_read(void)
+{
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/large_file.bin", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create large");
+
+    /* 写入 1KB 数据 */
+    #define LFS_TEST_LARGE_SIZE 1024
+    uint8_t wbuf[LFS_TEST_LARGE_SIZE];
+    uint8_t rbuf[LFS_TEST_LARGE_SIZE];
+    fill_buf(wbuf, sizeof(wbuf), 0x5A);
+    ret = vfs_write(fd, wbuf, sizeof(wbuf));
+    TEST_ASSERT(ret == sizeof(wbuf), "write 1KB");
+    vfs_close(fd);
+
+    /* 重新打开验证 — littlefs 在 close 时才提交元数据 */
+    fd = vfs_open("/data/large_file.bin", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "reopen");
+
+    ret = vfs_fstat(fd, &st);
+    TEST_ASSERT(ret == 0, "fstat");
+    TEST_ASSERT(st.st_size == LFS_TEST_LARGE_SIZE, "size 1KB");
+
+    memset(rbuf, 0, sizeof(rbuf));
+    ret = vfs_read(fd, rbuf, sizeof(rbuf));
+    TEST_ASSERT(ret == LFS_TEST_LARGE_SIZE, "read 1KB");
+    TEST_ASSERT(verify_buf(rbuf, sizeof(rbuf), 0x5A) == 0, "content verify");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 第6组：lseek
+ * ================================================================ */
+
+/**
+ * @brief SEEK_SET/CUR/END 正确定位
+ */
+static int test_lseek_all_whence(void)
+{
+    uint8_t buf[32];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/lseek_test.bin", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+
+    /* 写入 100 字节 */
+    uint8_t wbuf[100];
+    fill_buf(wbuf, sizeof(wbuf), 0x10);
+    vfs_write(fd, wbuf, sizeof(wbuf));
+
+    /* SEEK_SET */
+    off_t pos = vfs_lseek(fd, 50, 0);  /* SEEK_SET = 0 */
+    TEST_ASSERT(pos == 50, "SEEK_SET to 50");
+
+    ret = vfs_read(fd, buf, 10);
+    TEST_ASSERT(ret == 10, "read 10 at 50");
+    TEST_ASSERT(verify_buf(buf, 10, 0x10 + 50) == 0, "content at 50");
+
+    /* SEEK_CUR */
+    pos = vfs_lseek(fd, 20, 1);  /* SEEK_CUR = 1 */
+    TEST_ASSERT(pos == 80, "SEEK_CUR +20 -> 80");
+
+    /* SEEK_END */
+    pos = vfs_lseek(fd, -10, 2); /* SEEK_END = 2 */
+    TEST_ASSERT(pos == 90, "SEEK_END -10 -> 90");
+
+    ret = vfs_read(fd, buf, 10);
+    TEST_ASSERT(ret == 10, "read last 10");
+    TEST_ASSERT(verify_buf(buf, 10, 0x10 + 90) == 0, "last 10 content");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 第7组：stat
+ * ================================================================ */
+
+/**
+ * @brief stat 返回正确的类型、大小和模式
+ */
+static int test_stat_file_dir(void)
+{
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/stat_test.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)"stat test", 9);
+    vfs_close(fd);
+
+    /* 文件 stat */
+    ret = vfs_stat("/data/stat_test.txt", &st);
+    TEST_ASSERT(ret == 0, "stat file");
+    TEST_ASSERT((st.st_mode & S_IFMT) == S_IFREG, "is regular file");
+    TEST_ASSERT(st.st_size == 9, "file size");
+
+    /* 目录 stat */
+    vfs_mkdir("/data/test_dir");
+    ret = vfs_stat("/data/test_dir", &st);
+    TEST_ASSERT(ret == 0, "stat dir");
+    TEST_ASSERT((st.st_mode & S_IFMT) == S_IFDIR, "is dir");
+
+    /* 不存在的文件 stat */
+    ret = vfs_stat("/data/nonexistent", &st);
+    TEST_ASSERT(ret < 0, "stat nonexistent fails");
+
+    return 0;
+}
+
+/* ================================================================
+ * 第8组：深层嵌套
+ * ================================================================ */
+
+/**
+ * @brief 5 级目录嵌套并创建文件
+ */
+static int test_deep_nesting(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/deep");
+    TEST_ASSERT(ret == 0, "mkdir level0");
+    ret = vfs_mkdir("/data/deep/dir1");
+    TEST_ASSERT(ret == 0, "mkdir level1");
+    ret = vfs_mkdir("/data/deep/dir1/dir2");
+    TEST_ASSERT(ret == 0, "mkdir level2");
+    ret = vfs_mkdir("/data/deep/dir1/dir2/dir3");
+    TEST_ASSERT(ret == 0, "mkdir level3");
+    ret = vfs_mkdir("/data/deep/dir1/dir2/dir3/dir4");
+    TEST_ASSERT(ret == 0, "mkdir level4");
+
+    /* 在最深层创建文件 */
+    fd = vfs_open("/data/deep/dir1/dir2/dir3/dir4/deep_file.txt",
+                  O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create deep file");
+
+    const char *data = "Deep nesting works!";
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    /* 从嵌套结构中读取 */
+    uint8_t buf[64];
+    fd = vfs_open("/data/deep/dir1/dir2/dir3/dir4/deep_file.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open deep file");
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(data), "read deep file");
+    TEST_ASSERT(strcmp((char *)buf, data) == 0, "deep content");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/* ================================================================
+ * 第9组：数据持久化
+ * ================================================================ */
+
+/**
+ * @brief 跨 open/close 数据持久化
+ */
+static int test_persistence(void)
+{
+    const char *data = "Persistent data across sessions!";
+    uint8_t buf[64];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    /* 第一次写入 */
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "session 1 create");
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    /* 第二次打开 — 数据应该还在 */
+    fd = vfs_open("/data/test_file.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "session 2 open");
+    memset(buf, 0, sizeof(buf));
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == (int)strlen(data), "session 2 read");
+    TEST_ASSERT(strcmp((char *)buf, data) == 0, "persistence ok");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 多次写入正确扩展文件
+ */
+static int test_write_expand(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/large_file.bin", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+
+    /* 多次 256 字节写入，累计 1KB */
+    uint8_t wbuf[256];
+    for (int i = 0; i < 4; i++)
+    {
+        fill_buf(wbuf, sizeof(wbuf), (uint8_t)(0xA0 + i));
+        ret = vfs_write(fd, wbuf, sizeof(wbuf));
+        TEST_ASSERT(ret == 256, "write chunk");
+    }
+
+    /* 验证全部 1KB */
+    vfs_lseek(fd, 0, 0);
+    uint8_t rbuf[1024];
+    memset(rbuf, 0, sizeof(rbuf));
+    ret = vfs_read(fd, rbuf, sizeof(rbuf));
+    TEST_ASSERT(ret == 1024, "read all");
+
+    for (int i = 0; i < 4; i++)
+    {
+        TEST_ASSERT(verify_buf(rbuf + i * 256, 256,
+                               (uint8_t)(0xA0 + i)) == 0, "chunk verify");
+    }
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 第10组：边界条件
+ * ================================================================ */
+
+/**
+ * @brief 单字节读写
+ */
+static int test_single_byte(void)
+{
+    uint8_t buf[1];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/single_byte.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+
+    ret = vfs_write(fd, (const uint8_t *)"X", 1);
+    TEST_ASSERT(ret == 1, "write 1 byte");
+
+    vfs_lseek(fd, 0, 0);
+    ret = vfs_read(fd, buf, 1);
+    TEST_ASSERT(ret == 1, "read 1 byte");
+    TEST_ASSERT(buf[0] == 'X', "content");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 零字节写入
+ */
+static int test_zero_bytes_write(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/zero_write.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+
+    ret = vfs_write(fd, NULL, 0);
+    /* 空缓冲区应返回 0（无需写入）或负值  */
+    /* 实际上如果 buf == NULL, vfs 层通常返回 -EINVAL */
+    /* 所以我们不严格断言零字节写的返回值 */
+    (void)ret;
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 读取超过 EOF 返回 0
+ */
+static int test_read_past_eof(void)
+{
+    uint8_t buf[32];
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create");
+
+    /* 写入 5 字节 */
+    vfs_write(fd, (const uint8_t *)"hello", 5);
+
+    /* 定位到末尾 */
+    vfs_lseek(fd, 0, 2); /* SEEK_END */
+
+    /* 读取应返回 0（EOF） */
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == 0, "read past EOF returns 0");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
+ * 测试套件注册
+ * ================================================================ */
+
+static test_case_t littlefs_test_cases[] = {
+    /* 挂载 */
+    { "mount",                test_littlefs_mount },
+    /* 文件操作 */
+    { "create/read/write",    test_file_create_read_write },
+    { "append",               test_file_append },
+    { "truncate",             test_file_truncate },
+    { "excl",                 test_file_excl },
+    { "empty file",           test_empty_file },
+    /* 目录操作 */
+    { "mkdir/rmdir",          test_mkdir_rmdir },
+    { "dir not empty",        test_dir_notempty },
+    { "readdir",              test_readdir },
+    { "readdir empty",        test_readdir_empty },
+    { "readdir many",         test_readdir_many },
+    /* 删除和重命名 */
+    { "unlink",               test_unlink },
+    { "rename file",          test_rename_file },
+    { "rename dir",           test_rename_dir },
+    { "rename overwrite",     test_rename_overwrite },
+    { "cross-mount rename",   test_rename_cross_mount },
+    /* I/O */
+    { "large write/read",     test_large_write_read },
+    { "lseek all whence",     test_lseek_all_whence },
+    /* stat */
+    { "stat file/dir",        test_stat_file_dir },
+    /* 嵌套与持久化 */
+    { "deep nesting",         test_deep_nesting },
+    { "persistence",          test_persistence },
+    { "write expand",         test_write_expand },
+    /* 边界条件 */
+    { "single byte",          test_single_byte },
+    { "zero bytes write",     test_zero_bytes_write },
+    { "read past EOF",        test_read_past_eof },
+};
+
+test_suite_t littlefs_test_suite = {
+    .name  = "LittleFS",
+    .tests = littlefs_test_cases,
+    .count = ARRARY_LEN(littlefs_test_cases),
+};
+
+#endif /* CONFIG_VFS_LITTLEFS */

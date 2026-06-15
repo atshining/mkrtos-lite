@@ -113,6 +113,65 @@ menu "VFS config"
             A simple RAM-based file system for runtime file and
             directory creation. Supports full CRUD operations.
 
+    config VFS_LITTLEFS
+        bool "Enable littlefs (flash-friendly filesystem)"
+        depends on VFS
+        default n
+        help
+            Enable the littlefs filesystem backed by a RAM block device.
+            littlefs provides power-loss resilience and wear-leveling,
+            suitable for NOR/NAND flash. The RAM block device allows
+            testing without physical flash hardware.
+
+            Total RAM cost with defaults: ~65 KiB (64 KiB block buffer
+            + 1 KiB caches + overhead).
+
+    config VFS_LITTLEFS_BLOCK_SIZE
+        int "Block size (bytes)"
+        depends on VFS_LITTLEFS
+        default 512
+        help
+            Logical block (erase block) size. Must be a multiple of
+            read/prog sizes (16). Typical values: 512, 4096.
+
+    config VFS_LITTLEFS_BLOCK_COUNT
+        int "Block count"
+        depends on VFS_LITTLEFS
+        default 128
+        help
+            Number of erasable blocks. Total storage = block_size *
+            block_count. Default 128×512 = 64 KiB. Increase for
+            larger datasets.
+
+    config VFS_LITTLEFS_CACHE_SIZE
+        int "Cache size (bytes)"
+        depends on VFS_LITTLEFS
+        default 512
+        help
+            Read and program cache size. Must be a multiple of
+            read/prog sizes and a factor of block size. Larger
+            caches improve sequential I/O performance.
+
+    config VFS_LITTLEFS_THREADSAFE
+        bool "Enable LittleFS thread safety"
+        depends on VFS_LITTLEFS
+        default n
+        help
+            Enable LFS_THREADSAFE to support concurrent access from
+            multiple threads. Adds lock/unlock callbacks to the block
+            device configuration. Only needed when multiple tasks may
+            access the littlefs mount point simultaneously.
+
+    config VFS_LITTLEFS_PATH_MAX
+        int "Maximum internal path length"
+        depends on VFS_LITTLEFS
+        default 64
+        help
+            Maximum length of an internal littlefs path (including
+            leading slash). Paths exceeding this limit will fail
+            with -ENAMETOOLONG. Uses fixed-size buffers to avoid
+            heap fragmentation from frequent path allocations.
+
     config VFS_FD_MAX
         int "Maximum open files per task"
         depends on VFS

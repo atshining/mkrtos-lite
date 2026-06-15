@@ -2,7 +2,7 @@
 
 #include <types.h>
 
-#define THREAD_KNL_STACK_SIZE 1024
+#define THREAD_KNL_STACK_SIZE (1024 * 3)
 
 #define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04

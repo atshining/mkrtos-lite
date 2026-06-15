@@ -3,6 +3,7 @@
 #include <printk.h>
 #include <task_knl.h>
 #include <test.h>
+
 static void print_mkrtos_info(void)
 {
     static const char *start_info[] = {

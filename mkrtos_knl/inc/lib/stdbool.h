@@ -1,5 +1,5 @@
 #pragma once
 
-typedef unsigned char bool;
+#define bool _Bool
 #define false (0)
 #define true (!(false))
