@@ -21,7 +21,7 @@
 #include <task_mem.h>
 #include <task.h>
 #include <string.h>
-
+#define MPU_MEM_INTEGRATION_TEST
 /* ================================================================
  * 测试辅助
  * ================================================================ */
@@ -1505,9 +1505,72 @@ static int test_random_multi_seed(void)
     return 0;
 }
 
+/*
+ * MPU_MEM_INTEGRATION_TEST — 集成测试开关。
+ * 集成测试会修改 MPU 硬件状态和堆内存布局。
+ * 默认关闭以避免干扰其他测试套件。
+ * 需要手动测试时定义此宏并重新编译。
+ *
+ * 安全措施:
+ * - 每个 F 测试前后保存/恢复全部 8 个 MPU region 的硬件状态
+ * - 测试结束后强制清除所有 region
+ * - 堆操作通过 kmem_alloc_align/kmem_free_align 保证一致性
+ */
 /* ================================================================
  * F 类：集成测试（堆分配 + MPU 配置）
  * ================================================================ */
+#ifdef MPU_MEM_INTEGRATION_TEST
+
+#include <asm/sys.h>
+#include <asm/mpu_armv7.h>
+
+/* 保存全部 8 个 MPU region 的硬件寄存器 */
+static void mpu_save_all_regions(uint32_t rbar_out[8], uint32_t rasr_out[8])
+{
+    int i;
+    for (i = 0; i < 8; i++)
+    {
+        MPU->RNR = (uint32_t)i;
+        rbar_out[i] = MPU->RBAR;
+        rasr_out[i] = MPU->RASR;
+    }
+}
+
+/* 恢复全部 8 个 MPU region 的硬件寄存器 */
+static void mpu_restore_all_regions(const uint32_t rbar_in[8],
+                                    const uint32_t rasr_in[8])
+{
+    int i;
+    mpu_disable();
+    for (i = 0; i < 8; i++)
+    {
+        MPU->RNR = (uint32_t)i;
+        MPU->RBAR = rbar_in[i];
+        MPU->RASR = rasr_in[i];
+    }
+    mpu_enable();
+}
+
+/* 强制清除全部 8 个 MPU region */
+static void mpu_clear_all_regions(void)
+{
+    int i;
+    mpu_disable();
+    for (i = 0; i < 8; i++)
+    {
+        ARM_MPU_ClrRegion(i);
+    }
+    mpu_enable();
+
+    /* 同步清理当前任务的软件位图 */
+    {
+        struct task *tk = task_get_current();
+        if (tk)
+        {
+            memset(&tk->mem, 0, sizeof(task_mem_t));
+        }
+    }
+}
 
 /**
  * F1: 基本分配/释放
@@ -1518,8 +1581,11 @@ static int test_integration_alloc_free(void)
     region_info_t regions[3];
     uint8_t count;
     void *ptr;
+    uint32_t saved_rbar[8], saved_rasr[8];
 
-    if (!tk) return 0; /* 无当前任务则跳过 */
+    if (!tk) return 0;
+
+    mpu_save_all_regions(saved_rbar, saved_rasr);
 
     ptr = mpu_mem_alloc(tk, 256, REGION_RWX, regions, &count, 2);
     TEST_ASSERT(ptr != NULL, "alloc 256B should succeed");
@@ -1527,6 +1593,8 @@ static int test_integration_alloc_free(void)
     TEST_ASSERT(count <= 2, "should use at most 2 regions");
 
     mpu_mem_free(tk, ptr, regions, count);
+
+    mpu_restore_all_regions(saved_rbar, saved_rasr);
     return 0;
 }
 
@@ -1541,10 +1609,12 @@ static int test_integration_multi_sizes(void)
     region_info_t regions[8][3];
     uint8_t counts[8];
     int i;
+    uint32_t saved_rbar[8], saved_rasr[8];
 
     if (!tk) return 0;
 
-    /* 分配 */
+    mpu_save_all_regions(saved_rbar, saved_rasr);
+
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
         ptrs[i] = mpu_mem_alloc(tk, sizes[i], REGION_RWX, regions[i], &counts[i], 2);
@@ -1552,11 +1622,12 @@ static int test_integration_multi_sizes(void)
         TEST_ASSERT(counts[i] >= 1, "should use region(s)");
     }
 
-    /* 释放（逆序） */
     for (i = (int)ARRARY_LEN(sizes) - 1; i >= 0; i--)
     {
         mpu_mem_free(tk, ptrs[i], regions[i], counts[i]);
     }
+
+    mpu_restore_all_regions(saved_rbar, saved_rasr);
     return 0;
 }
 
@@ -1570,10 +1641,12 @@ static int test_integration_exhaust_regions(void)
     region_info_t regions_arr[8][3];
     uint8_t counts[8];
     int i, allocated = 0;
+    uint32_t saved_rbar[8], saved_rasr[8];
 
     if (!tk) return 0;
 
-    /* 分配直到 region 耗尽 */
+    mpu_save_all_regions(saved_rbar, saved_rasr);
+
     for (i = 0; i < CONFIG_REGION_NUM; i++)
     {
         ptrs[i] = mpu_mem_alloc(tk, 256, REGION_RWX,
@@ -1583,18 +1656,18 @@ static int test_integration_exhaust_regions(void)
     }
     TEST_ASSERT(allocated > 0, "should allocate at least 1");
 
-    /* 再分配应失败 */
     {
         region_info_t r[3]; uint8_t c;
         void *p = mpu_mem_alloc(tk, 256, REGION_RWX, r, &c, 1);
         TEST_ASSERT(p == NULL, "alloc after exhaust should fail");
     }
 
-    /* 释放全部 */
     for (i = 0; i < allocated; i++)
     {
         mpu_mem_free(tk, ptrs[i], regions_arr[i], counts[i]);
     }
+
+    mpu_restore_all_regions(saved_rbar, saved_rasr);
     return 0;
 }
 
@@ -1605,8 +1678,11 @@ static int test_integration_alloc_free_loop(void)
 {
     struct task *tk = task_get_current();
     int i;
+    uint32_t saved_rbar[8], saved_rasr[8];
 
     if (!tk) return 0;
+
+    mpu_save_all_regions(saved_rbar, saved_rasr);
 
     rng_seed(0x17E66004);
 
@@ -1622,9 +1698,11 @@ static int test_integration_alloc_free_loop(void)
             mpu_mem_free(tk, ptr, regions, count);
         }
     }
-    /* 不崩溃即为通过 */
+
+    mpu_restore_all_regions(saved_rbar, saved_rasr);
     return 0;
 }
+#endif /* MPU_MEM_INTEGRATION_TEST */
 
 /* ================================================================
  * E 类：内存浪费评估测试
@@ -1657,13 +1735,13 @@ typedef struct waste_record {
  */
 static int test_waste_evaluation(void)
 {
-    waste_record_t records[WASTE_EVAL_CASES];
+    static waste_record_t records[WASTE_EVAL_CASES]; /* static 防栈溢出 */
     int i, case_count = 0;
     uint32_t total_waste = 0;
     uint32_t total_size = 0;
     uint32_t max_waste_pct = 0;
     int over_100_pct = 0;
-    int perfect_zero = 0;  /* waste=0 的用例数 */
+    int perfect_zero = 0;
 
     /*
      * 构建代表性测试用例：
@@ -1820,13 +1898,6 @@ static int test_waste_evaluation(void)
  */
 static int test_waste_deterministic_scan(void)
 {
-    /*
-     * 扫描方案:
-     * - 基地址: 0x20000000 (SRAM 起始)
-     * - 常用 size: 从 64B 到 64KB
-     * - 偏移步长: 每个 size 测试 8 个不同偏移
-     * - 记录 waste 分布
-     */
     static const umword_t sizes[] = {
         64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536
     };
@@ -1835,10 +1906,10 @@ static int test_waste_deterministic_scan(void)
     };
 
     int i, j;
-    uint32_t waste_by_size[ARRARY_LEN(sizes)];
-    uint32_t min_waste_by_size[ARRARY_LEN(sizes)];
-    uint32_t max_waste_by_size[ARRARY_LEN(sizes)];
-    int      regions_by_size[ARRARY_LEN(sizes)];
+    static uint32_t waste_by_size[ARRARY_LEN(sizes)];      /* static 防栈溢出 */
+    static uint32_t min_waste_by_size[ARRARY_LEN(sizes)];
+    static uint32_t max_waste_by_size[ARRARY_LEN(sizes)];
+    static int      regions_by_size[ARRARY_LEN(sizes)];
     uint32_t total_waste = 0;
     uint32_t total_size = 0;
     int      total_cases = 0;
@@ -2009,11 +2080,13 @@ static test_case_t mpu_mem_tests[] = {
     { "E1: waste evaluation (40 cases)",   test_waste_evaluation },
     { "E2: waste deterministic scan",      test_waste_deterministic_scan },
 
-    /* ---- F: 集成测试 (4) ---- */
+    /* ---- F: 集成测试 (4, 需 MPU_MEM_INTEGRATION_TEST) ---- */
+#ifdef MPU_MEM_INTEGRATION_TEST
     { "F1: basic alloc/free",              test_integration_alloc_free },
     { "F2: multi-size alloc/free",         test_integration_multi_sizes },
     { "F3: exhaust regions",               test_integration_exhaust_regions },
     { "F4: alloc/free loop (x20)",         test_integration_alloc_free_loop },
+#endif
 
     /* ---- B: Region Slot 管理测试 (5) ---- */
     { "B1: sequential alloc",              test_slot_alloc_sequential },

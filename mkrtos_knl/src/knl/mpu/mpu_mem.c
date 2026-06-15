@@ -570,7 +570,7 @@ void mpu_free_region_slot(task_mem_t *mem, int slot)
     if (slot >= 0 && slot < CONFIG_REGION_NUM)
     {
         MK_CLR_BIT(mem->pt_regions_bit_map[0], slot);
-        mpu_region_clr(slot);
+        mpu_region_clr(slot); /* 已内置 MPU disable/enable 保护 */
         memset(&mem->pt_regions[slot], 0, sizeof(region_info_t));
     }
 }

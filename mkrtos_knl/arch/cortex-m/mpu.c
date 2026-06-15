@@ -39,7 +39,13 @@ void mpu_region_set(int inx, umword_t rbar, umword_t rasr)
 }
 void mpu_region_clr(int inx)
 {
+    /*
+     * 先禁用 MPU 再清除 region，避免 MPU 使能状态下
+     * 写 RBAR=0 时短暂产生基址为 0 的 rogue region。
+     */
+    mpu_disable();
     ARM_MPU_ClrRegion(inx);
+    mpu_enable();
 }
 
 void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
