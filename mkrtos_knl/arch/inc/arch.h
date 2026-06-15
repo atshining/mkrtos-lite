@@ -105,6 +105,7 @@ uint32_t arch_get_sys_clk(void);
 uint64_t time_now_ns(void);
 void time_init_ns(void);
 void time_advance_to(uint64_t target_ns);
+void time_reset_ns(void);
 
 /* Full tickless (dynamic tick) — 当新定时器/超时加入时重新编程 SysTick */
 void systick_reprogram(void);

@@ -13,6 +13,14 @@
  * - 在 SysTick ISR 上下文中执行回调（关中断环境）
  *
  * timer_t 设计为嵌入用户结构体中使用，类似 sched_t 嵌入 thread_t。
+ *
+ * @warning 回调限制
+ * - 回调在 SysTick ISR 上下文中执行（关中断），必须简短。
+ * - 周期定时器的回调耗时不应超过其周期，否则后续触发会推迟。
+ * - 回调中调用 timer_start(self, 0) 会导致同一 ISR 调用中立即
+ *   再次触发，需确保有终止条件，否则形成无限循环。
+ * - 回调中调用 timer_stop(self) 或 timer_start(self, non-zero)
+ *   是安全的，且被正确处理。
  */
 
 #pragma once
@@ -25,7 +33,14 @@
  * ================================================================ */
 
 struct timer;
-typedef void (*timer_callback_t)(struct timer *timer, void *arg);
+/**
+ * @brief 定时器回调函数类型
+ * @param timer 触发的定时器
+ * @param arg   回调参数（timer_init 时设置）
+ * @return TRUE  需要上下文切换（如回调中唤醒了更高优先级线程）
+ * @return FALSE 不需要上下文切换
+ */
+typedef bool_t (*timer_callback_t)(struct timer *timer, void *arg);
 
 /** 定时器状态 */
 enum timer_state {
@@ -81,6 +96,20 @@ void timer_start_periodic(timer_t *timer, uint64_t period_ns);
 void timer_stop(timer_t *timer);
 
 /**
+ * @brief 反初始化定时器，确保安全销毁
+ *
+ * 从全局链表中移除定时器（若正在运行），将状态重置为 STOPPED。
+ * 在释放包含 timer_t 的结构体之前必须调用此函数，
+ * 否则遗留节点将导致后续 timer_process_expired() 触发 use-after-free。
+ *
+ * 对已停止的定时器调用为安全 no-op（内部仅检查并跳过）。
+ */
+static inline void timer_deinit(timer_t *timer)
+{
+    timer_stop(timer);
+}
+
+/**
  * @brief 查询定时器是否激活
  */
 static inline bool_t timer_is_active(timer_t *timer)
@@ -95,11 +124,15 @@ static inline bool_t timer_is_active(timer_t *timer)
 /**
  * @brief 处理所有到期的定时器
  * @param now_ns 当前绝对时间（ns），由 ISR 传入以避免重复读取
+ * @return TRUE  处理过程中有回调要求上下文切换
+ * @return FALSE 无需重新调度
  *
  * 从定时器链表头部遍历，触发所有 expiry_ns <= now_ns 的回调。
- * 周期定时器自动重装载，单次定时器标记为停止。
+ * 周期定时器在回调执行之后重装载（而非之前），使用刷新后的 now_ns
+ * 做 catch-up 检查，杜绝回调耗时 ≥ 周期时的同 ISR 重复触发。
+ * 单次定时器标记为停止。
  */
-void timer_process_expired(uint64_t now_ns);
+bool_t timer_process_expired(uint64_t now_ns);
 
 /**
  * @brief 获取下一个定时器的到期时间

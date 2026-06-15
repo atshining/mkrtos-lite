@@ -31,39 +31,42 @@ static int      g_cb_custom_flag;   /**< 供特定测试用例设置/读取 */
 /**
  * @brief 标准测试回调 — 递增计数并记录触发的定时器
  */
-static void test_cb_count(timer_t *tmr, void *arg)
+static bool_t test_cb_count(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     g_cb_last_timer = tmr;
     (void)arg;
+return FALSE;
 }
 
 /**
  * @brief 带自定义标志的回调
  */
-static void test_cb_flag(timer_t *tmr, void *arg)
+static bool_t test_cb_flag(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (arg) {
         *(int *)arg = 1;
     }
     (void)tmr;
+return FALSE;
 }
 
 /**
  * @brief 自停止回调 — 在回调中停止自己
  */
-static void test_cb_self_stop(timer_t *tmr, void *arg)
+static bool_t test_cb_self_stop(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     timer_stop(tmr);
     (void)arg;
+return FALSE;
 }
 
 /**
  * @brief 自重启动回调 — 仅首次触发时重新启动自己为单次定时器
  */
-static void test_cb_self_restart(timer_t *tmr, void *arg)
+static bool_t test_cb_self_restart(timer_t *tmr, void *arg)
 {
     /*
      * 仅第一次触发时重启（g_cb_count 由 test_reset_counters 归零后，
@@ -75,6 +78,7 @@ static void test_cb_self_restart(timer_t *tmr, void *arg)
         timer_start(tmr, 1000000ULL); /* 1 ms */
     }
     (void)arg;
+return FALSE;
 }
 
 /**
@@ -620,19 +624,20 @@ static timer_t *g_cross_target;
 /**
  * @brief 跨定时器回调 — 触发时启动另一个定时器
  */
-static void test_cb_cross_start(timer_t *tmr, void *arg)
+static bool_t test_cb_cross_start(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (g_cross_target) {
         timer_start(g_cross_target, (umword_t)arg);
     }
     (void)tmr;
+return FALSE;
 }
 
 /**
  * @brief 跨定时器停止回调 — 触发时停止另一个定时器
  */
-static void test_cb_cross_stop(timer_t *tmr, void *arg)
+static bool_t test_cb_cross_stop(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (g_cross_target) {
@@ -640,12 +645,13 @@ static void test_cb_cross_stop(timer_t *tmr, void *arg)
     }
     (void)tmr;
     (void)arg;
+return FALSE;
 }
 
 /**
  * @brief 切换类型回调 — 将周期定时器改为单次定时器
  */
-static void test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
+static bool_t test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
 {
     g_cb_count++;
     (void)arg;
@@ -657,12 +663,13 @@ static void test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
         timer_stop(tmr);
         timer_start(tmr, 50000000ULL); /* 50ms one-shot */
     }
+return FALSE;
 }
 
 /**
  * @brief 立即重装回调 — 启动零超时定时器触发递归 process
  */
-static void test_cb_start_zero(timer_t *tmr, void *arg)
+static bool_t test_cb_start_zero(timer_t *tmr, void *arg)
 {
     timer_t *other = (timer_t *)arg;
     g_cb_count++;
@@ -671,12 +678,13 @@ static void test_cb_start_zero(timer_t *tmr, void *arg)
         timer_start(other, 0);
     }
     (void)tmr;
+return FALSE;
 }
 
 /**
  * @brief 多次重启回调 — 在回调中多次 restart
  */
-static void test_cb_multi_restart(timer_t *tmr, void *arg)
+static bool_t test_cb_multi_restart(timer_t *tmr, void *arg)
 {
     int *restart_count = (int *)arg;
     g_cb_count++;
@@ -685,6 +693,7 @@ static void test_cb_multi_restart(timer_t *tmr, void *arg)
         timer_start(tmr, 1000000ULL); /* 1ms */
         if (restart_count) (*restart_count)++;
     }
+return FALSE;
 }
 
 /* ================================================================
@@ -1440,7 +1449,7 @@ static int test_timer_list_order_after_reinsert(void)
 static int g_chain_count;
 
 /** 链式回调：启动下一个定时器 */
-static void test_cb_chain_next(timer_t *tmr, void *arg)
+static bool_t test_cb_chain_next(timer_t *tmr, void *arg)
 {
     timer_t *next = (timer_t *)arg;
     g_chain_count++;
@@ -1448,6 +1457,7 @@ static void test_cb_chain_next(timer_t *tmr, void *arg)
         timer_start(next, 1000000ULL); /* 1ms */
     }
     (void)tmr;
+return FALSE;
 }
 
 /**
@@ -1559,7 +1569,7 @@ static int test_tickless_no_spurious_tick(void)
 /**
  * @brief 模拟周期性定时器的回调打洞（不触发额外回调）
  */
-static void test_cb_long_chain(timer_t *tmr, void *arg)
+static bool_t test_cb_long_chain(timer_t *tmr, void *arg)
 {
     int *remaining = (int *)arg;
     g_chain_count++;
@@ -1567,6 +1577,7 @@ static void test_cb_long_chain(timer_t *tmr, void *arg)
         (*remaining)--;
         timer_start(tmr, 5000000ULL); /* 5ms */
     }
+return FALSE;
 }
 
 /**

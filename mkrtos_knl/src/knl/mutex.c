@@ -16,6 +16,8 @@
 #include <kmem.h>
 #include <err.h>
 #include <printk.h>
+#include <wait.h>
+#include <time.h>
 
 /* ================================================================
  * 内部辅助函数
@@ -116,7 +118,6 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
 {
     thread_t *cur = thread_get_current();
     mword_t status;
-    umword_t ticks;
 
     status = cpulock_lock();
 
@@ -143,34 +144,15 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     cur->blocking_mutex = mutex;
     /* 优先级继承：提升持有者优先级 */
     mutex_boost_priority(mutex->holder, cur);
-    thread_set_state(cur, THREAD_SUSPEND);
-    /*
-     * 重要：必须先从就绪队列移除 waiter，再提升 holder 优先级。
-     * scheduler_del 依赖 node->prio 定位链表，若先 boost holder
-     * 会导致 holder 的 sche.prio 与实际所在链表不一致。
-     */
-    scheduler_del(&cur->sche);
 
-    /* 设置超时 */
-    if (timeout_ms > 0)
+    /*
+     * 通过 schedule_timeout 阻塞当前线程。
+     * timeout_ms == 0 时永久等待，仅能被 mutex_unlock 唤醒。
+     */
     {
-        ticks = (timeout_ms * CONFIG_SYS_SCHE_HZ) / 1000;
-        if (ticks == 0)
-        {
-            ticks = 1;
-        }
-        thread_timeout_add(cur, ticks);
+        umword_t ticks = time_ms_to_ticks(timeout_ms);
+        schedule_timeout(ticks);
     }
-
-    /*
-     * 上下文切换 — 当前线程挂起。
-     *
-     * 使用 PendSV 而非 thread_schedule()，避免直接切换
-     * 与 PendSV 混合使用时的栈帧兼容性问题（primask 恢复路径
-     * 不同、STKALIGN 历史遗留等）。preemption() 在关中断环境
-     * 下强制即时执行已 pending 的 PendSV。
-     */
-    thread_schedule();
 
     /*
      * 被唤醒后继续执行。中断仍处于外层 cpulock_lock 的保护下，
@@ -179,20 +161,18 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
      * - 超时路径不会
      */
 
-    if (timeout_ms > 0)
-    {
-        /* 清理超时节点（如果是 unlock 唤醒，节点可能仍在超时链表中） */
-        thread_timeout_del(cur);
-    }
-
     if (mutex->holder == cur)
     {
-        /* 被 unlock 成功唤醒，已获得互斥锁 */
+        /* 被 unlock 成功唤醒，已获得互斥锁（已从 wait_list 移除） */
         cpulock_set(status);
         return 0;
     }
 
-    /* 超时唤醒，未获得互斥锁 */
+    /* 超时唤醒：从等待队列中移除自身 */
+    slist_del(&cur->wait_node);
+    slist_init(&cur->wait_node);
+    cur->blocking_mutex = NULL;
+
     cpulock_set(status);
     return -ETIMEDOUT;
 }
@@ -280,8 +260,8 @@ int mutex_unlock(mutex_t *mutex)
     slist_del(&waiter->wait_node);
     slist_init(&waiter->wait_node);
 
-    /* 清除等待者的超时 */
-    thread_timeout_del(waiter);
+    /* 清除等待者的超时定时器 */
+    timer_stop(&waiter->sleep_timer);
 
     /* 转交互斥锁 */
     mutex->holder = waiter;
@@ -334,7 +314,7 @@ void mutex_destroy(mutex_t *mutex)
 
         slist_del(&waiter->wait_node);
         slist_init(&waiter->wait_node);
-        thread_timeout_del(waiter);
+        timer_stop(&waiter->sleep_timer);
         waiter->blocking_mutex = NULL;
         scheduler_add(&waiter->sche);
     }

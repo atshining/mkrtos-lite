@@ -97,13 +97,14 @@ void timer_start(timer_t *tmr, uint64_t timeout_ns)
 
     timer_insert_sorted(tmr);
 
-    cpulock_set(status);
-
     /*
      * 新定时器可能早于 SysTick 当前编程的 one-shot 到期时间，
      * 通知 systick 重新计算并可能提前唤醒。
+     * 在锁内调用保证 timer 插入链表与 SysTick 重编程为原子操作。
      */
     systick_reprogram();
+
+    cpulock_set(status);
 }
 
 /**
@@ -126,9 +127,9 @@ void timer_start_periodic(timer_t *tmr, uint64_t period_ns)
 
     timer_insert_sorted(tmr);
 
-    cpulock_set(status);
-
     systick_reprogram();
+
+    cpulock_set(status);
 }
 
 /**
@@ -137,14 +138,23 @@ void timer_start_periodic(timer_t *tmr, uint64_t period_ns)
 void timer_stop(timer_t *tmr)
 {
     mword_t status;
+    bool_t was_running;
 
     status = cpulock_lock();
 
-    if (tmr->state == TIMER_RUNNING || tmr->state == TIMER_FIRED) {
+    was_running = (tmr->state == TIMER_RUNNING || tmr->state == TIMER_FIRED);
+    if (was_running) {
         slist_del(&tmr->node);
         slist_init(&tmr->node);
     }
     tmr->state = TIMER_STOPPED;
+
+    /*
+     * 仅在定时器确实在链表中时才重编程 SysTick，
+     * 避免对已停止的定时器进行无意义的硬件操作。
+     */
+    if (was_running)
+        systick_reprogram();
 
     cpulock_set(status);
 }
@@ -161,12 +171,25 @@ void timer_stop(timer_t *tmr)
  *
  * @param now_ns 当前绝对时间（ns）
  */
-void timer_process_expired(uint64_t now_ns)
+/*
+ * 单次 timer_process_expired 调用的最大迭代次数。
+ * 防御回调中 timer_start(self, 0) 等无条件重入形成的无限循环。
+ * 正常场景下（即使有链式触发）迭代数远小于此值。
+ */
+#define TIMER_MAX_LOOP_ITERATIONS 1024
+
+bool_t timer_process_expired(uint64_t now_ns)
 {
     timer_t *tmr;
+    bool_t need_sched = FALSE;
+    int loop_guard = 0;
 
     while (!slist_is_empty(&timer_list))
     {
+        if (++loop_guard > TIMER_MAX_LOOP_ITERATIONS) {
+            /* 防御性上限：同一 ISR 调用中处理过多定时器，强制退出 */
+            break;
+        }
         tmr = container_of(slist_first(&timer_list), timer_t, node);
 
         /*
@@ -182,18 +205,11 @@ void timer_process_expired(uint64_t now_ns)
         slist_del(&tmr->node);
         slist_init(&tmr->node);
 
-        if (tmr->period_ns > 0) {
-            /*
-             * 周期定时器: 重装载。
-             * 使用 expiry_ns += period_ns 防止长期漂移。
-             * 若回调耗时超过一个周期，跳到 now_ns + period_ns。
-             */
-            tmr->expiry_ns += tmr->period_ns;
-            if ((int64_t)(tmr->expiry_ns - now_ns) <= 0) {
-                tmr->expiry_ns = now_ns + tmr->period_ns;
-            }
-            timer_insert_sorted(tmr);
-        } else {
+        /* 保存回调前状态，用于回调后判断是否需要重装 */
+        uint64_t period     = tmr->period_ns;
+        uint64_t old_expiry = tmr->expiry_ns;
+
+        if (period == 0) {
             /* 单次定时器: 标记停止 */
             tmr->state = TIMER_STOPPED;
         }
@@ -201,16 +217,37 @@ void timer_process_expired(uint64_t now_ns)
         /* 执行回调 */
         if (tmr->callback) {
             tmr->state = TIMER_FIRED;
-            tmr->callback(tmr, tmr->arg);
+            need_sched |= tmr->callback(tmr, tmr->arg);
 
             /*
              * 回调中可能调用了 timer_start() 重装定时器
              * 或 timer_stop() 停止定时器。
-             * 若回调未改变状态（仍为 TIMER_FIRED），恢复正确状态。
+             * 仅当状态仍为 TIMER_FIRED（回调未修改）时由本函数处理后续。
              */
             if (tmr->state == TIMER_FIRED) {
-                tmr->state = (tmr->period_ns > 0) ? TIMER_RUNNING
-                                                  : TIMER_STOPPED;
+                if (period > 0) {
+                    /*
+                     * 周期定时器：在回调之后重装而非之前，使用
+                     * 刷新后的 now_ns 做 catch-up 检查，杜绝同一
+                     * ISR 调用中重复触发（回调耗时 ≥ 周期时）。
+                     */
+                    tmr->expiry_ns = old_expiry + period;
+                    now_ns = time_now_ns();
+                    if ((int64_t)(tmr->expiry_ns - now_ns) <= 0)
+                        tmr->expiry_ns = now_ns + period;
+                    timer_insert_sorted(tmr);
+                    tmr->state = TIMER_RUNNING;
+                } else {
+                    tmr->state = TIMER_STOPPED;
+                }
+            }
+            /* 否则：回调已通过 timer_start / timer_stop 设置正确状态 */
+        } else {
+            /* 无回调的周期定时器：直接重装 */
+            if (period > 0) {
+                tmr->expiry_ns = old_expiry + period;
+                timer_insert_sorted(tmr);
+                tmr->state = TIMER_RUNNING;
             }
         }
 
@@ -222,6 +259,8 @@ void timer_process_expired(uint64_t now_ns)
          */
         now_ns = time_now_ns();
     }
+
+    return need_sched;
 }
 
 /**

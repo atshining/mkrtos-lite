@@ -87,6 +87,24 @@ void time_advance_to(uint64_t target_ns)
     }
 }
 
+/**
+ * @brief 将 g_time_ns / sys_tick_cnt 重新同步到硬件 DWT 周期计数器
+ *
+ * 在测试中 time_advance_to() 会大幅推进 g_time_ns 以模拟定时器超时，
+ * 之后需调用本函数以恢复与硬件的真实时间关联。
+ * 假设 DWT_CYCCNT 自启动后未回绕（< ~35 秒 @ 120 MHz）。
+ */
+void time_reset_ns(void)
+{
+    uint32_t cyc = *(volatile uint32_t *)0xE0001004;  /* DWT_CYCCNT */
+
+    g_time_ns = cycles_to_ns(cyc);
+    sys_tick_cnt = ns_to_ticks(g_time_ns);
+#if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+    g_systick_armed_ns = 0;
+#endif
+}
+
 void time_init_ns(void)
 {
     uint32_t sys_clk = arch_get_sys_clk();
@@ -98,7 +116,12 @@ void time_init_ns(void)
 
     g_cycles_to_ns_fp = (uint32_t)((1000UL << TIME_FP_SHIFT) / mhz);
     g_ns_to_cycles_fp = (uint32_t)((mhz << TIME_FP_SHIFT) / 1000U);
-    g_ns_to_tick_mult  = 0xFFFFFFFFUL / g_tick_period_ns;
+    /*
+     * ns_to_ticks 的定点乘数，ceil(2^32 / tick_period_ns)。
+     * floor(2^32 / T) + 1 等价于 ceil 且仅用 32-bit 除法
+     * （实际 T 永远不能整除 2^32-1，不会多算）。
+     */
+    g_ns_to_tick_mult  = 0xFFFFFFFFUL / g_tick_period_ns + 1;
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     g_systick_armed_ns = 0;
@@ -127,7 +150,11 @@ uint64_t time_now_ns(void)
     reload = g_last_reload;
 
     if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
-        ns += cycles_to_ns(reload + 1);
+        /*
+         * COUNTFLAG 置位后 VAL 已 auto-reload 并开始新周期倒数，
+         * 需同时计入完整周期 (reload + 1) 和新周期已过部分 (reload - val)。
+         */
+        ns += cycles_to_ns(reload + 1 + (reload - val));
         cpulock_set(status);
         return ns;
     }
@@ -140,7 +167,11 @@ uint64_t time_now_ns(void)
     reload = g_systick_periodic_load;
 
     if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
-        ns += cycles_to_ns(reload + 1);
+        /*
+         * 同 full tickless 路径：COUNTFLAG 置位后需计入
+         * 完整周期和新周期已过部分。
+         */
+        ns += cycles_to_ns(reload + 1 + (reload - val));
         cpulock_set(status);
         return ns;
     }
@@ -253,10 +284,15 @@ void SysTick_Handler(void)
     (void)SysTick->CTRL;  /* 清零 COUNTFLAG */
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+    /*
+     * 快照 g_last_reload：高优先级 ISR 可能在 SysTick 关闭后
+     * 通过 systick_reprogram() → systick_arm() 覆盖该值。
+     * 本地副本保证 elapsed_c 对应本次实际到期的 one-shot 周期。
+     */
+    uint32_t last_reload = g_last_reload;
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
 
-    /* 用 g_last_reload 计算本次周期经过的时间 */
-    uint32_t elapsed_c = g_last_reload + 1;
+    uint32_t elapsed_c = last_reload + 1;
     uint64_t elapsed_ns = cycles_to_ns(elapsed_c);
     g_time_ns += elapsed_ns;
     sys_tick_cnt += ns_to_ticks(elapsed_ns);
@@ -267,10 +303,15 @@ void SysTick_Handler(void)
     sys_tick_cnt++;
 #endif
 
+    /*
+     * 收集所有子系统的调度需求，ISR 末尾统一切换。
+     * thread_timeout_check / timer_process_expired 返回 TRUE
+     * 表示内部有更高优先级线程被唤醒，需要重新调度。
+     */
     bool_t need_sched;
-    need_sched = thread_timeout_check();
+    need_sched  = thread_timeout_check();
 #if IS_ENABLED(CONFIG_HIGH_RES_TIMER)
-    timer_process_expired(g_time_ns);
+    need_sched |= timer_process_expired(g_time_ns);
 #endif
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)

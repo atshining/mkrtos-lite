@@ -6,6 +6,7 @@
 #include <arch.h>
 #include <kobject.h>
 #include <asm/thread_arch.h>
+#include <timer.h>
 
 struct task;
 typedef struct task task_t;
@@ -54,7 +55,9 @@ typedef struct thread
     umword_t wakeup_tick;         //!< 唤醒tick (0 = 无超时)
     slist_head_t wait_node;       //!< 同步对象等待链表节点
     int original_prio;            //!< 优先级继承前的原始优先级
-    struct mutex *blocking_mutex; //!< 当前阻塞的互斥锁 (NULL = 未阻塞)
+    struct mutex *blocking_mutex;       //!< 当前阻塞的互斥锁 (NULL = 未阻塞)
+    struct wait_queue *blocking_wq;    //!< 当前阻塞的等待队列 (NULL = 未阻塞)
+    timer_t sleep_timer;               //!< 用于 schedule_timeout 的高精度定时器
     umword_t magic;               //!< maigc
 } thread_t;
 
@@ -92,6 +95,9 @@ static inline void thread_change_state(thread_t *th,
 struct mutex;
 typedef struct mutex mutex_t;
 
+struct wait_queue;
+typedef struct wait_queue wait_queue_t;
+
 thread_t *thread_get_current(void);
 
 thread_t *thread_create_without_stack(int prio);
@@ -100,6 +106,7 @@ void thread_run(thread_t *th);
 thread_t *thread_create_run(size_t stack_size, int prio,
                             void (*entry)(void *arg), void *arg);
 void thread_schedule(void);
+void thread_schedule_defer(void);
 void thread_suspend(void);
 int thread_change_prio(thread_t *th, int new_prio);
 int thread_change_self_prio(int new_prio);

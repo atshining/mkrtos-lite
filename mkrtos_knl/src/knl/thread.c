@@ -12,6 +12,7 @@
 #include <task.h>
 #include <auto_call.h>
 #include <mutex.h>
+#include <wait.h>
 #include <cpulock.h>
 
 static void thread_release(kobject_t *kobj)
@@ -25,7 +26,17 @@ static void thread_release(kobject_t *kobj)
         slist_del(&th->wait_node);
         slist_init(&th->wait_node);
         th->blocking_mutex = NULL;
-        thread_timeout_del(th);
+        timer_stop(&th->sleep_timer);
+        cpulock_set(status);
+    }
+    /* 如果线程阻塞在等待队列上，先从等待队列中移除 */
+    else if (th->blocking_wq)
+    {
+        mword_t status = cpulock_lock();
+        slist_del(&th->wait_node);
+        slist_init(&th->wait_node);
+        th->blocking_wq = NULL;
+        timer_stop(&th->sleep_timer);
         cpulock_set(status);
     }
     if (th->k_stack)
@@ -46,6 +57,8 @@ void thread_init(thread_t *th)
     slist_init(&th->wait_node);
     th->original_prio = th->sche.prio;
     th->blocking_mutex = NULL;
+    th->blocking_wq = NULL;
+    timer_init(&th->sleep_timer, NULL, NULL);
 }
 thread_t *thread_create_without_stack(int prio)
 {
@@ -137,7 +150,17 @@ void thread_schedule(void)
     }
     cpulock_set(status);
 }
+void thread_schedule_defer(void)
+{
+    mword_t status;
 
+    status = cpulock_lock();
+    if (scheduler_next())
+    {
+         thread_sche_arch();
+    }
+    cpulock_set(status);
+}
 void thread_suspend(void)
 {
     mword_t status;
@@ -273,6 +296,13 @@ bool_t thread_timeout_check(void)
             slist_del(&th->wait_node);
             slist_init(&th->wait_node);
             th->blocking_mutex = NULL;
+        }
+        /* 从通用等待队列中移除 */
+        else if (th->blocking_wq)
+        {
+            slist_del(&th->wait_node);
+            slist_init(&th->wait_node);
+            th->blocking_wq = NULL;
         }
 
         /* 将线程加入就绪队列 */
