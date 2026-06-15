@@ -33,7 +33,8 @@ typedef struct region_info
     umword_t block_size;       //!< 保护的块大小
     umword_t rbar;             //!< mpu保护寄存器信息
     umword_t rasr;             //!< mpu保护寄存器信息
-    uint8_t region;            //!< 区域禁止信息
+    uint8_t region;            //!< 子区域禁止位图（SRD, Sub-Region Disable）
+    uint8_t slot;              //!< region 槽位索引（0 ~ CONFIG_REGION_NUM-1）
 #endif
 } region_info_t;
 

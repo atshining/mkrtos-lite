@@ -40,5 +40,17 @@ size_t mem_get_free_size(mem_t *_this);
 struct mem_heap *mem_get_free(mem_t *_this, struct mem_heap *next,
                               int32_t hope_size, uint32_t *ret_addr);
 
+/**
+ * @brief 遍历空闲块（TOCTOU 安全版）
+ *
+ * 与 mem_get_free 相同，但额外返回下一个 heap 指针（持锁时读取），
+ * 避免调用者在锁外访问 heap->next 的 TOCTOU 竞争。
+ *
+ * @param out_next  输出下一个 heap 指针，供下次迭代使用（调用者无需再访问 ->next）
+ */
+struct mem_heap *mem_get_free_next(mem_t *_this, struct mem_heap *next,
+                                   int32_t hope_size, uint32_t *ret_addr,
+                                   struct mem_heap **out_next);
+
 void mem_trace(mem_t *_this);
 void mem_info(mem_t *_this, size_t *total, size_t *free);

@@ -41,34 +41,52 @@ void mpu_region_clr(int inx)
 {
     ARM_MPU_ClrRegion(inx);
 }
+
+void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
+{
+    uint8_t i;
+
+    mpu_disable();
+    for (i = 0; i < count; i++)
+    {
+        int inx = (int)regions[i].slot;
+        if (inx >= 0 && inx < CONFIG_REGION_NUM)
+        {
+            ARM_MPU_SetRegionEx(inx, regions[i].rbar, regions[i].rasr);
+        }
+    }
+    mpu_enable();
+}
 void mpu_switch_to_task(struct task *tk)
 {
-    // task_mem_t *tk_mem;
+    task_mem_t *tk_mem;
 
-    // tk_mem = &tk->mem;
-    // mpu_disable();
-    // for (int i = 0; i < CONFIG_REGION_NUM; i++)
-    // {
-    //     region_info_t *ri = &tk->mm_space->mem_vma.pt_regions[i];
+    if (!tk)
+    {
+        return;
+    }
 
-    //     if (ri->region_inx >= 0)
-    //     {
-    //         if (ri->rbar == 0 && ri->rasr == 0)
-    //         {
-    //             ARM_MPU_ClrRegion(i);
-    //         }
-    //         else
-    //         {
-    //             ARM_MPU_SetRegionEx(ri->region_inx, ri->rbar, ri->rasr);
-    //         }
-    //     }
-    //     else
-    //     {
-    //         ARM_MPU_ClrRegion(i);
-    //     }
-    // }
-    // mpu_enable();
-    // TODO:
+    tk_mem = &tk->mem;
+    mpu_disable();
+    for (int i = 0; i < CONFIG_REGION_NUM; i++)
+    {
+        region_info_t *ri = &tk_mem->pt_regions[i];
+
+        /*
+         * 检查位图判断此 region slot 是否被分配。
+         * 已分配: 加载 rbar/rasr 到硬件。
+         * 未分配: 清除硬件 region。
+         */
+        if (MK_GET_BIT(tk_mem->pt_regions_bit_map[0], i))
+        {
+            ARM_MPU_SetRegionEx(i, ri->rbar, ri->rasr);
+        }
+        else
+        {
+            ARM_MPU_ClrRegion(i);
+        }
+    }
+    mpu_enable();
 }
 void mpu_switch_to(void)
 {

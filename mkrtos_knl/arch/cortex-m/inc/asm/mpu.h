@@ -11,6 +11,17 @@ void mpu_disable(void);
 void mpu_enable(void);
 void mpu_region_set(int inx, umword_t rbar, umword_t rasr);
 void mpu_region_clr(int inx);
+
+/**
+ * @brief 批量配置多个 MPU region
+ *
+ * 一次性禁用 MPU → 逐 region 配置 → 重新使能，避免
+ * mpu_region_set 逐次调用产生的 2N 次 MPU 开关开销。
+ *
+ * @param regions   {region_index, rbar, rasr} 三元组数组
+ * @param count     region 数量
+ */
+void mpu_region_set_batch(const region_info_t *regions, uint8_t count);
 void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits);
 void mpu_switch_to(void);
 void mpu_switch_to_task(struct task *tk);

@@ -45,3 +45,17 @@ void kmem_free_align(void *mem)
 {
     mem_free_align(&mem_manage[0], mem);
 }
+
+struct mem_heap *kmem_get_free(struct mem_heap *next,
+                               int32_t hope_size, uint32_t *ret_addr)
+{
+    return mem_get_free(&mem_manage[0], next, hope_size, ret_addr);
+}
+
+struct mem_heap *kmem_get_free_next(struct mem_heap *next,
+                                    int32_t hope_size, uint32_t *ret_addr,
+                                    struct mem_heap **out_next)
+{
+    return mem_get_free_next(&mem_manage[0], next, hope_size,
+                             ret_addr, out_next);
+}

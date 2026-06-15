@@ -407,6 +407,57 @@ struct mem_heap *mem_get_free(mem_t *_this, struct mem_heap *next,
     return NULL;
 }
 
+struct mem_heap *mem_get_free_next(mem_t *_this, struct mem_heap *next,
+                                   int32_t hope_size, uint32_t *ret_addr,
+                                   struct mem_heap **out_next)
+{
+    struct mem_heap *mem;
+    struct mem_heap *result = NULL;
+
+    if (!next)
+    {
+        mem = _this->heap_start;
+    }
+    else
+    {
+        mem = next;
+    }
+
+    umword_t status = spinlock_lock(&_this->lock);
+    for (; mem != _this->heap_end; mem = mem->next)
+    {
+        assert(mem->magic == MAGIC_NUM);
+        if (hope_size > 0 && !mem->used && mem->size >= (umword_t)hope_size)
+        {
+            *ret_addr = (ptr_t)mem + MEM_HEAP_STRUCT_SIZE;
+            result = mem;
+            break;
+        }
+        else if (hope_size < 0 && !mem->used)
+        {
+            *ret_addr = (ptr_t)mem + MEM_HEAP_STRUCT_SIZE;
+            result = mem;
+            break;
+        }
+    }
+
+    /* 在持锁状态下安全读取下一个指针 */
+    if (out_next)
+    {
+        if (result)
+        {
+            *out_next = result->next;
+        }
+        else
+        {
+            *out_next = NULL;
+        }
+    }
+
+    spinlock_set(&_this->lock, status);
+    return result;
+}
+
 void mem_trace(mem_t *_this)
 {
     struct mem_heap *mem;
