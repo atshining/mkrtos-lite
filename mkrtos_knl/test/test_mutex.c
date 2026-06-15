@@ -19,23 +19,6 @@
 #include <err.h>
 
 /* ================================================================
- * 测试辅助
- * ================================================================ */
-
-static void batch_run_threads(thread_t **threads, int count)
-{
-    mword_t status = cpulock_lock();
-    for (int i = 0; i < count; i++)
-    {
-        thread_set_state(threads[i], THREAD_READY);
-        scheduler_add(&threads[i]->sche);
-    }
-    scheduler_next();
-    thread_sche_arch_direct();
-    cpulock_set(status);
-}
-
-/* ================================================================
  * 测试 A: 基本加锁/解锁
  * ================================================================ */
 static int test_mutex_basic(void)

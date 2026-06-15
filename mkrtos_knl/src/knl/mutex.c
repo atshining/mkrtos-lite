@@ -299,6 +299,8 @@ int mutex_unlock(mutex_t *mutex)
  */
 void mutex_destroy(mutex_t *mutex)
 {
+    thread_t *cur = thread_get_current();
+    bool_t need_resched = FALSE;
     mword_t status;
 
     status = cpulock_lock();
@@ -312,11 +314,28 @@ void mutex_destroy(mutex_t *mutex)
         slist_del(&waiter->wait_node);
         slist_init(&waiter->wait_node);
         timer_stop(&waiter->sleep_timer);
-        scheduler_add(&waiter->sche);
+        thread_set_state(waiter, THREAD_READY);
+        if (scheduler_add(&waiter->sche))
+        {
+            need_resched = TRUE;
+        }
+        if (!need_resched && thread_get_prio(waiter) > thread_get_prio(cur))
+        {
+            need_resched = TRUE;
+        }
     }
 
     mutex->holder = NULL;
     cpulock_set(status);
+
+    /*
+     * 让出 CPU 使被唤醒的等待者有机会运行，
+     * 确保它们在互斥锁内存被释放前安全退出。
+     */
+    if (need_resched)
+    {
+        thread_schedule();
+    }
 
     /*
      * 从全局对象列表移除，kobject_list_remove 内部会递减引用计数，

@@ -13,6 +13,10 @@
 #include <types.h>
 #include <printk.h>
 #include <util.h>
+#include <thread.h>
+#include <scheduler.h>
+#include <cpulock.h>
+#include <asm/thread_arch.h>
 
 /**
  * @brief 测试断言
@@ -50,3 +54,22 @@ typedef struct test_suite
  * @brief 运行所有测试套件
  */
 void run_all_tests(void);
+
+/**
+ * @brief 批量启动线程 — 将线程加入就绪队列并直接调度
+ *
+ * 用于需要多个线程同时运行的测试场景。
+ * 在线程上下文中调用，会立即切换到最高优先级线程执行。
+ */
+static inline void batch_run_threads(thread_t **threads, int count)
+{
+    mword_t status = cpulock_lock();
+    for (int i = 0; i < count; i++)
+    {
+        thread_set_state(threads[i], THREAD_READY);
+        scheduler_add(&threads[i]->sche);
+    }
+    scheduler_next();
+    thread_sche_arch_direct();
+    cpulock_set(status);
+}

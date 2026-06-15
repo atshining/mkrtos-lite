@@ -24,6 +24,7 @@ enum knl_obj_type
     THREAD_KOBJ_TYPE,
     TASK_KOBJ_TYPE,
     MUTEX_KOBJ_TYPE,
+    SEMAPHORE_KOBJ_TYPE,
     KNL_OBJ_TYPE_MAX,
 };
 /**

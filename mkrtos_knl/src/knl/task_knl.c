@@ -15,7 +15,7 @@ static void idle(void *arg)
     (void)arg;
     assert((umword_t)arg == 0xdeaddead);
     printk("Idle thread running\n");
-    // run_all_tests();
+    run_all_tests();
 #if IS_ENABLED(CONFIG_SHELL)
     /*
      * 启动 Letter Shell 交互式命令行。

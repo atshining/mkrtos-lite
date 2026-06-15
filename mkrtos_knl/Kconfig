@@ -35,6 +35,15 @@ config MUTEX
     help
         Enable mutex with priority inheritance and timeout support.
 
+config SEMAPHORE
+    bool "Enable semaphore support"
+    default y
+    help
+        Enable counting semaphore with timeout support.
+        Semaphores provide P/V operations suitable for producer-consumer
+        and resource counting scenarios. Unlike mutexes, semaphores have
+        no ownership and any thread may post.
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000
