@@ -55,7 +55,6 @@ typedef struct thread
     umword_t wakeup_tick;         //!< 唤醒tick (0 = 无超时)
     slist_head_t wait_node;       //!< 同步对象等待链表节点
     int original_prio;            //!< 优先级继承前的原始优先级
-    struct mutex *blocking_mutex;       //!< 当前阻塞的互斥锁 (NULL = 未阻塞)
     struct wait_queue *blocking_wq;    //!< 当前阻塞的等待队列 (NULL = 未阻塞)
     timer_t sleep_timer;               //!< 用于 schedule_timeout 的高精度定时器
     umword_t magic;               //!< maigc

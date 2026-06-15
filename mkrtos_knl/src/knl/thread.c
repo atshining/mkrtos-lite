@@ -19,18 +19,11 @@ static void thread_release(kobject_t *kobj)
 {
     thread_t *th = container_of(kobj, thread_t, kobj);
 
-    /* 如果线程阻塞在互斥锁上，先从等待队列中移除 */
-    if (th->blocking_mutex)
-    {
-        mword_t status = cpulock_lock();
-        slist_del(&th->wait_node);
-        slist_init(&th->wait_node);
-        th->blocking_mutex = NULL;
-        timer_stop(&th->sleep_timer);
-        cpulock_set(status);
-    }
-    /* 如果线程阻塞在等待队列上，先从等待队列中移除 */
-    else if (th->blocking_wq)
+    /*
+     * 线程销毁时可能仍在 mutex wait_list 或 wait_queue wait_list
+     * 中。无条件摘除 + 停定时器：slist_del 对自循环节点为 no-op，
+     * timer_stop 对已停止定时器为 no-op。
+     */
     {
         mword_t status = cpulock_lock();
         slist_del(&th->wait_node);
@@ -56,7 +49,6 @@ void thread_init(thread_t *th)
     th->wakeup_tick = 0;
     slist_init(&th->wait_node);
     th->original_prio = th->sche.prio;
-    th->blocking_mutex = NULL;
     th->blocking_wq = NULL;
     timer_init(&th->sleep_timer, NULL, NULL);
 }
@@ -290,20 +282,10 @@ bool_t thread_timeout_check(void)
         slist_init(&th->timeout_node);
         th->wakeup_tick = 0;
 
-        /* 从互斥锁等待队列中移除 */
-        if (th->blocking_mutex)
-        {
-            slist_del(&th->wait_node);
-            slist_init(&th->wait_node);
-            th->blocking_mutex = NULL;
-        }
-        /* 从通用等待队列中移除 */
-        else if (th->blocking_wq)
-        {
-            slist_del(&th->wait_node);
-            slist_init(&th->wait_node);
-            th->blocking_wq = NULL;
-        }
+        /* 从互斥锁/等待队列中移除（slist_del 对自循环节点无操作） */
+        slist_del(&th->wait_node);
+        slist_init(&th->wait_node);
+        th->blocking_wq = NULL;
 
         /* 将线程加入就绪队列 */
         thread_set_state(th, THREAD_READY);

@@ -141,7 +141,6 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     /* 慢速路径：需要阻塞等待 */
     mutex_add_waiter_sorted(&mutex->wait_list, cur);
 
-    cur->blocking_mutex = mutex;
     /* 优先级继承：提升持有者优先级 */
     mutex_boost_priority(mutex->holder, cur);
 
@@ -171,7 +170,6 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     /* 超时唤醒：从等待队列中移除自身 */
     slist_del(&cur->wait_node);
     slist_init(&cur->wait_node);
-    cur->blocking_mutex = NULL;
 
     cpulock_set(status);
     return -ETIMEDOUT;
@@ -266,7 +264,6 @@ int mutex_unlock(mutex_t *mutex)
     /* 转交互斥锁 */
     mutex->holder = waiter;
     mutex->saved_prio = thread_get_prio(waiter);
-    waiter->blocking_mutex = NULL;
 
     /*
      * 重要：先恢复当前线程的优先级，再将等待者加入就绪队列。
@@ -315,7 +312,6 @@ void mutex_destroy(mutex_t *mutex)
         slist_del(&waiter->wait_node);
         slist_init(&waiter->wait_node);
         timer_stop(&waiter->sleep_timer);
-        waiter->blocking_mutex = NULL;
         scheduler_add(&waiter->sche);
     }
 

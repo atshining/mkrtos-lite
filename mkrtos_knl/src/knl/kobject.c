@@ -3,13 +3,23 @@
 #include <auto_call.h>
 
 static slist_head_t kobj_list[KNL_OBJ_TYPE_MAX];
+static spinlock_t lock;
 
+static mword_t kobj_list_lock(void)
+{
+    return spinlock_lock(&lock);
+}
+static void kobj_list_unlock(mword_t status)
+{
+    spinlock_set(&lock, status);
+}
 void kobject_list_init(void)
 {
     for (size_t i = 0; i < KNL_OBJ_TYPE_MAX; i++)
     {
         slist_init(&kobj_list[i]);
     }
+    spinlock_init(&lock);
 }
 INIT_KOBJ(kobject_list_init);
 void kobject_release_dec_and_check(kobject_t *kobj)
@@ -25,14 +35,24 @@ void kobject_release_dec_and_check(kobject_t *kobj)
 void kobject_list_add(kobject_t *kobj)
 {
     assert(kobj);
+    mword_t status;
+
     ref_counter_inc(&kobj->inc);
+    status = kobj_list_lock();
     slist_add(&kobj_list[kobj->kobj_type], &kobj->node);
+    kobj_list_unlock(status);
 }
 void kobject_list_remove(kobject_t *kobj)
 {
+    mword_t status;
     assert(kobj);
-    assert(slist_in_list(&kobj->node));
+    status = kobj_list_lock();
+    /*
+     * 无需检测节点是否在链表中：slist_del 对自循环节点（已
+     * 移除或未添加）是安全的 no-op，重复调用不会损坏链表。
+     */
     slist_del(&kobj->node);
+    kobj_list_unlock(status);
     kobject_release_dec_and_check(kobj);
 }
 

@@ -33,28 +33,7 @@ static inline mword_t slist_is_empty(slist_head_t *list)
 	return (list->prev == list && list->next == list) ||
 		   (list->prev == 0 && list->next == 0);
 }
-/**
- * @brief 节点是否再链表中
- *
- * @param item
- * @return bool_t
- */
-static inline bool_t slist_in_list(slist_head_t *item)
-{
-	if (slist_is_empty(item))
-	{
-		return FALSE;
-	}
-	if (item->prev->next != item)
-	{
-		return FALSE;
-	}
-	if (item->next->prev != item)
-	{
-		return FALSE;
-	}
-	return TRUE;
-}
+
 static inline bool_t slist_in_list_check(slist_head_t *head, slist_head_t *item)
 {
 	slist_head_t *_head = head;
