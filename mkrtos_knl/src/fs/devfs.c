@@ -122,31 +122,38 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         return -EINVAL;
     }
 
-    /* 使用 file->pos 记录已遍历到的 chardev */
+    /* file->pos 状态机:
+     *   0 (NULL)       → 返回 "."，推进到第一个设备
+     *   设备指针       → 返回该设备名，推进到下一个设备
+     *   (off_t)(-1)    → 遍历结束，返回 -ENOENT
+     */
+    if (file->pos == (off_t)(-1))
+    {
+        return -ENOENT;
+    }
+
     chardev_t *cdev = (chardev_t *)(umword_t)file->pos;
 
     if (cdev == NULL)
     {
-        /* 第一次调用：返回 "." */
+        /* 起点：返回 "." */
         strncpy(dirent->name, ".", VFS_NAME_MAX - 1);
         dirent->type = VFS_NODE_DIR;
         dirent->size = 0;
-        file->pos = (off_t)(umword_t)chardev_first();
+        cdev = chardev_first();
+        file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-1);
         return 0;
     }
 
-    /* 获取下一个设备 */
-    cdev = chardev_next(cdev);
-    if (!cdev)
-    {
-        return -ENOENT; /* 遍历结束 */
-    }
-
+    /* 返回当前设备名 */
     strncpy(dirent->name, cdev->name, VFS_NAME_MAX - 1);
     dirent->name[VFS_NAME_MAX - 1] = '\0';
     dirent->type = VFS_NODE_CHARDEV;
     dirent->size = 0;
-    file->pos = (off_t)(umword_t)cdev;
+
+    /* 推进游标 */
+    cdev = chardev_next(cdev);
+    file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-1);
 
     return 0;
 }
@@ -166,10 +173,10 @@ static off_t devfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int when
         return (off_t)-ESPIPE;
     }
 
-    /* 目录文件：允许 SEEK_SET 回退 readdir 游标 */
+    /* 目录文件：允许 SEEK_SET(0) 回退 readdir 游标 */
     if (file->node->type == VFS_NODE_DIR && whence == 0 && offset == 0)
     {
-        file->pos = (off_t)(umword_t)NULL; /* 重置游标 */
+        file->pos = 0; /* 重置游标到起点 */
         return 0;
     }
 

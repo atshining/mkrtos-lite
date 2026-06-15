@@ -190,4 +190,17 @@ menu "VFS config"
             Maximum length of a file or directory name component.
 endmenu
 
+menu "Shell config"
+    config SHELL
+        bool "Enable Letter Shell"
+        default y
+        help
+            Enable the Letter Shell interactive command-line interface.
+            Provides a serial console with command history, tab completion,
+            and user-defined commands for system debugging and testing.
+
+            Commands included: mkrtos (system info), tick (tick count),
+            test (run kernel tests), plus built-in help/cmds/clear.
+endmenu
+
 endmenu

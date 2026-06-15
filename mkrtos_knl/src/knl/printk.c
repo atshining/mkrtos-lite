@@ -62,18 +62,12 @@ void printk(const char *fmt, ...)
     va_list args;
     umword_t state = 0;
     thread_t *cut_th = thread_get_current();
-    int prefix_len;
 
     state = spinlock_lock(&lock);
 
-    /* 格式化线程名前缀: [thread_name]: */
-    xsprintf(print_cache, "[%8s]: ",
-             kobject_get_name(&cut_th->kobj));
-    prefix_len = strlen(print_cache);
-
     /* 格式化用户消息 */
     va_start(args, fmt);
-    xvsprintf(print_cache + prefix_len, fmt, args);
+    xvsprintf(print_cache, fmt, args);
     va_end(args);
 
     /* 通过控制台输出（控制台自动附加时间戳前缀） */

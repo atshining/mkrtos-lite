@@ -1,0 +1,580 @@
+/**
+ * @file shell_port.c
+ * @brief MKRTOS 平台的 Letter Shell 移植层
+ *
+ * 提供 shell 所需的 I/O 回调、VFS 文件系统命令、系统信息命令。
+ *
+ * @copyright Copyright (c) 2024
+ */
+
+#include "shell.h"
+#include <chardev.h>
+#include <console.h>
+#include <arch.h>
+#include <test.h>
+#include <vfs.h>
+#include <fcntl.h>
+#include <kmem.h>
+#include <string.h>
+
+/* ================================================================
+ *  Shell 实例与 I/O
+ * ================================================================ */
+
+Shell shell;
+static char shellBuffer[512];
+static chardev_t *shell_uart;
+
+/**
+ * @brief 用户 shell 写回调
+ */
+static signed short userShellWrite(char *data, unsigned short len)
+{
+    unsigned short i;
+
+    for (i = 0; i < len; i++)
+    {
+        console_putc((int)(unsigned char)data[i]);
+    }
+
+    return (signed short)len;
+}
+
+/**
+ * @brief 用户 shell 读回调 - 阻塞读取一个字符
+ */
+static signed short userShellRead(char *data, unsigned short len)
+{
+    int ret;
+
+    (void)len;
+
+    do
+    {
+        ret = chardev_read(shell_uart, (uint8_t *)data, 1);
+    } while (ret <= 0);
+
+    return 1;
+}
+
+/* ================================================================
+ *  VFS 文件系统回调
+ * ================================================================ */
+
+#define CWD_MAX 64
+static char cwd[CWD_MAX] = "/";
+
+/**
+ * @brief 路径规范化 - 解析 "." 和 ".."
+ *
+ * @param dst  输出缓冲区
+ * @param src  输入路径
+ * @param size 输出缓冲区大小
+ * @return 0 成功，-1 失败
+ */
+static int shell_normalize_path(char *dst, const char *src, size_t size)
+{
+    char temp[CWD_MAX];
+    char *p = temp;
+    size_t cap = sizeof(temp);
+
+    if (!src || !dst || size == 0) return -1;
+
+    /* 绝对路径或相对路径 */
+    if (src[0] == '/')
+    {
+        *p++ = '/';
+        cap--;
+        src++;
+    }
+    else
+    {
+        /* 相对路径：从 cwd 开始 */
+        size_t cwd_len = strlen(cwd);
+        if (cwd_len >= cap) return -1;
+        memcpy(p, cwd, cwd_len);
+        p += cwd_len;
+        cap -= cwd_len;
+    }
+
+    /* 逐分量处理：手动分割 '/' */
+    {
+        const char *s = src;
+        const char *tok_start;
+        size_t tok_len;
+        size_t remain;
+
+        while (*s)
+        {
+            while (*s == '/') s++;
+            if (*s == '\0') break;
+
+            tok_start = s;
+            while (*s && *s != '/') s++;
+            tok_len = (size_t)(s - tok_start);
+
+            if (tok_len == 1 && tok_start[0] == '.')
+            {
+                /* 忽略 "." */
+            }
+            else if (tok_len == 2 && tok_start[0] == '.' && tok_start[1] == '.')
+            {
+                /* 回退一级 */
+                if (p > temp + 1)
+                {
+                    p--;
+                    while (p > temp && *p != '/') p--;
+                    if (p == temp) p++;
+                }
+            }
+            else
+            {
+                remain = (size_t)(temp + sizeof(temp) - p);
+                if (remain < tok_len + 2) return -1;
+                if (p > temp && *(p - 1) != '/') *p++ = '/';
+                memcpy(p, tok_start, tok_len);
+                p += tok_len;
+            }
+        }
+    }
+
+    if (p == temp) *p++ = '/';
+    *p = '\0';
+
+    {
+        size_t len = (size_t)(p - temp);
+        if (len >= size) return -1;
+        memcpy(dst, temp, len + 1);
+    }
+
+    return 0;
+}
+
+/**
+ * @brief 切换工作目录
+ */
+static size_t shell_chdir(char *path)
+{
+    struct stat st;
+    char resolved[CWD_MAX];
+
+    if (shell_normalize_path(resolved, path, sizeof(resolved)) != 0)
+        return 0;
+
+    /* 验证目标路径存在且是目录 */
+    if (vfs_stat(resolved, &st) != 0)
+        return 0;
+
+    if (!(st.st_mode & S_IFDIR))
+        return 0;
+
+    strncpy(cwd, resolved, sizeof(cwd) - 1);
+    cwd[sizeof(cwd) - 1] = '\0';
+
+    return strlen(cwd);
+}
+
+/**
+ * @brief 列出目录内容
+ */
+static size_t shell_listdir(char *dir, char *buffer, size_t maxLen)
+{
+    int fd;
+    vfs_dirent_t dirent;
+    size_t pos = 0;
+    size_t len;
+
+    fd = vfs_open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return 0;
+
+    while (vfs_readdir(fd, &dirent) == 0)
+    {
+        len = strlen(dirent.name);
+        if (pos + len + 2 < maxLen)
+        {
+            memcpy(buffer + pos, dirent.name, len);
+            pos += len;
+            buffer[pos++] = '\t';
+        }
+    }
+
+    vfs_close(fd);
+
+    if (pos > 0) pos--; /* 去掉末尾的 tab */
+    buffer[pos] = '\0';
+
+    return pos;
+}
+
+/* ================================================================
+ *  shell 线程入口
+ * ================================================================ */
+
+void shell_thread(void *arg)
+{
+    (void)arg;
+
+    /* 查找 UART 设备 */
+    shell_uart = chardev_find("uart0");
+    if (!shell_uart) return;
+
+    shell.write = userShellWrite;
+    shell.read = userShellRead;
+
+    shellInit(&shell, shellBuffer, sizeof(shellBuffer));
+
+    /* 进入 shell 主循环，永不返回 */
+    shellTask(&shell);
+}
+
+/* ================================================================
+ *  命令实现
+ * ================================================================ */
+
+/**
+ * @brief cd - 切换工作目录
+ *
+ * 用法: cd <dir>
+ */
+static int cmd_cd(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    if (argc < 2)
+    {
+        /* 无参数：回到根目录 */
+        strncpy(cwd, "/", sizeof(cwd) - 1);
+        cwd[sizeof(cwd) - 1] = '\0';
+        shellSetPath(s, cwd);
+        return 0;
+    }
+
+    if (shell_chdir(argv[1]) == 0)
+    {
+        shellWriteString(s, "cd: no such directory\r\n");
+        return -1;
+    }
+
+    /* 同步 shell 显示的路径 */
+    shellSetPath(s, cwd);
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 cd, cmd_cd, change directory (cd [dir]));
+
+/**
+ * @brief ls - 列出目录内容
+ *
+ * 用法: ls [dir]
+ */
+#define LS_BUF_SIZE 512
+static int cmd_ls(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    const char *dir;
+    char *buf;
+    char resolved[CWD_MAX];
+
+    dir = (argc >= 2) ? argv[1] : cwd;
+
+    /* 解析相对路径 */
+    if (shell_normalize_path(resolved, dir, sizeof(resolved)) != 0)
+    {
+        shellWriteString(s, "ls: invalid path\r\n");
+        return -1;
+    }
+
+    buf = (char *)kmem_alloc(LS_BUF_SIZE);
+    if (!buf)
+    {
+        shellWriteString(s, "ls: no memory\r\n");
+        return -1;
+    }
+
+    if (shell_listdir(resolved, buf, LS_BUF_SIZE) > 0)
+    {
+        shellWriteString(s, buf);
+    }
+    shellWriteString(s, "\r\n");
+
+    kmem_free(buf);
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 ls, cmd_ls, list directory (ls [dir]));
+
+/**
+ * @brief mkrtos - 显示 MKRTOS 系统信息
+ */
+static int cmd_mkrtos(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(s, "MKRTOS Lite\r\n");
+    shellWriteString(s, "Arch:   " CONFIG_ARCH "\r\n");
+    shellWriteString(s, "Board:  " CONFIG_BOARD_NAME "\r\n");
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 mkrtos, cmd_mkrtos, show MKRTOS system info);
+
+/**
+ * @brief pwd - 显示当前工作目录
+ */
+static int cmd_pwd(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(shellGetCurrent(), cwd);
+    shellWriteString(shellGetCurrent(), "\r\n");
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 pwd, cmd_pwd, print working directory);
+
+/**
+ * @brief 将用户输入的路径解析为 VFS 可用的绝对路径
+ */
+static const char *shell_resolve(char *resolved, const char *path)
+{
+    if (shell_normalize_path(resolved, path, CWD_MAX) != 0)
+        return NULL;
+    return resolved;
+}
+
+/**
+ * @brief cat - 显示文件内容
+ */
+static int cmd_cat(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char path[CWD_MAX];
+    int fd;
+    uint8_t buf[128];
+    ssize_t n;
+
+    if (argc < 2 || !shell_resolve(path, argv[1]))
+    {
+        shellWriteString(s, "usage: cat <file>\r\n");
+        return -1;
+    }
+
+    fd = vfs_open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        shellWriteString(s, "cat: open failed\r\n");
+        return -1;
+    }
+
+    while ((n = vfs_read(fd, buf, sizeof(buf))) > 0)
+    {
+        s->write((char *)buf, (unsigned short)n);
+    }
+    shellWriteString(s, "\r\n");
+    vfs_close(fd);
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 cat, cmd_cat, print file content (cat <file>));
+
+/**
+ * @brief cp - 复制文件
+ */
+static int cmd_cp(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char src[CWD_MAX], dst[CWD_MAX];
+    int fd_src, fd_dst;
+    uint8_t buf[128];
+    ssize_t n;
+
+    if (argc < 3
+        || !shell_resolve(src, argv[1])
+        || !shell_resolve(dst, argv[2]))
+    {
+        shellWriteString(s, "usage: cp <src> <dst>\r\n");
+        return -1;
+    }
+
+    fd_src = vfs_open(src, O_RDONLY);
+    if (fd_src < 0)
+    {
+        shellWriteString(s, "cp: open src failed\r\n");
+        return -1;
+    }
+
+    fd_dst = vfs_open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd_dst < 0)
+    {
+        shellWriteString(s, "cp: open dst failed\r\n");
+        vfs_close(fd_src);
+        return -1;
+    }
+
+    while ((n = vfs_read(fd_src, buf, sizeof(buf))) > 0)
+    {
+        if (vfs_write(fd_dst, buf, (size_t)n) < 0)
+        {
+            shellWriteString(s, "cp: write error\r\n");
+            vfs_close(fd_src);
+            vfs_close(fd_dst);
+            return -1;
+        }
+    }
+
+    vfs_close(fd_src);
+    vfs_close(fd_dst);
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 cp, cmd_cp, copy file (cp <src> <dst>));
+
+/**
+ * @brief mv - 移动/重命名文件
+ */
+static int cmd_mv(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char old[CWD_MAX], new[CWD_MAX];
+
+    if (argc < 3
+        || !shell_resolve(old, argv[1])
+        || !shell_resolve(new, argv[2]))
+    {
+        shellWriteString(s, "usage: mv <old> <new>\r\n");
+        return -1;
+    }
+
+    if (vfs_rename(old, new) != 0)
+    {
+        shellWriteString(s, "mv: rename failed\r\n");
+        return -1;
+    }
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 mv, cmd_mv, move/rename file (mv <old> <new>));
+
+/**
+ * @brief mkdir - 创建目录
+ */
+static int cmd_mkdir(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char path[CWD_MAX];
+
+    if (argc < 2 || !shell_resolve(path, argv[1]))
+    {
+        shellWriteString(s, "usage: mkdir <dir>\r\n");
+        return -1;
+    }
+
+    if (vfs_mkdir(path) != 0)
+    {
+        shellWriteString(s, "mkdir: failed\r\n");
+        return -1;
+    }
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 mkdir, cmd_mkdir, create directory (mkdir <dir>));
+
+/**
+ * @brief rm - 删除文件
+ */
+static int cmd_rm(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char path[CWD_MAX];
+
+    if (argc < 2 || !shell_resolve(path, argv[1]))
+    {
+        shellWriteString(s, "usage: rm <file>\r\n");
+        return -1;
+    }
+
+    if (vfs_unlink(path) != 0)
+    {
+        shellWriteString(s, "rm: failed\r\n");
+        return -1;
+    }
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 rm, cmd_rm, remove file (rm <file>));
+
+/**
+ * @brief rmdir - 删除目录
+ */
+static int cmd_rmdir(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char path[CWD_MAX];
+
+    if (argc < 2 || !shell_resolve(path, argv[1]))
+    {
+        shellWriteString(s, "usage: rmdir <dir>\r\n");
+        return -1;
+    }
+
+    if (vfs_rmdir(path) != 0)
+    {
+        shellWriteString(s, "rmdir: failed\r\n");
+        return -1;
+    }
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 rmdir, cmd_rmdir, remove directory (rmdir <dir>));
+
+/**
+ * @brief echo - 输出文本
+ */
+static int cmd_echo(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    for (int i = 1; i < argc; i++)
+    {
+        shellWriteString(s, argv[i]);
+        if (i < argc - 1) shellWriteString(s, " ");
+    }
+    shellWriteString(s, "\r\n");
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 echo, cmd_echo, print text (echo [text...]));
+
+/**
+ * @brief test - 运行内核测试
+ */
+static int cmd_test(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(s, "running kernel tests...\r\n");
+    run_all_tests();
+    shellWriteString(s, "tests done.\r\n");
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 test, cmd_test, run kernel test suite);

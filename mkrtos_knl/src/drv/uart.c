@@ -27,9 +27,11 @@
 
 /**
  * @brief USART1 在 IRQ 表中的索引
- *        USART1_IRQn = 37, IRQ 索引 = 37 - 16 = 21
+ *
+ * entry_handler 通过 IPSR(53) - CONFIG_USER_ISR_START_NO(16) = 37 分发，
+ * 此索引为 0-based IRQ 号，不需要再减偏移。
  */
-#define UART1_IRQ_INX nvic_to_irq_inx(USART1_IRQn)
+#define UART1_IRQ_INX 37
 
 /**
  * @brief 接收环形缓冲区

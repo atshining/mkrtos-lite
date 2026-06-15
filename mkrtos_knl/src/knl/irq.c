@@ -90,7 +90,7 @@ irq_entry_t *irq_get(int inx)
 void irq_enable(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
-    arch_enable_irq(inx + CONFIG_USER_ISR_START_NO);
+    arch_enable_irq(inx);
 }
 
 /**
@@ -101,7 +101,7 @@ void irq_enable(int inx)
 void irq_disable(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
-    arch_disable_irq(inx + CONFIG_USER_ISR_START_NO);
+    arch_disable_irq(inx);
 }
 /**
  * @brief 中断的入口函数

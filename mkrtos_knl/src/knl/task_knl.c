@@ -4,6 +4,9 @@
 #include <printk.h>
 #include <arch.h>
 #include <test.h>
+#if IS_ENABLED(CONFIG_SHELL)
+extern void shell_thread(void *arg);
+#endif
 static task_t *knl_task;
 static thread_t *knl_thread;
 
@@ -12,7 +15,15 @@ static void idle(void *arg)
     (void)arg;
     assert((umword_t)arg == 0xdeaddead);
     printk("Idle thread running\n");
-    run_all_tests();
+    // run_all_tests();
+#if IS_ENABLED(CONFIG_SHELL)
+    /*
+     * 启动 Letter Shell 交互式命令行。
+     * shellTask() 内部有 while(1)，永不返回。
+     * Shell 线程复用 idle 线程优先级（最低），可被其他线程抢占。
+     */
+    shell_thread(NULL);
+#else
     /*
      * Full tickless idle: SysTick 始终 one-shot，按需唤醒。
      * 无事件时 SysTick 关闭，仅由其他 IRQ 唤醒，然后
@@ -22,6 +33,7 @@ static void idle(void *arg)
     {
         cpu_sleep();
     }
+#endif
 }
 
 void knl_task_init(void)

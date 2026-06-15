@@ -33,6 +33,10 @@ SECTIONS
     *(.rodata)
     *(.rodata*)
     . = ALIGN(4);
+    _shell_command_start = .;
+    KEEP(*(shellCommand))
+    _shell_command_end = .;
+    . = ALIGN(4);
   } >FLASH
   .ARM.extab : { *(.ARM.extab* .gnu.linkonce.armextab.*) } >FLASH
   .ARM : {
