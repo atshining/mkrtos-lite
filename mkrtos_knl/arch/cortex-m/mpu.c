@@ -40,19 +40,34 @@ void mpu_region_set(int inx, umword_t rbar, umword_t rasr)
 void mpu_region_clr(int inx)
 {
     /*
-     * 先禁用 MPU 再清除 region，避免 MPU 使能状态下
-     * 写 RBAR=0 时短暂产生基址为 0 的 rogue region。
+     * 保存 MPU 使能状态再清除 region。
+     * 在沙箱（MPU 已禁用）中调用时不能盲目 mpu_enable()，
+     * 否则会意外激活沙箱中残留的 region 配置。
      */
-    mpu_disable();
+    uint32_t ctrl = MPU->CTRL;
+    int was_enabled = (ctrl & 1);
+
+    if (was_enabled)
+    {
+        mpu_disable();
+    }
     ARM_MPU_ClrRegion(inx);
-    mpu_enable();
+    if (was_enabled)
+    {
+        mpu_enable();
+    }
 }
 
 void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
 {
     uint8_t i;
+    uint32_t ctrl = MPU->CTRL;
+    int was_enabled = (ctrl & 1);
 
-    mpu_disable();
+    if (was_enabled)
+    {
+        mpu_disable();
+    }
     for (i = 0; i < count; i++)
     {
         int inx = (int)regions[i].slot;
@@ -61,7 +76,10 @@ void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
             ARM_MPU_SetRegionEx(inx, regions[i].rbar, regions[i].rasr);
         }
     }
-    mpu_enable();
+    if (was_enabled)
+    {
+        mpu_enable();
+    }
 }
 void mpu_switch_to_task(struct task *tk)
 {

@@ -649,16 +649,18 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
     /* ---- 实际分配内存 ---- */
     {
         /*
-         * 对齐到首个 region 的大小。
-         * 注意: 仅分配 size 字节，不分配整个 region 范围。
-         * sub-region disable 确保 region 中不属于我们的部分不会被保护，
-         * 因此无需独占整个 region 的内存。
+         * 使用最小 MPU 对齐 (32B) 而非 region size 对齐。
+         * region size 可能非常大（如 32KB），若作为 mem_alloc_align
+         * 的 align 参数，内部会临时分配 align 对齐后的大块
+         * （如 32KB），在内存紧张时极其浪费且危险。
+         *
+         * MPU sub-region 允许 region base 远低于分配地址，
+         * 所以只需确保分配地址满足最小 32B 对齐即可。
+         * 具体地址由 TOCTOU 检查验证 MPU 覆盖可行性。
          */
-        umword_t align = best.cover.regions[0].size;
-
         best.alloc_size = (uint32_t)size;
 
-        ptr = kmem_alloc_align(best.alloc_size, (size_t)align);
+        ptr = kmem_alloc_align(best.alloc_size, 32);
         if (!ptr)
         {
             return NULL;
@@ -666,23 +668,23 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
     }
 
     /*
-     * 验证实际分配的地址仍可用（处理 TOCTOU 竞争）。
-     * 如果地址变化，重新验证 MPU 覆盖。
+     * 用实际分配地址重新计算 MPU 覆盖方案。
+     * 这同时是 TOCTOU 安全检查和地址适配：
+     * 搜索阶段基于启发式地址，实际分配地址可能不同，
+     * 但 MPU sub-region 有足够灵活性适配新地址。
      */
-    if ((umword_t)ptr != best.alloc_addr)
     {
-        mpu_cover_t new_cover;
+        mpu_cover_t actual_cover;
         int ret;
 
         ret = mpu_decompose_impl((umword_t)ptr, (umword_t)size,
-                                 max_regions, &new_cover);
+                                 max_regions, &actual_cover);
         if (ret <= 0 || (uint8_t)ret > max_regions)
         {
-            /* 新位置不可用，释放并返回失败 */
             kmem_free_align(ptr);
             return NULL;
         }
-        best.cover = new_cover;
+        best.cover = actual_cover;
     }
 
     /* ---- 重新计算 waste ---- */

@@ -35,10 +35,10 @@ static test_suite_t *test_suites[] = {
     &timer_test_suite,
     &wait_test_suite,
     &mutex_test_suite,
-    &mpu_mem_test_suite,
-    #if IS_ENABLED(CONFIG_VFS)
+#if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,
     #endif
+    &mpu_mem_test_suite,
 };
 
 /**
