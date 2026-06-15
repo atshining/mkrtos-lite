@@ -92,6 +92,18 @@ typedef struct littlefs_fs_data
 #endif
 } littlefs_fs_data_t;
 
+/**
+ * @brief 文件私有数据 — 包装 lfs_file_t，跟踪位置同步状态
+ *
+ * 避免每次 read/write 都调 lfs_file_seek。仅当 VFS 层通过 lseek
+ * 修改了 file->pos 时才需要同步到 littlefs。
+ */
+typedef struct littlefs_file_priv
+{
+    lfs_file_t lf;          /* littlefs 文件句柄 */
+    off_t synced_pos;       /* 上次同步到 littlefs 的位置 */
+} littlefs_file_priv_t;
+
 /* ================================================================
  * 线程安全回调（条件编译）
  * ================================================================ */
@@ -226,35 +238,6 @@ static inline lfs_t *littlefs_get_lfs(void *fs_priv)
 {
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)fs_priv;
     return &fs->lfs;
-}
-
-/* ================================================================
- * 缓冲区管理（分配/释放，带所有权跟踪）
- * ================================================================ */
-
-/**
- * @brief 分配并注册缓冲区（记录所有权）
- */
-static uint8_t *littlefs_alloc_buf(size_t size, uint8_t *owned_flag)
-{
-    uint8_t *buf = kmem_alloc(size);
-    if (buf)
-    {
-        *owned_flag = 1;
-    }
-    return buf;
-}
-
-/**
- * @brief 释放本模块拥有的缓冲区
- */
-static void littlefs_free_owned_buf(uint8_t **buf_ptr, uint8_t owned)
-{
-    if (owned && *buf_ptr)
-    {
-        kmem_free(*buf_ptr);
-        *buf_ptr = NULL;
-    }
 }
 
 /* ================================================================
@@ -423,22 +406,23 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
     }
     else
     {
-        lfs_file_t *lf = kmem_alloc(sizeof(lfs_file_t));
-        if (!lf)
+        littlefs_file_priv_t *fp = kmem_alloc(sizeof(*fp));
+        if (!fp)
         {
             return -ENOMEM;
         }
 
         int lfs_flags = littlefs_vfs_to_lfs_flags(flags);
-        int ret = lfs_file_open(lfs, lf, path, lfs_flags);
+        int ret = lfs_file_open(lfs, &fp->lf, path, lfs_flags);
         if (ret < 0)
         {
-            kmem_free(lf);
+            kmem_free(fp);
             return ret;
         }
 
-        file->priv = lf;
-        file->pos = (off_t)lfs_file_tell(lfs, lf);
+        file->priv = fp;
+        fp->synced_pos = (off_t)lfs_file_tell(lfs, &fp->lf);
+        file->pos = fp->synced_pos;
     }
 
     return 0;
@@ -468,7 +452,8 @@ static int littlefs_close(void *fs_priv, vfs_file_t *file)
     }
     else
     {
-        ret = lfs_file_close(lfs, (lfs_file_t *)file->priv);
+        littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
+        ret = lfs_file_close(lfs, &fp->lf);
     }
 
     kmem_free(file->priv);
@@ -499,19 +484,22 @@ static ssize_t littlefs_read(void *fs_priv, vfs_file_t *file,
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
-    lfs_file_t *lf = (lfs_file_t *)file->priv;
+    littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
 
-    lfs_soff_t seek_ret = lfs_file_seek(lfs, lf, (lfs_soff_t)file->pos,
-                                        LFS_SEEK_SET);
-    if (seek_ret < 0)
+    /* 仅当 VFS 层通过 lseek 修改了位置时才同步到 littlefs */
+    if (file->pos != fp->synced_pos)
     {
-        return (ssize_t)seek_ret;
+        lfs_soff_t seek_ret = lfs_file_seek(lfs, &fp->lf,
+                                            (lfs_soff_t)file->pos,
+                                            LFS_SEEK_SET);
+        if (seek_ret < 0) return (ssize_t)seek_ret;
     }
 
-    lfs_ssize_t ret = lfs_file_read(lfs, lf, buf, (lfs_size_t)len);
+    lfs_ssize_t ret = lfs_file_read(lfs, &fp->lf, buf, (lfs_size_t)len);
     if (ret >= 0)
     {
-        file->pos = (off_t)lfs_file_tell(lfs, lf);
+        fp->synced_pos = (off_t)lfs_file_tell(lfs, &fp->lf);
+        file->pos = fp->synced_pos;
     }
 
     return (ssize_t)ret;
@@ -539,28 +527,29 @@ static ssize_t littlefs_write(void *fs_priv, vfs_file_t *file,
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
-    lfs_file_t *lf = (lfs_file_t *)file->priv;
+    littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
 
+    /* 追加模式：先移到末尾 */
     if (file->flags & O_APPEND)
     {
-        lfs_soff_t size = lfs_file_size(lfs, lf);
-        if (size >= 0)
-        {
-            file->pos = (off_t)size;
-        }
+        lfs_soff_t size = lfs_file_size(lfs, &fp->lf);
+        if (size >= 0) file->pos = (off_t)size;
     }
 
-    lfs_soff_t seek_ret = lfs_file_seek(lfs, lf, (lfs_soff_t)file->pos,
-                                        LFS_SEEK_SET);
-    if (seek_ret < 0)
+    /* 仅当 VFS 层通过 lseek 修改了位置时才同步到 littlefs */
+    if (file->pos != fp->synced_pos)
     {
-        return (ssize_t)seek_ret;
+        lfs_soff_t seek_ret = lfs_file_seek(lfs, &fp->lf,
+                                            (lfs_soff_t)file->pos,
+                                            LFS_SEEK_SET);
+        if (seek_ret < 0) return (ssize_t)seek_ret;
     }
 
-    lfs_ssize_t ret = lfs_file_write(lfs, lf, buf, (lfs_size_t)len);
+    lfs_ssize_t ret = lfs_file_write(lfs, &fp->lf, buf, (lfs_size_t)len);
     if (ret >= 0)
     {
-        file->pos = (off_t)lfs_file_tell(lfs, lf);
+        fp->synced_pos = (off_t)lfs_file_tell(lfs, &fp->lf);
+        file->pos = fp->synced_pos;
     }
 
     return (ssize_t)ret;
@@ -588,15 +577,13 @@ static off_t littlefs_lseek(void *fs_priv, vfs_file_t *file,
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
-    lfs_file_t *lf = (lfs_file_t *)file->priv;
+    littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
 
-    lfs_soff_t ret = lfs_file_seek(lfs, lf, (lfs_soff_t)offset, whence);
-    if (ret < 0)
-    {
-        return (off_t)ret;
-    }
+    lfs_soff_t ret = lfs_file_seek(lfs, &fp->lf, (lfs_soff_t)offset, whence);
+    if (ret < 0) return (off_t)ret;
 
-    file->pos = (off_t)lfs_file_tell(lfs, lf);
+    fp->synced_pos = (off_t)lfs_file_tell(lfs, &fp->lf);
+    file->pos = fp->synced_pos;
     return file->pos;
 }
 
@@ -1096,19 +1083,18 @@ int littlefs_destroy_mount(const char *path)
         fs->buf_owned_rambd = 0;
     }
 
-    /* 释放缓冲区 */
-    littlefs_free_owned_buf(&fs->lookahead_buf, fs->buf_owned_lookahead);
-    littlefs_free_owned_buf(&fs->prog_buf,      fs->buf_owned_prog);
-    littlefs_free_owned_buf(&fs->read_buf,       fs->buf_owned_read);
-    littlefs_free_owned_buf(&fs->block_buf,      fs->buf_owned_block);
-
-    /* 从 VFS 卸载（注意：需要 vfs_umount 支持） */
+    /* 从 VFS 卸载 — 必须先成功卸载再释放资源 */
     ret = vfs_umount(path);
+    if (ret < 0) return ret;
 
-    /* 释放 fs_data */
-    if (fs->fs_data_owned) kmem_free(fs);
+    /* 卸载成功，安全释放所有资源 */
+    if (fs->buf_owned_lookahead) kmem_free(fs->lookahead_buf);
+    if (fs->buf_owned_prog)      kmem_free(fs->prog_buf);
+    if (fs->buf_owned_read)      kmem_free(fs->read_buf);
+    if (fs->buf_owned_block)     kmem_free(fs->block_buf);
+    if (fs->fs_data_owned)       kmem_free(fs);
 
-    return ret;
+    return 0;
 }
 
 #endif /* CONFIG_VFS_LITTLEFS */

@@ -48,9 +48,9 @@ static test_suite_t *test_suites[] = {
 };
 
 /**
- * @brief 运行单个测试套件
+ * @brief 运行单个测试套件，返回通过/失败数
  */
-static void run_suite(test_suite_t *suite)
+static void run_suite(test_suite_t *suite, int *out_passed, int *out_failed)
 {
     int passed = 0;
     int failed = 0;
@@ -70,11 +70,15 @@ static void run_suite(test_suite_t *suite)
         }
         else
         {
+            printkln("FAIL");
             failed++;
         }
     }
 
     printkln("  Result: %d passed, %d failed\n", passed, failed);
+
+    if (out_passed) *out_passed += passed;
+    if (out_failed) *out_failed += failed;
 }
 
 /**
@@ -83,6 +87,8 @@ static void run_suite(test_suite_t *suite)
 void run_all_tests(void)
 {
     int suite_count = (int)ARRARY_LEN(test_suites);
+    int total_passed = 0;
+    int total_failed = 0;
 
     printkln("========================================");
     printkln("  MKRTOS Kernel Test Runner");
@@ -91,11 +97,13 @@ void run_all_tests(void)
 
     for (int i = 0; i < suite_count; i++)
     {
-        run_suite(test_suites[i]);
+        run_suite(test_suites[i], &total_passed, &total_failed);
     }
 
     printkln("========================================");
     printkln("  All tests done.");
+    printkln("  Total: %d passed, %d failed, %d suites",
+             total_passed, total_failed, suite_count);
     printkln("========================================");
 }
 

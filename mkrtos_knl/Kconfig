@@ -123,8 +123,10 @@ menu "VFS config"
             suitable for NOR/NAND flash. The RAM block device allows
             testing without physical flash hardware.
 
-            Total RAM cost with defaults: ~65 KiB (64 KiB block buffer
-            + 1 KiB caches + overhead).
+            RAM cost = BLOCK_SIZE × BLOCK_COUNT + 2 × CACHE_SIZE + ~200B.
+            Defaults (512×128) need ~65 KiB heap. For memory-constrained
+            boards (e.g. <64 KiB RAM), use smaller config like
+            128×64 ≈ 8 KiB. Also requires THREAD_KNL_STACK_SIZE ≥ 4 KiB.
 
     config VFS_LITTLEFS_BLOCK_SIZE
         int "Block size (bytes)"
@@ -139,9 +141,10 @@ menu "VFS config"
         depends on VFS_LITTLEFS
         default 128
         help
-            Number of erasable blocks. Total storage = block_size *
-            block_count. Default 128×512 = 64 KiB. Increase for
-            larger datasets.
+            Number of erasable blocks. Total storage = BLOCK_SIZE ×
+            BLOCK_COUNT. Default 128×512 = 64 KiB. Minimum is 2.
+            Memory-constrained boards should use small values
+            (e.g. 64 blocks × 128 bytes = 8 KiB).
 
     config VFS_LITTLEFS_CACHE_SIZE
         int "Cache size (bytes)"

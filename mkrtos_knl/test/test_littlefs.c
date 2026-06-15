@@ -42,6 +42,14 @@ static void littlefs_test_cleanup(void)
     vfs_unlink("/data/excl_test.txt");
     vfs_unlink("/data/overwrite_old.txt");
     vfs_unlink("/data/overwrite_new.txt");
+    vfs_unlink("/data/multi_a.txt");
+    vfs_unlink("/data/multi_b.txt");
+    vfs_unlink("/data/multi_c.txt");
+    vfs_unlink("/data/multi_d.txt");
+    vfs_unlink("/data/multi_e.txt");
+    vfs_unlink("/data/rename_self.txt");
+    vfs_unlink("/data/unlink_open.txt");
+    vfs_unlink("/data/hole_test.bin");
 
     /* 目录清理 */
     vfs_rmdir("/data/test_dir");
@@ -961,6 +969,298 @@ static int test_read_past_eof(void)
 }
 
 /* ================================================================
+ * 第11组：高级操作
+ * ================================================================ */
+
+/**
+ * @brief lseek 负值应被拒绝
+ */
+static int test_lseek_negative(void)
+{
+    int fd;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)"hello", 5);
+
+    /* SEEK_SET 到负值 */
+    off_t pos = vfs_lseek(fd, -1, 0);
+    TEST_ASSERT(pos < 0, "negative SEEK_SET rejected");
+
+    /* SEEK_END 越过开头 */
+    pos = vfs_lseek(fd, -10, 2);
+    TEST_ASSERT(pos < 0, "past-begin SEEK_END rejected");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 只读文件写入应被拒绝
+ */
+static int test_write_readonly(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    /* 创建文件并写入数据 */
+    fd = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)"data", 4);
+    vfs_close(fd);
+
+    /* 只读打开，写入应失败 */
+    fd = vfs_open("/data/test_file.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open readonly");
+    ret = vfs_write(fd, (const uint8_t *)"x", 1);
+    TEST_ASSERT(ret < 0, "write to readonly fails");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 重复创建已存在的目录应失败
+ */
+static int test_mkdir_existing(void)
+{
+    int ret;
+
+    littlefs_test_cleanup();
+
+    ret = vfs_mkdir("/data/test_dir");
+    TEST_ASSERT(ret == 0, "first mkdir");
+
+    /* 再次创建同名目录应失败 */
+    ret = vfs_mkdir("/data/test_dir");
+    TEST_ASSERT(ret < 0, "dup mkdir fails");
+    TEST_ASSERT(ret == -EEXIST, "dup mkdir returns EEXIST");
+
+    return 0;
+}
+
+/**
+ * @brief 同时打开多个文件
+ */
+static int test_many_open_files(void)
+{
+    int fd[5];
+    int i;
+
+    littlefs_test_cleanup();
+
+    /* 创建并保持打开 5 个文件 */
+    const char *names[] = {
+        "/data/multi_a.txt", "/data/multi_b.txt",
+        "/data/multi_c.txt", "/data/multi_d.txt",
+        "/data/multi_e.txt",
+    };
+
+    for (i = 0; i < 5; i++)
+    {
+        fd[i] = vfs_open(names[i], O_RDWR | O_CREAT);
+        TEST_ASSERT(fd[i] >= 0, "create");
+        vfs_write(fd[i], (const uint8_t *)names[i], strlen(names[i]));
+    }
+
+    /* 验证每个文件的内容 */
+    for (i = 0; i < 5; i++)
+    {
+        uint8_t buf[64];
+        vfs_lseek(fd[i], 0, 0);
+        int ret = vfs_read(fd[i], buf, sizeof(buf));
+        TEST_ASSERT(ret == (int)strlen(names[i]), "read len");
+        TEST_ASSERT(memcmp(buf, names[i], strlen(names[i])) == 0, "content");
+        vfs_close(fd[i]);
+    }
+
+    return 0;
+}
+
+/**
+ * @brief 同一文件重复打开（独立 fd）
+ */
+static int test_concurrent_open(void)
+{
+    int fd1, fd2;
+    uint8_t buf[16];
+
+    littlefs_test_cleanup();
+
+    fd1 = vfs_open("/data/test_file.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd1 >= 0, "open 1");
+
+    /* 第二次打开同一文件 */
+    fd2 = vfs_open("/data/test_file.txt", O_RDONLY);
+    TEST_ASSERT(fd2 >= 0, "open 2 readonly");
+
+    /* 通过 fd1 写入 */
+    vfs_write(fd1, (const uint8_t *)"shared", 6);
+
+    /* fd2 应该能看到（littlefs 中对已打开文件的写入对其他 fd 可能不一致） */
+    /* 至少 fd2 的读取不应崩溃 */
+    int ret = vfs_read(fd2, buf, sizeof(buf));
+    (void)ret; /* 不严格要求内容，仅验证不崩溃 */
+
+    vfs_close(fd1);
+    vfs_close(fd2);
+    return 0;
+}
+
+/**
+ * @brief 重命名文件到自身（应无操作或成功）
+ */
+static int test_rename_self(void)
+{
+    int fd;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/rename_self.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)"self", 4);
+    vfs_close(fd);
+
+    /* 重命名到自身 */
+    int ret = vfs_rename("/data/rename_self.txt", "/data/rename_self.txt");
+    /* 不同文件系统对此行为不同：0 表示成功，或者负值 */
+    (void)ret;
+
+    /* 文件仍然存在且内容正确 */
+    fd = vfs_open("/data/rename_self.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "still exists");
+    uint8_t buf[16];
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == 4, "size unchanged");
+    TEST_ASSERT(memcmp(buf, "self", 4) == 0, "content preserved");
+    vfs_close(fd);
+
+    return 0;
+}
+
+/**
+ * @brief 文件在打开状态下被 unlink，关闭后应不可访问
+ */
+static int test_unlink_while_open(void)
+{
+    int fd, ret;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/unlink_open.txt", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+    vfs_write(fd, (const uint8_t *)"temp", 4);
+
+    /* 在文件仍打开时 unlink */
+    ret = vfs_unlink("/data/unlink_open.txt");
+    TEST_ASSERT(ret == 0, "unlink while open");
+
+    /* 仍然可以读写（fd 仍持有引用） */
+    vfs_lseek(fd, 0, 0);
+    uint8_t buf[16];
+    ret = vfs_read(fd, buf, sizeof(buf));
+    TEST_ASSERT(ret == 4, "still readable");
+
+    vfs_close(fd);
+
+    /* 关闭后应无法再访问 */
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    ret = vfs_lookup("/data/unlink_open.txt", &node, &mount);
+    TEST_ASSERT(ret < 0, "gone after close");
+
+    return 0;
+}
+
+/**
+ * @brief 文件内容间歇写入（seeking 创建 "洞"）
+ */
+static int test_write_hole(void)
+{
+    int fd, ret;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    fd = vfs_open("/data/hole_test.bin", O_RDWR | O_CREAT);
+    TEST_ASSERT(fd >= 0, "create");
+
+    /* 在偏移 100 处写入，前面形成洞 */
+    vfs_lseek(fd, 100, 0);
+    ret = vfs_write(fd, (const uint8_t *)"END", 3);
+    TEST_ASSERT(ret == 3, "write at offset 100");
+    vfs_close(fd);
+
+    /* 验证文件大小 */
+    fd = vfs_open("/data/hole_test.bin", O_RDONLY);
+    ret = vfs_fstat(fd, &st);
+    TEST_ASSERT(ret == 0, "fstat");
+    TEST_ASSERT(st.st_size == 103, "size 103 (100 + 3)");
+
+    /* 从洞中读取应返回 0 */
+    vfs_lseek(fd, 0, 0);
+    uint8_t zero_buf[100];
+    memset(zero_buf, 0xFF, sizeof(zero_buf));
+    ret = vfs_read(fd, zero_buf, sizeof(zero_buf));
+    TEST_ASSERT(ret == 100, "read hole");
+    for (int i = 0; i < 100; i++)
+    {
+        TEST_ASSERT(zero_buf[i] == 0, "hole is zero");
+    }
+
+    /* 末尾数据正确 */
+    uint8_t end_buf[4];
+    ret = vfs_read(fd, end_buf, sizeof(end_buf));
+    TEST_ASSERT(ret == 3, "read end");
+    TEST_ASSERT(memcmp(end_buf, "END", 3) == 0, "end content");
+
+    vfs_close(fd);
+    return 0;
+}
+
+/**
+ * @brief 根目录操作验证
+ */
+static int test_root_operations(void)
+{
+    int fd, ret;
+    vfs_dirent_t dirent;
+    struct stat st;
+
+    littlefs_test_cleanup();
+
+    /* 根目录存在且可 stat */
+    ret = vfs_stat("/data", &st);
+    TEST_ASSERT(ret == 0, "stat root");
+    TEST_ASSERT((st.st_mode & S_IFMT) == S_IFDIR, "root is dir");
+
+    /* 根目录可打开和列举 */
+    fd = vfs_open("/data", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "open root");
+
+    /* 根目录不能 unlink */
+    ret = vfs_unlink("/data");
+    TEST_ASSERT(ret < 0, "root unlink denied");
+
+    /* 根目录不能 rmdir */
+    ret = vfs_rmdir("/data");
+    TEST_ASSERT(ret < 0, "root rmdir denied");
+
+    /* 根目录 readdir 不会无限循环 */
+    int count = 0;
+    while ((ret = vfs_readdir(fd, &dirent)) == 0) count++;
+    TEST_ASSERT(ret == -ENOENT, "readdir ends");
+    /* 空根目录应该没有条目 */
+    (void)count;
+
+    vfs_close(fd);
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -998,6 +1298,16 @@ static test_case_t littlefs_test_cases[] = {
     { "single byte",          test_single_byte },
     { "zero bytes write",     test_zero_bytes_write },
     { "read past EOF",        test_read_past_eof },
+    /* 高级操作 */
+    { "lseek negative",       test_lseek_negative },
+    { "write readonly",       test_write_readonly },
+    { "mkdir existing",       test_mkdir_existing },
+    { "many open files",      test_many_open_files },
+    { "concurrent open",      test_concurrent_open },
+    { "rename self",          test_rename_self },
+    { "unlink while open",    test_unlink_while_open },
+    { "write hole",           test_write_hole },
+    { "root operations",      test_root_operations },
 };
 
 test_suite_t littlefs_test_suite = {

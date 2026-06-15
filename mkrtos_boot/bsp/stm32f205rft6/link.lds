@@ -1,7 +1,7 @@
 ENTRY(Reset_Handler)
 _estack = 0x20000000 + 0x10000;
 _Min_Heap_Size = 0;
-_Min_Stack_Size = 0x300;
+_Min_Stack_Size = 0x400;
 MEMORY
 {
 RAM (xrw) : ORIGIN = 0x20000000 + 0x10000 - 0x4000, LENGTH = 0x4000 - 0x300
