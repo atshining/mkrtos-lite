@@ -5,6 +5,10 @@
 #include <task.h>
 #include <string.h>
 #include <kmem.h>
+#include <util.h>
+#if IS_ENABLED(CONFIG_VFS)
+#include <vfs.h>
+#endif
 
 static pid_m_t pid_manager;
 
@@ -47,6 +51,12 @@ void pid_m_free(pid_m_t *pid_m, pid_t pid)
 static void task_release(kobject_t *kobj)
 {
     task_t *task = container_of(kobj, task_t, kobj);
+
+#if IS_ENABLED(CONFIG_VFS)
+    /* 关闭所有打开的文件 */
+    vfs_fdtable_destroy(&task->fdtable);
+#endif
+
     if (task->pid >= 0)
     {
         pid_m_free(&pid_manager, task->pid);
@@ -58,6 +68,9 @@ static void task_init(task_t *task)
     kobject_init(&task->kobj, TASK_KOBJ_TYPE);
     slist_init(&task->thread_list);
     task_mem_init(&task->mem);
+#if IS_ENABLED(CONFIG_VFS)
+    vfs_fdtable_init(&task->fdtable);
+#endif
     task->kobj.release = task_release;
     task->pid = -1;
 }

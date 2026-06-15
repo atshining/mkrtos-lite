@@ -21,6 +21,9 @@ extern test_suite_t mutex_test_suite;
 extern test_suite_t timer_test_suite;
 extern test_suite_t wait_test_suite;
 extern test_suite_t mpu_mem_test_suite;
+#if IS_ENABLED(CONFIG_VFS)
+extern test_suite_t vfs_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -33,6 +36,9 @@ static test_suite_t *test_suites[] = {
     &wait_test_suite,
     &mutex_test_suite,
     &mpu_mem_test_suite,
+    #if IS_ENABLED(CONFIG_VFS)
+        &vfs_test_suite,
+    #endif
 };
 
 /**
@@ -87,10 +93,3 @@ void run_all_tests(void)
     printkln("========================================");
 }
 
-/**
- * @brief 在 INIT_STAGE2 阶段运行测试
- */
-void test_init(void)
-{
-    run_all_tests();
-}

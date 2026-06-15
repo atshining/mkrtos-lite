@@ -95,3 +95,45 @@ int chardev_read(chardev_t *dev, uint8_t *buf, size_t len)
 
     return ret;
 }
+
+int chardev_ioctl(chardev_t *dev, int cmd, void *arg)
+{
+    int ret;
+    umword_t state;
+
+    if (!dev || !dev->ops || !dev->ops->ioctl)
+    {
+        return -EINVAL;
+    }
+
+    state = spinlock_lock(&dev->lock);
+    ret = dev->ops->ioctl(dev->priv, cmd, arg);
+    spinlock_set(&dev->lock, state);
+
+    return ret;
+}
+
+chardev_t *chardev_first(void)
+{
+    if (slist_is_empty(&chardev_list))
+    {
+        return NULL;
+    }
+    return slist_entry(slist_first(&chardev_list), chardev_t, node);
+}
+
+chardev_t *chardev_next(chardev_t *dev)
+{
+    if (!dev || slist_is_empty(&chardev_list))
+    {
+        return NULL;
+    }
+
+    slist_head_t *next = dev->node.next;
+    if (next == &chardev_list)
+    {
+        return NULL;
+    }
+
+    return slist_entry(next, chardev_t, node);
+}

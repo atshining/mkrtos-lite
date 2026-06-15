@@ -5,6 +5,10 @@
 #include <slist.h>
 #include <thread.h>
 #include <task_mem.h>
+#include <util.h>
+#if IS_ENABLED(CONFIG_VFS)
+#include <vfs.h>
+#endif
 
 struct task;
 typedef struct task task_t;
@@ -26,6 +30,9 @@ typedef struct task
     slist_head_t thread_list; //!< 链表节点
     task_mem_t mem;           //!< 内存管理
     pid_t pid;                //!< 进程ID
+#if IS_ENABLED(CONFIG_VFS)
+    vfs_fdtable_t fdtable;    //!< 文件描述符表
+#endif
 } task_t;
 
 static inline char *task_get_name(task_t *task)

@@ -72,3 +72,28 @@ int chardev_write(chardev_t *dev, const uint8_t *buf, size_t len);
  * @return int 实际读取字节数，负值表示错误
  */
 int chardev_read(chardev_t *dev, uint8_t *buf, size_t len);
+
+/**
+ * @brief 字符设备 IO 控制
+ *
+ * @param dev 设备指针
+ * @param cmd 命令
+ * @param arg 参数
+ * @return int 0成功，负值失败
+ */
+int chardev_ioctl(chardev_t *dev, int cmd, void *arg);
+
+/**
+ * @brief 获取第一个字符设备（用于遍历）
+ *
+ * @return chardev_t* 第一个设备，列表为空返回 NULL
+ */
+chardev_t *chardev_first(void);
+
+/**
+ * @brief 获取下一个字符设备（用于遍历）
+ *
+ * @param dev 当前设备
+ * @return chardev_t* 下一个设备，到达末尾返回 NULL
+ */
+chardev_t *chardev_next(chardev_t *dev);

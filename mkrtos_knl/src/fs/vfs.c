@@ -1,0 +1,1169 @@
+/**
+ * @file vfs.c
+ * @author ATShining (1358745329@qq.com)
+ * @brief VFS 核心逻辑 — 路径解析、挂载管理、文件操作分发
+ * @version 0.1
+ * @date 2024-01-01
+ *
+ * @copyright Copyright (c) 2024
+ *
+ */
+#include <vfs.h>
+#include <string.h>
+#include <err.h>
+#include <kmem.h>
+#include <thread.h>
+
+/* ================================================================
+ * 全局状态
+ * ================================================================ */
+
+static slist_head_t vfs_type_list = SLIST_HEAD_INIT(vfs_type_list);
+static slist_head_t vfs_mount_list = SLIST_HEAD_INIT(vfs_mount_list);
+static spinlock_t vfs_type_lock;
+static spinlock_t vfs_mount_lock;
+static int vfs_initialized = 0;
+
+/* ================================================================
+ * 文件系统类型注册
+ * ================================================================ */
+
+int vfs_register_fs_type(vfs_type_t *type)
+{
+    mword_t status;
+
+    if (!type || !type->name || !type->ops)
+    {
+        return -EINVAL;
+    }
+
+    status = spinlock_lock(&vfs_type_lock);
+
+    /* 检查重名 */
+    vfs_type_t *exist;
+    slist_foreach(exist, &vfs_type_list, node)
+    {
+        if (exist->name && strcmp(exist->name, type->name) == 0)
+        {
+            spinlock_set(&vfs_type_lock, status);
+            return -EEXIST;
+        }
+    }
+
+    INIT_SLIST_HEAD(&type->node);
+    slist_add_append(&vfs_type_list, &type->node);
+    spinlock_set(&vfs_type_lock, status);
+
+    return 0;
+}
+
+vfs_type_t *vfs_find_fs_type(const char *name)
+{
+    vfs_type_t *type;
+
+    if (!name)
+    {
+        return NULL;
+    }
+
+    slist_foreach(type, &vfs_type_list, node)
+    {
+        if (type->name && strcmp(type->name, name) == 0)
+        {
+            return type;
+        }
+    }
+
+    return NULL;
+}
+
+/* ================================================================
+ * 节点管理
+ * ================================================================ */
+
+void vfs_node_init(vfs_node_t *node, const char *name, int type)
+{
+    if (!node) return;
+
+    memset(node, 0, sizeof(vfs_node_t));
+    node->name = name;
+    node->type = type;
+    INIT_SLIST_HEAD(&node->node);
+    spinlock_init(&node->lock);
+    ref_counter_init(&node->ref);
+    ref_counter_inc(&node->ref); /* 初始引用 */
+}
+
+void vfs_node_ref_inc(vfs_node_t *node)
+{
+    if (node)
+    {
+        ref_counter_inc(&node->ref);
+    }
+}
+
+void vfs_node_ref_dec(vfs_node_t *node)
+{
+    if (!node) return;
+
+    mword_t status = spinlock_lock(&node->lock);
+    int old = ref_counter_dec(&node->ref);
+    spinlock_set(&node->lock, status);
+
+    /* 引用降为 0 则释放 */
+    if (old == 1)
+    {
+        if (node->ops && node->ops->release_node)
+        {
+            node->ops->release_node(node->fs_priv, node);
+        }
+        else
+        {
+            kmem_free(node);
+        }
+    }
+}
+
+/* ================================================================
+ * 挂载/卸载
+ * ================================================================ */
+
+int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
+{
+    mword_t status;
+    vfs_mount_t *mount, *exist;
+
+    if (!path || !fs_type || !fs_type->ops)
+    {
+        return -EINVAL;
+    }
+
+    if (strlen(path) >= VFS_MOUNT_PATH_MAX)
+    {
+        return -ENAMETOOLONG;
+    }
+
+    mount = kmem_alloc(sizeof(vfs_mount_t));
+    if (!mount)
+    {
+        return -ENOMEM;
+    }
+
+    memset(mount, 0, sizeof(vfs_mount_t));
+    strncpy(mount->path, path, VFS_MOUNT_PATH_MAX - 1);
+    mount->fs_type = fs_type;
+    mount->priv = priv;
+    mount->flags = flags;
+
+    /* 创建文件系统根节点 */
+    mount->root = kmem_alloc(sizeof(vfs_node_t));
+    if (!mount->root)
+    {
+        kmem_free(mount);
+        return -ENOMEM;
+    }
+
+    vfs_node_init(mount->root, "/", VFS_NODE_DIR);
+    mount->root->ops = fs_type->ops;
+    mount->root->fs_priv = priv;
+
+    /* 让文件系统初始化根节点的私有数据 */
+    if (fs_type->ops->root_init)
+    {
+        int init_ret = fs_type->ops->root_init(priv, mount->root);
+        if (init_ret < 0)
+        {
+            kmem_free(mount->root);
+            kmem_free(mount);
+            return init_ret;
+        }
+    }
+
+    status = spinlock_lock(&vfs_mount_lock);
+
+    /* 检查挂载路径冲突 */
+    slist_foreach(exist, &vfs_mount_list, node)
+    {
+        if (strcmp(exist->path, mount->path) == 0)
+        {
+            spinlock_set(&vfs_mount_lock, status);
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return -EEXIST;
+        }
+    }
+
+    INIT_SLIST_HEAD(&mount->node);
+    slist_add_append(&vfs_mount_list, &mount->node);
+    spinlock_set(&vfs_mount_lock, status);
+
+    return 0;
+}
+
+int vfs_umount(const char *path)
+{
+    mword_t status;
+    vfs_mount_t *mount;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    status = spinlock_lock(&vfs_mount_lock);
+    slist_foreach(mount, &vfs_mount_list, node)
+    {
+        if (strcmp(mount->path, path) == 0)
+        {
+            slist_del(&mount->node);
+            spinlock_set(&vfs_mount_lock, status);
+
+            if (mount->root)
+            {
+                vfs_node_ref_dec(mount->root);
+            }
+            kmem_free(mount);
+            return 0;
+        }
+    }
+    spinlock_set(&vfs_mount_lock, status);
+
+    return -ENOENT;
+}
+
+/* ================================================================
+ * 路径解析辅助函数
+ * ================================================================ */
+
+/**
+ * @brief 规范化路径：去除多余斜杠，解析 . 和 ..
+ *
+ * 例如 "//a//b/../c/./d/" -> "/a/c/d"
+ * 例如 "/../../a" -> "/a"
+ */
+static void path_normalize(const char *src, char *dst, size_t dst_size)
+{
+    const char *components[VFS_MOUNT_PATH_MAX / 2]; /* 路径分量栈 */
+    int depth = 0;
+    char comp[VFS_NAME_MAX];
+    size_t i = 0;
+
+    if (!src || !dst || dst_size == 0) return;
+
+    /* 跳过前导空白或非 '/' 字符（非法路径，仍尝试处理） */
+    while (src[i] == '/') i++;
+
+    if (i == 0 && src[0] != '\0')
+    {
+        /* 相对路径：保留原样交给文件系统处理 */
+        size_t len = strlen(src);
+        if (len >= dst_size) len = dst_size - 1;
+        memcpy(dst, src, len);
+        dst[len] = '\0';
+        return;
+    }
+
+    /* 分解路径分量 */
+    const char *p = src;
+    while (*p)
+    {
+        /* 跳过 '/' */
+        while (*p == '/') p++;
+        if (*p == '\0') break;
+
+        /* 提取分量 */
+        size_t clen = 0;
+        while (*p && *p != '/' && clen < VFS_NAME_MAX - 1)
+        {
+            comp[clen++] = *p++;
+        }
+        comp[clen] = '\0';
+
+        if (clen == 0) continue;
+
+        /* 处理 . 和 .. */
+        if (comp[0] == '.' && comp[1] == '\0')
+        {
+            /* "." 当前目录，跳过 */
+            continue;
+        }
+        else if (comp[0] == '.' && comp[1] == '.' && comp[2] == '\0')
+        {
+            /* ".." 父目录，弹出栈（但不越过根） */
+            if (depth > 0) depth--;
+        }
+        else
+        {
+            if (depth < (int)(sizeof(components) / sizeof(components[0])))
+            {
+                components[depth++] = p - clen; /* 注意：指向 src 中的位置不可靠，改用拷贝 */
+            }
+        }
+    }
+
+    /* 因为 components 指向 src 内部，改用重新解析的方式构建 dst */
+    /* 简化实现：二次遍历构建输出 */
+    depth = 0;
+    p = src;
+    /* 使用独立的名称存储 */
+    static char *comp_ptrs[VFS_MOUNT_PATH_MAX / 2];
+    size_t comp_lens[VFS_MOUNT_PATH_MAX / 2];
+
+    while (*p)
+    {
+        while (*p == '/') p++;
+        if (*p == '\0') break;
+
+        const char *start = p;
+        size_t clen = 0;
+        while (*p && *p != '/' && clen < VFS_NAME_MAX - 1)
+        {
+            clen++; p++;
+        }
+        if (clen == 0) continue;
+
+        if (clen == 1 && start[0] == '.')
+        {
+            continue; /* "." */
+        }
+        else if (clen == 2 && start[0] == '.' && start[1] == '.')
+        {
+            if (depth > 0) depth--; /* ".." */
+        }
+        else
+        {
+            if (depth < (int)(sizeof(comp_ptrs) / sizeof(comp_ptrs[0])))
+            {
+                comp_ptrs[depth] = (char *)start;
+                comp_lens[depth] = clen;
+                depth++;
+            }
+        }
+    }
+
+    /* 构建输出路径 */
+    size_t j = 0;
+    if (depth == 0)
+    {
+        /* 根路径 */
+        dst[j++] = '/';
+    }
+    else
+    {
+        for (int k = 0; k < depth; k++)
+        {
+            if (j + comp_lens[k] + 1 >= dst_size) break;
+            dst[j++] = '/';
+            memcpy(dst + j, comp_ptrs[k], comp_lens[k]);
+            j += comp_lens[k];
+        }
+    }
+    dst[j] = '\0';
+}
+
+/**
+ * @brief 找到路径的最长前缀匹配挂载点
+ */
+static vfs_mount_t *vfs_find_mount_by_path(const char *path)
+{
+    vfs_mount_t *mount, *best = NULL;
+    size_t best_len = 0;
+    mword_t status;
+
+    status = spinlock_lock(&vfs_mount_lock);
+    slist_foreach(mount, &vfs_mount_list, node)
+    {
+        size_t mlen = strlen(mount->path);
+
+        /* 挂载点匹配: path 必须以 mount->path 为前缀，且之后是 '/' 或 '\0'。
+         * 根挂载点 "/" (mlen==1) 匹配所有以 '/' 开头的路径。 */
+        if (strncmp(path, mount->path, mlen) == 0 &&
+            (path[mlen] == '/' || path[mlen] == '\0' || mlen == 1))
+        {
+            if (mlen > best_len)
+            {
+                best_len = mlen;
+                best = mount;
+            }
+        }
+    }
+    spinlock_set(&vfs_mount_lock, status);
+
+    return best;
+}
+
+/**
+ * @brief 路径解析
+ *
+ * 1. 找到最长前缀匹配的挂载点
+ * 2. 从挂载点 root 开始，逐级调用 lookup 解析剩余路径
+ *
+ * @param path 完整路径
+ * @param node 输出节点
+ * @param mount 输出所属挂载点
+ * @return int 0 成功，负值失败
+ */
+int vfs_lookup(const char *path, vfs_node_t **node, vfs_mount_t **mount)
+{
+    char normalized[VFS_MOUNT_PATH_MAX];
+    vfs_mount_t *mnt;
+    const char *remain;
+    vfs_node_t *cur;
+    char component[VFS_NAME_MAX];
+    int comp_len;
+
+    if (!path || !node || !mount)
+    {
+        return -EINVAL;
+    }
+
+    *node = NULL;
+    *mount = NULL;
+
+    if (strlen(path) >= VFS_MOUNT_PATH_MAX)
+    {
+        return -ENAMETOOLONG;
+    }
+
+    path_normalize(path, normalized, sizeof(normalized));
+
+    /* 1. 找到挂载点 */
+    mnt = vfs_find_mount_by_path(normalized);
+    if (!mnt)
+    {
+        return -ENOENT;
+    }
+
+    *mount = mnt;
+    cur = mnt->root;
+    vfs_node_ref_inc(cur);
+
+    /* 2. 获取剩余路径 */
+    remain = normalized + strlen(mnt->path);
+    if (*remain == '/') remain++;
+
+    /* 3. 如果剩余路径为空，返回 root 节点 */
+    if (*remain == '\0')
+    {
+        *node = cur;
+        return 0;
+    }
+
+    /* 4. 逐级解析路径 */
+    const char *p = remain;
+    while (*p && cur)
+    {
+        /* 提取下一个路径分量 */
+        comp_len = 0;
+        while (*p && *p != '/' && comp_len < VFS_NAME_MAX - 1)
+        {
+            component[comp_len++] = *p++;
+        }
+        component[comp_len] = '\0';
+        if (*p == '/') p++;
+
+        if (comp_len == 0)
+        {
+            break;
+        }
+
+        /* 检查当前节点是否是目录 */
+        if (cur->type != VFS_NODE_DIR)
+        {
+            vfs_node_ref_dec(cur);
+            return -ENOTDIR;
+        }
+
+        /* 调用文件系统的 lookup */
+        if (!cur->ops || !cur->ops->lookup)
+        {
+            vfs_node_ref_dec(cur);
+            return -ENOSYS;
+        }
+
+        vfs_node_t *next = cur->ops->lookup(cur->fs_priv, cur, component);
+        vfs_node_ref_dec(cur);
+        cur = next;
+
+        if (!cur)
+        {
+            return -ENOENT;
+        }
+    }
+
+    *node = cur;
+    return 0;
+}
+
+
+/* ================================================================
+ * 路径工具函数
+ * ================================================================ */
+
+/**
+ * @brief 从完整路径中分离出父目录路径和文件名
+ * 例如 "/a/b/c.txt" -> parent="/a/b", name="c.txt"
+ * 例如 "/file.txt" -> parent="/", name="file.txt"
+ *
+ * @return 0 成功，负值失败
+ */
+static int path_split_parent(const char *path, char *parent, size_t parent_size, const char **name)
+{
+    size_t len;
+    char *slash = NULL;
+
+    if (!path || !parent || !name)
+    {
+        return -EINVAL;
+    }
+
+    len = strlen(path);
+    if (len == 0 || len >= parent_size)
+    {
+        return -EINVAL;
+    }
+
+    strncpy(parent, path, parent_size - 1);
+    parent[parent_size - 1] = '\0';
+
+    /* 找到最后一个 '/' */
+    for (int i = (int)strlen(parent) - 1; i >= 0; i--)
+    {
+        if (parent[i] == '/')
+        {
+            slash = &parent[i];
+            break;
+        }
+    }
+
+    if (!slash)
+    {
+        return -EINVAL;
+    }
+
+    if (*(slash + 1) == '\0')
+    {
+        return -EINVAL; /* 路径以 / 结尾 */
+    }
+
+    if (slash == parent)
+    {
+        /* 父路径是根 "/"，文件名在 parent[1] 开始。
+         * 先把文件名往右挪 2 字节，避免 parent[1]='\0' 覆盖首字符。 */
+        size_t nlen = strlen(slash + 1);
+        if (nlen + 2 >= parent_size)
+            return -ENAMETOOLONG;
+        memmove(parent + 2, slash + 1, nlen + 1);
+        parent[0] = '/';
+        parent[1] = '\0';   /* parent = "/" */
+        *name = parent + 2; /* name 安全地指向 parent[2] */
+    }
+    else
+    {
+        *name = slash + 1;
+        *slash = '\0';
+    }
+
+    return 0;
+}
+
+/* ================================================================
+ * 文件操作
+ * ================================================================ */
+
+int vfs_open(const char *path, int flags)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    vfs_file_t *file;
+    int ret, fd;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    /* 早期检查：无 task 上下文则拒绝，避免 O_CREAT 产生垃圾节点 */
+    if (!thread_get_current() || !thread_get_current()->tk)
+    {
+        return -EINVAL;
+    }
+
+    /* 1. 路径解析 */
+    ret = vfs_lookup(path, &node, &mount);
+
+    /* O_EXCL: 文件已存在则失败 */
+    if ((flags & O_EXCL) && (flags & O_CREAT) && ret == 0)
+    {
+        vfs_node_ref_dec(node);
+        return -EEXIST;
+    }
+
+    if (ret == -ENOENT && (flags & O_CREAT))
+    {
+        /* 文件不存在，需要创建 */
+        char parent_path[VFS_MOUNT_PATH_MAX];
+        const char *name;
+        vfs_node_t *parent = NULL;
+        vfs_mount_t *pmnt = NULL;
+
+        ret = path_split_parent(path, parent_path, sizeof(parent_path), &name);
+        if (ret < 0)
+        {
+            return ret;
+        }
+
+        /* 查找父目录 */
+        ret = vfs_lookup(parent_path, &parent, &pmnt);
+        if (ret < 0)
+        {
+            return ret;
+        }
+
+        if (parent->type != VFS_NODE_DIR)
+        {
+            vfs_node_ref_dec(parent);
+            return -ENOTDIR;
+        }
+
+        /* 调用文件系统的 create 创建新节点 */
+        if (!parent->ops || !parent->ops->create)
+        {
+            vfs_node_ref_dec(parent);
+            return -ENOSYS;
+        }
+
+        node = parent->ops->create(parent->fs_priv, parent, name, VFS_NODE_FILE);
+        vfs_node_ref_dec(parent);
+
+        if (!node)
+        {
+            return -ENOSPC;
+        }
+
+        mount = pmnt;
+    }
+    else if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 2. 创建文件对象 */
+    file = kmem_alloc(sizeof(vfs_file_t));
+    if (!file)
+    {
+        vfs_node_ref_dec(node);
+        return -ENOMEM;
+    }
+
+    memset(file, 0, sizeof(vfs_file_t));
+    file->node = node;
+    file->flags = flags;
+    file->pos = 0;
+    spinlock_init(&file->lock);
+    ref_counter_init(&file->ref);
+    ref_counter_inc(&file->ref);
+
+    /* 3. 调用文件系统的 open */
+    if (node->ops && node->ops->open)
+    {
+        ret = node->ops->open(node->fs_priv, node, file, flags);
+        if (ret < 0)
+        {
+            vfs_node_ref_dec(node);
+            kmem_free(file);
+            return ret;
+        }
+    }
+
+    /* 4. 分配文件描述符 */
+    fd = vfs_fd_alloc(file);
+    if (fd < 0)
+    {
+        if (node->ops && node->ops->close)
+        {
+            node->ops->close(node->fs_priv, file);
+        }
+        vfs_node_ref_dec(node);
+        kmem_free(file);
+        return fd;
+    }
+
+    return fd;
+}
+
+int vfs_close(int fd)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    /* 从 fd 表中移除 */
+    vfs_fd_free(fd);
+
+    /* 调用文件系统的 close */
+    if (file->node && file->node->ops && file->node->ops->close)
+    {
+        file->node->ops->close(file->node->fs_priv, file);
+    }
+
+    /* 释放节点引用 */
+    if (file->node)
+    {
+        vfs_node_ref_dec(file->node);
+    }
+
+    /* 释放文件对象 */
+    kmem_free(file);
+
+    return 0;
+}
+
+ssize_t vfs_read(int fd, uint8_t *buf, size_t len)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    if (!buf)
+    {
+        return -EINVAL;
+    }
+
+    /* 检查读权限 */
+    if ((file->flags & O_ACCMODE) == O_WRONLY)
+    {
+        return -EACCES;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->read)
+    {
+        return -ENOSYS;
+    }
+
+    mword_t status = spinlock_lock(&file->lock);
+    ssize_t ret = file->node->ops->read(file->node->fs_priv, file, buf, len);
+    spinlock_set(&file->lock, status);
+
+    return ret;
+}
+
+ssize_t vfs_write(int fd, const uint8_t *buf, size_t len)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    if (!buf)
+    {
+        return -EINVAL;
+    }
+
+    /* 检查写权限 */
+    int accmode = file->flags & O_ACCMODE;
+    if (accmode == O_RDONLY)
+    {
+        return -EACCES;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->write)
+    {
+        return -ENOSYS;
+    }
+
+    mword_t status = spinlock_lock(&file->lock);
+    ssize_t ret = file->node->ops->write(file->node->fs_priv, file, buf, len);
+    spinlock_set(&file->lock, status);
+
+    return ret;
+}
+
+off_t vfs_lseek(int fd, off_t offset, int whence)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return (off_t)-EBADF;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->lseek)
+    {
+        return (off_t)-ENOSYS;
+    }
+
+    mword_t status = spinlock_lock(&file->lock);
+    off_t ret = file->node->ops->lseek(file->node->fs_priv, file, offset, whence);
+    spinlock_set(&file->lock, status);
+
+    return ret;
+}
+
+int vfs_ioctl(int fd, int cmd, void *arg)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->ioctl)
+    {
+        return -ENOSYS;
+    }
+
+    return file->node->ops->ioctl(file->node->fs_priv, file, cmd, arg);
+}
+
+int vfs_stat(const char *path, struct stat *buf)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    int ret;
+
+    if (!path || !buf)
+    {
+        return -EINVAL;
+    }
+
+    ret = vfs_lookup(path, &node, &mount);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (!node->ops || !node->ops->stat)
+    {
+        vfs_node_ref_dec(node);
+        return -ENOSYS;
+    }
+
+    ret = node->ops->stat(node->fs_priv, node, buf);
+    vfs_node_ref_dec(node);
+
+    return ret;
+}
+
+int vfs_fstat(int fd, struct stat *buf)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    if (!buf)
+    {
+        return -EINVAL;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->stat)
+    {
+        return -ENOSYS;
+    }
+
+    return file->node->ops->stat(file->node->fs_priv, file->node, buf);
+}
+
+int vfs_readdir(int fd, vfs_dirent_t *dirent)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    if (!dirent)
+    {
+        return -EINVAL;
+    }
+
+    if (!file->node || !file->node->ops || !file->node->ops->readdir)
+    {
+        return -ENOSYS;
+    }
+
+    return file->node->ops->readdir(file->node->fs_priv, file, dirent);
+}
+
+int vfs_mkdir(const char *path)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    vfs_node_t *parent = NULL;
+    vfs_mount_t *pmnt = NULL;
+    char parent_path[VFS_MOUNT_PATH_MAX];
+    const char *name;
+    int ret;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    /* 提取父目录路径和目录名 */
+    ret = path_split_parent(path, parent_path, sizeof(parent_path), &name);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 先检查目标是否已存在 */
+    ret = vfs_lookup(path, &node, &mount);
+    if (ret == 0)
+    {
+        vfs_node_ref_dec(node);
+        return -EEXIST;
+    }
+
+    /* 查找父目录 */
+    ret = vfs_lookup(parent_path, &parent, &pmnt);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (parent->type != VFS_NODE_DIR)
+    {
+        vfs_node_ref_dec(parent);
+        return -ENOTDIR;
+    }
+
+    if (!parent->ops || !parent->ops->mkdir)
+    {
+        vfs_node_ref_dec(parent);
+        return -ENOSYS;
+    }
+
+    ret = parent->ops->mkdir(parent->fs_priv, parent, name);
+    vfs_node_ref_dec(parent);
+
+    return ret;
+}
+
+int vfs_rmdir(const char *path)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    vfs_node_t *parent = NULL;
+    vfs_mount_t *pmnt = NULL;
+    char parent_path[VFS_MOUNT_PATH_MAX];
+    const char *name;
+    int ret;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    /* 不允许删除根目录 */
+    if (strcmp(path, "/") == 0)
+    {
+        return -EBUSY;
+    }
+
+    /* 查找目标 */
+    ret = vfs_lookup(path, &node, &mount);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (node->type != VFS_NODE_DIR)
+    {
+        vfs_node_ref_dec(node);
+        return -ENOTDIR;
+    }
+
+    vfs_node_ref_dec(node);
+
+    /* 提取父目录路径和目录名 */
+    ret = path_split_parent(path, parent_path, sizeof(parent_path), &name);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 查找父目录 */
+    ret = vfs_lookup(parent_path, &parent, &pmnt);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (!parent->ops || !parent->ops->rmdir)
+    {
+        vfs_node_ref_dec(parent);
+        return -ENOSYS;
+    }
+
+    ret = parent->ops->rmdir(parent->fs_priv, parent, name);
+    vfs_node_ref_dec(parent);
+
+    return ret;
+}
+
+int vfs_unlink(const char *path)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    vfs_node_t *parent = NULL;
+    vfs_mount_t *pmnt = NULL;
+    char parent_path[VFS_MOUNT_PATH_MAX];
+    const char *name;
+    int ret;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    /* 查找目标 */
+    ret = vfs_lookup(path, &node, &mount);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (node->type == VFS_NODE_DIR)
+    {
+        vfs_node_ref_dec(node);
+        return -EISDIR;
+    }
+
+    vfs_node_ref_dec(node);
+
+    /* 提取父目录路径和文件名 */
+    ret = path_split_parent(path, parent_path, sizeof(parent_path), &name);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 查找父目录 */
+    ret = vfs_lookup(parent_path, &parent, &pmnt);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (!parent->ops || !parent->ops->unlink)
+    {
+        vfs_node_ref_dec(parent);
+        return -ENOSYS;
+    }
+
+    ret = parent->ops->unlink(parent->fs_priv, parent, name);
+    vfs_node_ref_dec(parent);
+
+    return ret;
+}
+
+int vfs_rename(const char *oldpath, const char *newpath)
+{
+    vfs_node_t *old_node = NULL, *new_parent = NULL;
+    vfs_mount_t *old_mount = NULL, *new_pmnt = NULL;
+    vfs_node_t *old_parent = NULL;
+    vfs_mount_t *old_pmnt = NULL;
+    char old_parent_path[VFS_MOUNT_PATH_MAX];
+    char new_parent_path[VFS_MOUNT_PATH_MAX];
+    const char *old_name, *new_name;
+    int ret;
+
+    if (!oldpath || !newpath)
+    {
+        return -EINVAL;
+    }
+
+    /* 不允许跨文件系统 rename */
+    /* 简化为: 通过 vfs_lookup 检查是否在同一 mount */
+
+    /* 查找旧文件 */
+    ret = vfs_lookup(oldpath, &old_node, &old_mount);
+    if (ret < 0)
+    {
+        return ret;
+    }
+    vfs_node_ref_dec(old_node);
+
+    /* 提取旧路径和新路径的父目录 */
+    ret = path_split_parent(oldpath, old_parent_path, sizeof(old_parent_path), &old_name);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = vfs_lookup(old_parent_path, &old_parent, &old_pmnt);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = path_split_parent(newpath, new_parent_path, sizeof(new_parent_path), &new_name);
+    if (ret < 0)
+    {
+        vfs_node_ref_dec(old_parent);
+        return ret;
+    }
+
+    ret = vfs_lookup(new_parent_path, &new_parent, &new_pmnt);
+    if (ret < 0)
+    {
+        vfs_node_ref_dec(old_parent);
+        return ret;
+    }
+
+    /* 检查是否同一挂载点 */
+    if (old_pmnt != new_pmnt)
+    {
+        vfs_node_ref_dec(old_parent);
+        vfs_node_ref_dec(new_parent);
+        return -EXDEV;
+    }
+
+    /* 调用文件系统的 rename */
+    if (!old_parent->ops || !old_parent->ops->rename)
+    {
+        vfs_node_ref_dec(old_parent);
+        vfs_node_ref_dec(new_parent);
+        return -ENOSYS;
+    }
+
+    ret = old_parent->ops->rename(old_parent->fs_priv,
+                                   old_parent, old_name,
+                                   new_parent, new_name);
+    vfs_node_ref_dec(old_parent);
+    vfs_node_ref_dec(new_parent);
+
+    return ret;
+}
+
+/* ================================================================
+ * 初始化
+ * ================================================================ */
+
+int vfs_init(void)
+{
+    if (vfs_initialized)
+    {
+        return 0;
+    }
+
+    spinlock_init(&vfs_type_lock);
+    spinlock_init(&vfs_mount_lock);
+    vfs_initialized = 1;
+
+    return 0;
+}

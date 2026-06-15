@@ -90,4 +90,42 @@ menu "APP config"
             app env nr.
 endmenu
 
+menu "VFS config"
+    config VFS
+        bool "Enable Virtual File System (VFS)"
+        default y
+        help
+            Enable the VFS layer with mount support, file descriptor
+            tables, and path-based file lookup.
+
+    config VFS_DEVFS
+        bool "Enable devfs (device file system)"
+        depends on VFS
+        default y
+        help
+            Expose registered chardev devices as /dev/* nodes.
+
+    config VFS_RAMFS
+        bool "Enable ramfs (RAM file system)"
+        depends on VFS
+        default y
+        help
+            A simple RAM-based file system for runtime file and
+            directory creation. Supports full CRUD operations.
+
+    config VFS_FD_MAX
+        int "Maximum open files per task"
+        depends on VFS
+        default 16
+        help
+            Maximum number of file descriptors per task.
+
+    config VFS_NAME_MAX
+        int "Maximum file name length"
+        depends on VFS
+        default 52
+        help
+            Maximum length of a file or directory name component.
+endmenu
+
 endmenu

@@ -18,15 +18,17 @@ endif()
 include_directories(
     ${CMAKE_CURRENT_LIST_DIR}/inc/knl/
     ${CMAKE_CURRENT_LIST_DIR}/inc/lib/
+    ${CMAKE_CURRENT_LIST_DIR}/inc/fs/
     ${CMAKE_CURRENT_LIST_DIR}/arch/inc
     ${CMAKE_CURRENT_LIST_DIR}/test
     ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/inc
-    
+
 )
 add_subdirectory(arch)
 add_subdirectory(src/knl)
 add_subdirectory(src/lib)
 add_subdirectory(src/drv)
+add_subdirectory(src/fs)
 add_subdirectory(test)
 
 add_executable(mkrtos.elf
@@ -42,6 +44,7 @@ target_link_libraries(
     lib
     knl
     drv
+    fs
     test
     --no-whole-archive
 )
@@ -49,6 +52,7 @@ add_dependencies(mkrtos.elf arch)
 add_dependencies(mkrtos.elf knl)
 add_dependencies(mkrtos.elf lib)
 add_dependencies(mkrtos.elf drv)
+add_dependencies(mkrtos.elf fs)
 add_dependencies(mkrtos.elf test)
 # add_dependencies(mkrtos.elf test)
 

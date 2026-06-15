@@ -17,4 +17,5 @@ target_include_directories(arch
     ${CMAKE_CURRENT_LIST_DIR}/
     ${CMAKE_CURRENT_LIST_DIR}/${CONFIG_BOARD_NAME}
     ${CMAKE_CURRENT_LIST_DIR}/CmBacktrace/cm_backtrace
+    ${CMAKE_SOURCE_DIR}/mkrtos_knl/inc/fs/
 )

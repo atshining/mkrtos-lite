@@ -50,6 +50,13 @@ int strcmp(const char *s1, const char *s2)
         s1++, s2++;
     return (*s1 - *s2);
 }
+int strncmp(const char *s1, const char *s2, size_t n)
+{
+    if (!n) return 0;
+    while (--n && *s1 && *s1 == *s2)
+        s1++, s2++;
+    return (*s1 - *s2);
+}
 char *strcpy(register char *s1, register const char *s2)
 {
     register char *res = s1;
