@@ -237,12 +237,12 @@ menu "BLKDEV config"
         help
             Logical block size for /dev/ram0.
 
-    config RAMBLK_BLOCK_COUNT
+    config RAMBLK_MAX_BLOCKS
         int "RAM block device block count"
         depends on DRV_RAMBLK
         default 64
         help
-            Number of blocks for /dev/ram0. Default 64 * 512 = 32KB.
+            Number of max blocks for /dev/ram0. Default 64 * 512 = 32KB upper bound.
 endmenu
 
 menu "Shell config"

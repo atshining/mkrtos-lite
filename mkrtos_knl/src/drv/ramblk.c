@@ -1,22 +1,21 @@
 /**
  * @file ramblk.c
  * @author ATShining (1358745329@qq.com)
- * @brief 动态内存 RAM 块设备驱动
- * @version 0.1
+ * @brief 动态内存 RAM 块设备驱动 — 按需扩展
+ * @version 0.2
  * @date 2026-06-16
  *
  * @copyright Copyright (c) 2026
  *
- * 将动态分配的内存池暴露为 /dev/ram0 块设备。
- * 默认不分配内存 — 通过 ioctl BLKDEV_IOC_RAM_PREPARE 按需分配。
- * 分配后内存一直保留，直至系统复位。
- *
- * 用途：作为 LittleFS 的 RAM 后端，提供 /data 目录的持久化存储替代。
+ * 将动态内存池暴露为 /dev/ram0 块设备。
+ * - 初始化时内存为 NULL，block_count=0
+ * - 写入/擦除时若目标块超出当前范围，自动扩到所需大小
+ * - 上限由 CONFIG_RAMBLK_MAX_BLOCKS 控制
+ * - 内存只增不减，直至系统复位
  *
  * 使用示例：
- *   blkdev_register(&ram_dev);                // 注册设备（/dev/ram0 可见）
- *   blkdev_ioctl(&ram_dev, IOC_RAM_PREPARE, &size);  // 分配内存
- *   littlefs_mount("/data", "ram0");          // 挂载 LittleFS
+ *   blkdev_register(&ram_dev);                // /dev/ram0，初始 block_count=0
+ *   littlefs_mount("/data", "ram0");          // LittleFS 自动写触发扩展
  */
 
 #include <util.h>
@@ -36,16 +35,9 @@
 #define CONFIG_RAMBLK_BLOCK_SIZE  512
 #endif
 
-#ifndef CONFIG_RAMBLK_BLOCK_COUNT
-#define CONFIG_RAMBLK_BLOCK_COUNT 64    /* 32KB 默认 */
+#ifndef CONFIG_RAMBLK_MAX_BLOCKS
+#define CONFIG_RAMBLK_MAX_BLOCKS  64    /* 上限 32KB */
 #endif
-
-/**
- * @brief ioctl: 按需分配内存
- *
- * arg = uint32_t*: [0]=block_count (0=使用默认值)
- */
-#define BLKDEV_IOC_RAM_PREPARE  0x10
 
 /* ================================================================
  * 驱动私有数据
@@ -54,12 +46,53 @@
 typedef struct ramblk_priv
 {
     uint8_t *buf;                /* 数据缓冲区（NULL=未分配） */
-    uint32_t buf_size;           /* 缓冲区大小（字节） */
-    uint32_t block_size;
-    uint32_t block_count;
+    uint32_t allocated_blocks;   /* 已分配的块数 */
+    uint32_t block_size;         /* 块大小 */
+    uint32_t max_blocks;         /* 上限 */
 } ramblk_priv_t;
 
 static ramblk_priv_t ram_priv;
+
+/**
+ * @brief 确保能访问 block，不够就扩展
+ *
+ * @return 0 成功，-ENOMEM 达到上限无法扩展，-EINVAL 越上限
+ */
+static int ramblk_grow(ramblk_priv_t *rp, uint32_t block)
+{
+    uint32_t needed;
+    uint8_t *new_buf;
+
+    if (block >= rp->max_blocks)
+        return -EINVAL;
+
+    if (block < rp->allocated_blocks)
+        return 0; /* 已有此块 */
+
+    needed = (block + 1) * rp->block_size;
+
+    if (rp->buf)
+    {
+        new_buf = kmem_alloc(needed);
+        if (!new_buf) return -ENOMEM;
+
+        memcpy(new_buf, rp->buf, rp->allocated_blocks * rp->block_size);
+        /* 新区域初始化为擦除态 */
+        memset(new_buf + rp->allocated_blocks * rp->block_size,
+               0xFF, needed - rp->allocated_blocks * rp->block_size);
+        kmem_free(rp->buf);
+        rp->buf = new_buf;
+    }
+    else
+    {
+        rp->buf = kmem_alloc(needed);
+        if (!rp->buf) return -ENOMEM;
+        memset(rp->buf, 0xFF, needed); /* 初始化为擦除态 */
+    }
+
+    rp->allocated_blocks = block + 1;
+    return 0;
+}
 
 /* ================================================================
  * blkdev_ops 实现
@@ -70,8 +103,13 @@ static int ramblk_read(void *priv, uint32_t block, uint32_t off,
 {
     ramblk_priv_t *rp = (ramblk_priv_t *)priv;
 
-    if (!rp->buf) return -EIO;
-    if (block >= rp->block_count) return -EINVAL;
+    /* 读未分配区域返回 0xFF */
+    if (block >= rp->allocated_blocks)
+    {
+        if (block >= rp->max_blocks) return -EINVAL;
+        memset(buf, 0xFF, size);
+        return 0;
+    }
     if (off + size > rp->block_size) return -EINVAL;
 
     memcpy(buf, rp->buf + block * rp->block_size + off, size);
@@ -82,10 +120,12 @@ static int ramblk_write(void *priv, uint32_t block, uint32_t off,
                          const void *buf, uint32_t size)
 {
     ramblk_priv_t *rp = (ramblk_priv_t *)priv;
+    int ret;
 
-    if (!rp->buf) return -EIO;
-    if (block >= rp->block_count) return -EINVAL;
     if (off + size > rp->block_size) return -EINVAL;
+
+    ret = ramblk_grow(rp, block);
+    if (ret < 0) return ret;
 
     memcpy(rp->buf + block * rp->block_size + off, buf, size);
     return 0;
@@ -94,9 +134,10 @@ static int ramblk_write(void *priv, uint32_t block, uint32_t off,
 static int ramblk_erase(void *priv, uint32_t block)
 {
     ramblk_priv_t *rp = (ramblk_priv_t *)priv;
+    int ret;
 
-    if (!rp->buf) return -EIO;
-    if (block >= rp->block_count) return -EINVAL;
+    ret = ramblk_grow(rp, block);
+    if (ret < 0) return ret;
 
     memset(rp->buf + block * rp->block_size, 0xFF, rp->block_size);
     return 0;
@@ -110,42 +151,8 @@ static int ramblk_sync(void *priv)
 
 static int ramblk_ioctl(void *priv, int cmd, void *arg)
 {
-    ramblk_priv_t *rp = (ramblk_priv_t *)priv;
-
-    switch (cmd)
-    {
-    case BLKDEV_IOC_RAM_PREPARE:
-    {
-        uint32_t count = arg ? *(const uint32_t *)arg : 0;
-        if (count == 0) count = rp->block_count;
-
-        if (rp->buf)
-        {
-            /* 已分配 — 仅当请求更大时重新分配 */
-            uint32_t needed = count * rp->block_size;
-            if (needed > rp->buf_size)
-            {
-                kmem_free(rp->buf);
-                rp->buf = NULL;
-            }
-            else
-            {
-                return 0; /* 已有足够空间 */
-            }
-        }
-
-        rp->buf = kmem_alloc(count * rp->block_size);
-        if (!rp->buf) return -ENOMEM;
-
-        rp->buf_size    = count * rp->block_size;
-        rp->block_count = count;
-        memset(rp->buf, 0xFF, rp->buf_size); /* 初始化为擦除态 */
-        return 0;
-    }
-
-    default:
-        return -ENOSYS;
-    }
+    (void)priv; (void)cmd; (void)arg;
+    return -ENOSYS;
 }
 
 /* ================================================================
@@ -161,7 +168,7 @@ static const blkdev_ops_t ramblk_ops = {
 };
 
 /* ================================================================
- * blkdev_t 设备实例
+ * blkdev_t 设备实例 — block_count 动态更新
  * ================================================================ */
 
 static blkdev_t ram_dev = {
@@ -169,7 +176,7 @@ static blkdev_t ram_dev = {
     .priv        = &ram_priv,
     .ops         = &ramblk_ops,
     .block_size  = CONFIG_RAMBLK_BLOCK_SIZE,
-    .block_count = CONFIG_RAMBLK_BLOCK_COUNT,
+    .block_count = CONFIG_RAMBLK_MAX_BLOCKS, /* 上限，LittleFS 需要 > 0 */
     .read_size   = 1,
     .write_size  = 1,
 };
@@ -180,11 +187,11 @@ static blkdev_t ram_dev = {
 
 static void ramblk_init(void)
 {
-    ram_priv.buf         = NULL;     /* 默认不分配 */
-    ram_priv.buf_size    = 0;
-    ram_priv.block_size  = CONFIG_RAMBLK_BLOCK_SIZE;
-    ram_priv.block_count = 0;        /* 准备后才设置 */
-    ram_dev.block_count  = CONFIG_RAMBLK_BLOCK_COUNT; /* 设备描述用默认值 */
+    ram_priv.buf             = NULL;
+    ram_priv.allocated_blocks = 0;
+    ram_dev.block_count = CONFIG_RAMBLK_MAX_BLOCKS;
+    ram_priv.block_size      = CONFIG_RAMBLK_BLOCK_SIZE;
+    ram_priv.max_blocks      = CONFIG_RAMBLK_MAX_BLOCKS;
 
     blkdev_register(&ram_dev);
 }
