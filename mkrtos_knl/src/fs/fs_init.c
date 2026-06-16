@@ -58,7 +58,8 @@ static void vfs_system_init(void)
     }
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
-#if IS_ENABLED(CONFIG_DRV_RAMBLK)
+// #if IS_ENABLED(CONFIG_DRV_RAMBLK)
+#if 0
     /*
      * /data: RAM 块设备 + LittleFS
      * 启动时自动分配 RAM，作为运行时文件存储。
@@ -70,6 +71,7 @@ static void vfs_system_init(void)
             uint32_t blk_cnt = CONFIG_RAMBLK_BLOCK_COUNT;
             blkdev_ioctl(ram, 0x10 /* BLKDEV_IOC_RAM_PREPARE */, &blk_cnt);
             littlefs_mount("/data", "ram0");
+            blkdev_put(ram);
         }
     }
 #endif
@@ -85,6 +87,7 @@ static void vfs_system_init(void)
         if (flash_part)
         {
             littlefs_mount("/mnt", "flash0_littlefs");
+            blkdev_put(flash_part);
         }
     }
 #endif

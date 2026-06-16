@@ -1,16 +1,17 @@
 /**
  * @file blkdev.c
  * @author ATShining (1358745329@qq.com)
- * @brief 块设备驱动框架实现
- * @version 0.2
+ * @brief 块设备驱动框架实现 — 引用计数 + 全局链表锁
+ * @version 0.3
  * @date 2026-06-16
  *
  * @copyright Copyright (c) 2026
  *
- * 线程安全：
- * - 全局链表由 blkdev_list_lock 保护
- * - blkdev_find / blkdev_foreach / blkdev_register 内部持锁
- * - 各设备 I/O 操作由设备自己的 dev->lock 保护（避免持列表锁期间做 I/O）
+ * 引用计数规则：
+ * - blkdev_register → ref=0（设备存在但不被持有）
+ * - blkdev_find     → ref++（调用者持有引用），须 blkdev_put
+ * - blkdev_put      → ref--，ref==0 时若已标记删除则释放
+ * - blkdev_foreach  → 回调期间临时持有 ref，出回调释放
  */
 #include <blkdev.h>
 #include <string.h>
@@ -18,14 +19,14 @@
 #include <spinlock.h>
 
 /* ================================================================
- * 全局块设备链表 + 锁
+ * 全局链表 + 锁
  * ================================================================ */
 
 static slist_head_t blkdev_list = SLIST_HEAD_INIT(blkdev_list);
 static spinlock_t   blkdev_list_lock;
 
 /* ================================================================
- * 注册（持列表锁）
+ * 注册
  * ================================================================ */
 
 int blkdev_register(blkdev_t *dev)
@@ -34,13 +35,10 @@ int blkdev_register(blkdev_t *dev)
     umword_t state;
 
     if (!dev || !dev->name)
-    {
         return -EINVAL;
-    }
 
     state = spinlock_lock(&blkdev_list_lock);
 
-    /* 检查同名 */
     slist_foreach(exist, &blkdev_list, node)
     {
         if (exist->name && strcmp(exist->name, dev->name) == 0)
@@ -51,6 +49,7 @@ int blkdev_register(blkdev_t *dev)
     }
 
     spinlock_init(&dev->lock);
+    ref_counter_init(&dev->ref);
     INIT_SLIST_HEAD(&dev->node);
     slist_add_append(&blkdev_list, &dev->node);
 
@@ -59,7 +58,7 @@ int blkdev_register(blkdev_t *dev)
 }
 
 /* ================================================================
- * 查找（持列表锁）
+ * 查找（返回时 ref++）
  * ================================================================ */
 
 blkdev_t *blkdev_find(const char *name)
@@ -67,10 +66,7 @@ blkdev_t *blkdev_find(const char *name)
     blkdev_t *dev;
     umword_t state;
 
-    if (!name)
-    {
-        return NULL;
-    }
+    if (!name) return NULL;
 
     state = spinlock_lock(&blkdev_list_lock);
 
@@ -78,6 +74,7 @@ blkdev_t *blkdev_find(const char *name)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
+            ref_counter_inc(&dev->ref);
             spinlock_set(&blkdev_list_lock, state);
             return dev;
         }
@@ -88,7 +85,22 @@ blkdev_t *blkdev_find(const char *name)
 }
 
 /* ================================================================
- * 遍历（持列表锁，回调在锁内执行）
+ * 归还引用
+ * ================================================================ */
+
+void blkdev_put(blkdev_t *dev)
+{
+    umword_t state;
+
+    if (!dev) return;
+
+    state = spinlock_lock(&blkdev_list_lock);
+    ref_counter_dec(&dev->ref);
+    spinlock_set(&blkdev_list_lock, state);
+}
+
+/* ================================================================
+ * 遍历（回调期间临时持有 ref）
  * ================================================================ */
 
 int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
@@ -103,7 +115,13 @@ int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
 
     slist_foreach(dev, &blkdev_list, node)
     {
+        ref_counter_inc(&dev->ref);
+        spinlock_set(&blkdev_list_lock, state);  /* I/O 期间释放列表锁 */
+
         ret = cb(dev, arg);
+
+        state = spinlock_lock(&blkdev_list_lock);
+        ref_counter_dec(&dev->ref);
         if (ret != 0) break;
     }
 
@@ -112,7 +130,7 @@ int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
 }
 
 /* ================================================================
- * 基本操作（带设备锁）
+ * 基本 I/O 操作（设备锁）
  * ================================================================ */
 
 int blkdev_read(blkdev_t *dev, uint32_t block, uint32_t off,

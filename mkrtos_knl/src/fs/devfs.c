@@ -301,6 +301,8 @@ static void devfs_release_node(void *fs_priv, vfs_node_t *node)
     /* devfs 节点是动态创建的，释放内存 */
     if (node)
     {
+                if (node->type == VFS_NODE_BLKDEV && node->priv)
+            blkdev_put((blkdev_t *)node->priv);
         kmem_free(node);
     }
 }

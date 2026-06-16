@@ -597,7 +597,7 @@ static int blkdev_shell_cb(blkdev_t *dev, void *arg)
 {
     struct blkdev_shell_ctx *c = (struct blkdev_shell_ctx *)arg;
     xsnprintf(c->line, c->line_size,
-             "  /dev/%-16s blocks=%-4d bsize=%-5d",
+             "  /dev/%-16s blocks=%-4d bsize=%-5d\r\n",
              dev->name, (int)dev->block_count, (int)dev->block_size);
     shellWriteString(c->s, c->line);
     if (dev->is_partition) {
@@ -659,7 +659,7 @@ static int cmd_blkdev(int argc, char *argv[])
         return 0;
     }
 
-    shellWriteString(s, "Block Devices:");
+    shellWriteString(s, "Block Devices:\r\n");
     {
         struct blkdev_shell_ctx ctx;
         ctx.s = s;

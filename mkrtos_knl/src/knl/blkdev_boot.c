@@ -2,7 +2,7 @@
  * @file blkdev_boot.c
  * @author ATShining (1358745329@qq.com)
  * @brief 从 boot_info 分区表自动创建 blkdev 分区
- * @version 0.1
+ * @version 0.2
  * @date 2026-06-16
  *
  * @copyright Copyright (c) 2026
@@ -13,20 +13,14 @@
  *   3. VFS/devfs 初始化（INIT_STAGE2 109 阶段），分区自动出现在 /dev/
  *
  * Bootloader 填充的分区表示例：
- *   boot_info.part_table.devs[0] = { "flash0", 16384, 32, 1, 4, 0 };
- *   boot_info.part_table.devs[1] = { "sflash0", 4096, 64, 1, 256, 1 };
- *   boot_info.part_table.entries[0] = { "littlefs", 0, 5, 20 };
- *   boot_info.part_table.entries[1] = { "config",   0, 25, 3 };
- *   boot_info.part_table.entries[2] = { "ota",      0, 28, 4 };
- *   boot_info.part_table.dev_num = 2;
- *   boot_info.part_table.part_num = 3;
+ *   boot_info.part_table.devs[0] = { "flash0", 16384, 48, 1, 4, 0 };
+ *   boot_info.part_table.entries[0] = { "littlefs", 0, 16, 20 };
+ *   boot_info.part_table.dev_num = 1;
+ *   boot_info.part_table.part_num = 1;
  *
  * 则自动生成：
- *   /dev/flash0      (物理设备)
- *   /dev/flash0_littlefs  (分区)
- *   /dev/flash0_config    (分区)
- *   /dev/flash0_ota       (分区)
- *   /dev/sflash0    (物理设备)
+ *   /dev/flash0           (物理设备, 驱动注册)
+ *   /dev/flash0_littlefs  (分区, 此文件创建)
  */
 
 #include <util.h>
@@ -41,10 +35,7 @@
 #include <kmem.h>
 
 /**
- * @brief 从 boot_info 分区表自动创建 blkdev 分区
- *
- * 遍历 part_table.dev_num 中的设备条目，为每个有对应物理驱动的设备
- * 创建分区子设备。
+ * @brief 从 boot_info 分区表自动创建 blkdev 分区和同步几何参数
  */
 static void blkdev_boot_init(void)
 {
@@ -52,15 +43,11 @@ static void blkdev_boot_init(void)
     flash_part_table_t *pt;
 
     if (!info)
-    {
         return;
-    }
 
     pt = &info->part_table;
     if (pt->dev_num == 0)
-    {
         return;
-    }
 
     printk("blkdev: parsing partition table (%d dev, %d part)\n",
            pt->dev_num, pt->part_num);
@@ -78,6 +65,8 @@ static void blkdev_boot_init(void)
         dev->block_count = pt->devs[d].block_count;
         dev->read_size   = pt->devs[d].read_size;
         dev->write_size  = pt->devs[d].write_size;
+
+        blkdev_put(dev);
     }
 
     /* 步骤 2：为每个分区条目创建 blkdev 分区子设备 */
@@ -90,7 +79,7 @@ static void blkdev_boot_init(void)
         blkdev_partition_t *part;
 
         /* 查找父设备 */
-        if (entry->dev_idx >= (uint32_t)pt->dev_num)
+        if ((int)entry->dev_idx >= pt->dev_num)
         {
             printk("blkdev: partition '%s' dev_idx %d out of range\n",
                    entry->name ? entry->name : "?", entry->dev_idx);
@@ -121,11 +110,12 @@ static void blkdev_boot_init(void)
             buf[len] = '\0';
         }
 
-        /* 复制名字到堆 — blkdev 内部保存的是指针，栈变量会被覆盖 */
+        /* 复制名字到堆 — blkdev 保存的是指针 */
         part_name = kmem_alloc(strlen(buf) + 1);
         if (!part_name)
         {
             printk("blkdev: no memory for name '%s'\n", buf);
+            blkdev_put(parent);
             continue;
         }
         memcpy(part_name, buf, strlen(buf) + 1);
@@ -136,6 +126,7 @@ static void blkdev_boot_init(void)
         {
             printk("blkdev: no memory for partition '%s'\n", part_name);
             kmem_free(part_name);
+            blkdev_put(parent);
             continue;
         }
 
@@ -143,6 +134,8 @@ static void blkdev_boot_init(void)
         int ret = blkdev_partition_create(parent, part_name,
                                            entry->start_block,
                                            entry->block_count, part);
+        blkdev_put(parent);
+
         if (ret < 0)
         {
             printk("blkdev: failed to create partition '%s' (ret=%d)\n",

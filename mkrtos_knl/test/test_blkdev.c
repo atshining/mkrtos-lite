@@ -129,6 +129,7 @@ static int test_blkdev_register_find(void)
     found = blkdev_find("mockblk0");
     TEST_ASSERT(found == &mock_blk,
                 "blkdev_find should return registered device");
+    blkdev_put(found);
 
     found = blkdev_find("ghost_device");
     TEST_ASSERT(found == NULL,
@@ -257,6 +258,7 @@ static int test_blkdev_partition(void)
     blkdev_t *found = blkdev_find("part0");
     TEST_ASSERT(found == &part->blkdev,
                 "blkdev_find partition should return partition blkdev");
+    blkdev_put(found);
 
     TEST_ASSERT(part->blkdev.block_size == MOCK_BLOCK_SIZE,
                 "partition block_size should match parent");
