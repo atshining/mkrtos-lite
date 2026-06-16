@@ -26,6 +26,7 @@ enum knl_obj_type
     MUTEX_KOBJ_TYPE,
     SEMAPHORE_KOBJ_TYPE,
     MESSAGE_QUEUE_KOBJ_TYPE,
+    WORKQUEUE_KOBJ_TYPE,
     KNL_OBJ_TYPE_MAX,
 };
 /**

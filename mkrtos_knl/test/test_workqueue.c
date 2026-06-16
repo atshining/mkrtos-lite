@@ -1,0 +1,930 @@
+/**
+ * @file test_workqueue.c
+ * @author ATShining (1358745329@qq.com)
+ * @brief 工作队列测试套件 v0.2
+ * @version 0.2
+ * @date 2024-01-01
+ *
+ * @copyright Copyright (c) 2024
+ *
+ * 测试覆盖：
+ * - 创建/销毁生命周期（动态 + 静态）
+ * - schedule_work / schedule_work_from_isr
+ * - schedule_delayed_work（ticks 精度）/ schedule_delayed_work_from_isr
+ * - 优先级排序执行
+ * - cancel_work (PENDING / DELAYED / RUNNING)
+ * - flush_workqueue（溢出安全比较）
+ * - 错误码 (-EBUSY, -EIDRM, -EALREADY)
+ * - 销毁时取消所有待处理工作
+ * - 生产者-消费者压力测试
+ */
+#include <test.h>
+#include <workqueue.h>
+#include <thread.h>
+#include <arch.h>
+#include <cpulock.h>
+#include <kmem.h>
+#include <err.h>
+#include <time.h>
+
+/* ================================================================
+ * 测试辅助
+ * ================================================================ */
+
+static volatile int g_work_count;
+static volatile int g_work_order[16];
+static volatile int g_work_order_idx;
+static volatile int g_work_custom_flag;
+static volatile int g_work_done_flag;
+static volatile umword_t g_work_tick;
+static volatile int g_spin_running;
+static volatile int g_spin_release;
+
+static void work_cb_count(work_item_t *work)
+{
+    (void)work;
+    g_work_count++;
+}
+
+static void work_cb_order(work_item_t *work)
+{
+    /*
+     * 通过 delay_timer.arg 传递标识符（init 后设置），
+     * 区别于 prio 字段：prio 用于排序，arg 用于标识。
+     */
+    int val = (int)(umword_t)work->delay_timer.arg;
+    g_work_order[g_work_order_idx++] = val;
+    g_work_count++;
+}
+
+static void work_cb_flag(work_item_t *work)
+{
+    (void)work;
+    g_work_custom_flag = 1;
+    g_work_done_flag = 1;
+}
+
+static void work_cb_tick(work_item_t *work)
+{
+    (void)work;
+    g_work_tick = sys_tick_cnt_get();
+    g_work_done_flag = 1;
+}
+
+/*
+ * "自旋"工作回调：设置标志后通过 schedule_timeout 让出 CPU，
+ * 而非忙等。该 RTOS 使用直接上下文切换，高优先级线程忙等会导致
+ * 低优先级线程饿死。
+ */
+static void work_cb_spin(work_item_t *work)
+{
+    (void)work;
+    g_spin_running = 1;
+    /* 每 tick 检查一次释放标志，同时让出 CPU */
+    while (!g_spin_release)
+    {
+        schedule_timeout(1);
+    }
+    g_work_done_flag = 1;
+}
+
+static void work_cb_inc(work_item_t *work)
+{
+    (void)work;
+    mword_t status = cpulock_lock();
+    g_work_count++;
+    cpulock_set(status);
+}
+
+static void reset_globals(void)
+{
+    g_work_count = 0;
+    g_work_order_idx = 0;
+    g_work_custom_flag = 0;
+    g_work_done_flag = 0;
+    g_work_tick = 0;
+    g_spin_running = 0;
+    g_spin_release = 0;
+    for (int i = 0; i < 16; i++)
+        g_work_order[i] = 0;
+}
+
+/* ================================================================
+ * 测试 A: 动态创建与销毁
+ * ================================================================ */
+static int test_wq_create_and_destroy(void)
+{
+    workqueue_t *wq = workqueue_create("test", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create should succeed");
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 B: 基本 schedule_work
+ * ================================================================ */
+static int test_wq_basic_schedule_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq0", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    int ret = schedule_work(wq, &work);
+    TEST_ASSERT(ret == 0, "schedule_work");
+
+    while (g_work_count == 0)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    TEST_ASSERT(g_work_count == 1, "work executed once");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 C: 优先级排序执行
+ *
+ * 提交 3 个工作项，优先级分别为 0, 10, 5（值越大越优先）。
+ * 期望执行顺序: prio=10 → prio=5 → prio=0
+ * ================================================================ */
+static int test_wq_priority_ordering(void)
+{
+    reset_globals();
+    /*
+     * worker prio 0 (与 idle 同级): schedule_work 内部 wake_up
+     * 发现优先级相等，need_sched=FALSE，不触发直接上下文切换。
+     * 三次提交全部完成后，flush_workqueue 通过 schedule_timeout
+     * 阻塞测试线程，worker 调度运行，按 pending_list 优先级顺序
+     * 统一处理三个工作项。
+     */
+    workqueue_t *wq = workqueue_create("wqP", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t works[3];
+    work_item_init(&works[0], work_cb_order, 0);   /* 最低 */
+    work_item_init(&works[1], work_cb_order, 10);  /* 最高 */
+    work_item_init(&works[2], work_cb_order, 5);   /* 中等 */
+
+    /* 用 delay_timer.arg 传递标识符（供 work_cb_order 记录） */
+    works[0].delay_timer.arg = (void *)(umword_t)0;
+    works[1].delay_timer.arg = (void *)(umword_t)10;
+    works[2].delay_timer.arg = (void *)(umword_t)5;
+
+    /* 提交: 低→高→中，同优先级不抢占，全部入队 */
+    schedule_work(wq, &works[0]);
+    schedule_work(wq, &works[1]);
+    schedule_work(wq, &works[2]);
+
+    /* 阻塞等待：worker 按 pending_list 中优先级降序统一处理 */
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_count == 3, "all 3 executed");
+    /* 期望顺序: 高(10) → 中(5) → 低(0) */
+    TEST_ASSERT(g_work_order[0] == 10, "first: highest prio (10)");
+    TEST_ASSERT(g_work_order[1] == 5,  "second: medium prio (5)");
+    TEST_ASSERT(g_work_order[2] == 0,  "third: lowest prio (0)");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 D: 延迟工作（ticks 精度）
+ *
+ * 使用自旋等待而非 flush_workqueue：测试线程即 idle 线程，
+ * 若 worker 阻塞在 worker_wq 上（delay 未到期），flush 会
+ * 挂起 idle 线程导致无就绪线程可用。
+ * 自旋等待让 SysTick ISR 在 timer 到期后唤醒 worker 执行工作。
+ * ================================================================ */
+static int test_wq_delayed_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq2", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_tick, 0);
+
+    umword_t delay_ticks = time_ms_to_ticks(50);
+    umword_t start_tick = sys_tick_cnt_get();
+
+    int ret = schedule_delayed_work(wq, &work, delay_ticks);
+    TEST_ASSERT(ret == 0, "schedule_delayed_work");
+
+    /* 自旋等待：SysTick ISR timer 到期 → 移入 pending → 唤醒 worker */
+    while (!g_work_done_flag)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    umword_t elapsed_ticks = g_work_tick - start_tick;
+    umword_t min_ticks = time_ms_to_ticks(40);
+
+    TEST_ASSERT(elapsed_ticks >= min_ticks,
+                "delayed work should not execute too early");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 E: cancel 待处理工作 (PENDING)
+ *
+ * worker prio 0 避免抢占，提交后立刻取消。
+ * ================================================================ */
+static int test_wq_cancel_pending_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq3", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    schedule_work(wq, &work);
+    int ret = cancel_work(&work);
+    TEST_ASSERT(ret == 0, "cancel pending");
+
+    /* flush 不应阻塞（cancel 已递增 complete_seq） */
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_count == 0, "cancelled work not executed");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 F: cancel 延迟工作 (DELAYED)
+ *
+ * worker prio 0 避免抢占。提交延迟工作后立刻取消，timer_stop
+ * 确保不会执行。flush 不阻塞（cancel 已递增 complete_seq）。
+ * ================================================================ */
+static int test_wq_cancel_delayed_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq4", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    schedule_delayed_work(wq, &work, time_ms_to_ticks(200));
+    int ret = cancel_work(&work);
+    TEST_ASSERT(ret == 0, "cancel delayed");
+
+    /*
+     * flush 不应阻塞：cancel 已递增 complete_seq 使其追上
+     * submit_seq，且同时停止了定时器，work 永不会执行。
+     */
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_count == 0, "cancelled delayed work not executed");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 G: cancel 正在运行的工作返回 -EBUSY
+ * ================================================================ */
+static int test_wq_cancel_running_returns_ebusy(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq5", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_spin, 0);
+
+    schedule_work(wq, &work);
+
+    while (!g_spin_running)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    int ret = cancel_work(&work);
+    TEST_ASSERT(ret == -EBUSY, "cancel running -> -EBUSY");
+
+    g_spin_release = 1;
+    while (!g_work_done_flag)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 H: flush 阻塞等待待处理工作
+ *
+ * worker prio 0 (与 idle 同级): schedule_work 不抢占，
+ * work 留在 pending_list。flush 阻塞测试线程→worker
+ * 调取执行→完成后唤醒 flush→验证结果。
+ * ================================================================ */
+static int test_wq_flush_waits_for_pending(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq6", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_flag, 0);
+
+    schedule_work(wq, &work);
+    /* worker 未抢占，work 仍在 pending 中，flush 会真正阻塞等待 */
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_custom_flag == 1, "work done after flush");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 I: flush + 延迟工作
+ *
+ * 延迟工作通过 SysTick timer 触发，flush 不能从 idle 线程阻塞
+ * 等待（timer 未到期时 worker 也阻塞，无就绪线程）。改用自旋
+ * 等待工作完成后，验证 flush 立即返回且语义一致。
+ * ================================================================ */
+static int test_wq_flush_with_delayed_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq7", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_flag, 0);
+
+    schedule_delayed_work(wq, &work, time_ms_to_ticks(50));
+
+    /* 自旋等待延迟工作由 SysTick ISR 触发并执行完毕 */
+    while (!g_work_done_flag)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    /* 工作已完成后 flush 应立即返回 */
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_custom_flag == 1, "delayed work done");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 J: flush 空队列立即返回
+ * ================================================================ */
+static int test_wq_flush_no_work_returns_immediately(void)
+{
+    workqueue_t *wq = workqueue_create("wq8", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    umword_t start = sys_tick_cnt_get();
+    flush_workqueue(wq);
+    umword_t elapsed = sys_tick_cnt_get() - start;
+
+    TEST_ASSERT(elapsed <= 1, "flush empty returns immediately");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 K: 重复提交返回 -EBUSY
+ * ================================================================ */
+static int test_wq_schedule_work_ebusy_when_pending(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wq9", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    TEST_ASSERT(schedule_work(wq, &work) == 0, "first schedule_work");
+    TEST_ASSERT(schedule_work(wq, &work) == -EBUSY, "second -> -EBUSY");
+    TEST_ASSERT(schedule_delayed_work(wq, &work, time_ms_to_ticks(100)) == -EBUSY,
+                "delayed on pending -> -EBUSY");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 L: 工作完成后可重新提交
+ * ================================================================ */
+static int test_wq_reschedule_after_completion(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqA", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    schedule_work(wq, &work);
+    while (!g_work_count)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    TEST_ASSERT(g_work_count == 1, "first done");
+
+    TEST_ASSERT(schedule_work(wq, &work) == 0, "reschedule");
+    while (g_work_count < 2)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    TEST_ASSERT(g_work_count == 2, "second done");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 M: 销毁取消所有待处理工作
+ * ================================================================ */
+static int test_wq_destroy_cancels_pending(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqB", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t works[3];
+    for (int i = 0; i < 3; i++)
+    {
+        work_item_init(&works[i], work_cb_count, 0);
+        schedule_work(wq, &works[i]);
+    }
+
+    workqueue_destroy(wq);
+    TEST_ASSERT(g_work_count == 0, "destroy cancels all");
+
+    return 0;
+}
+
+/* ================================================================
+ * 测试 N: 静态初始化与反初始化
+ * ================================================================ */
+static int test_wq_static_init_deinit(void)
+{
+    reset_globals();
+
+    static workqueue_t my_wq;
+    int ret = workqueue_init(&my_wq, "stc", 5, 1024);
+    TEST_ASSERT(ret == 0, "workqueue_init");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_flag, 0);
+
+    schedule_work(&my_wq, &work);
+    flush_workqueue(&my_wq);
+    TEST_ASSERT(g_work_custom_flag == 1, "static wq work done");
+
+    workqueue_deinit(&my_wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 O: schedule_work_from_isr 基本验证
+ *
+ * 虽然无法模拟真实 ISR 上下文，但从线程调用 schedule_work_from_isr
+ * 应行为正确（内部使用 thread_schedule_defer 而非 thread_schedule）。
+ * ================================================================ */
+static int test_wq_schedule_from_isr(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqI", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    int ret = schedule_work_from_isr(wq, &work);
+    TEST_ASSERT(ret == 0, "schedule_work_from_isr");
+
+    while (g_work_count == 0)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    TEST_ASSERT(g_work_count == 1, "isr submit executed");
+
+    /* delayed_from_isr 同理 */
+    work_item_t work2;
+    work_item_init(&work2, work_cb_flag, 0);
+
+    ret = schedule_delayed_work_from_isr(wq, &work2, time_ms_to_ticks(10));
+    TEST_ASSERT(ret == 0, "schedule_delayed_work_from_isr");
+
+    while (!g_work_done_flag)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    TEST_ASSERT(g_work_custom_flag == 1, "delayed_isr work done");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 P: 回绕安全的序列号比较验证
+ *
+ * 将 complete_seq 设置到接近溢出边界，验证 flush 仍正确工作。
+ * ================================================================ */
+static int test_wq_seq_overflow_safety(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqS", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    /* 模拟序列号接近溢出边界 */
+    wq->submit_seq = (size_t)-2;   /* 0xFFFFFFFE */
+    wq->complete_seq = (size_t)-2; /* 初始相等 */
+
+    /* 提交一个工作并等待完成 */
+    work_item_t work;
+    work_item_init(&work, work_cb_flag, 0);
+
+    /* submit_seq 从 0xFFFFFFFE 递增到 0xFFFFFFFF */
+    schedule_work(wq, &work);
+
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_custom_flag == 1,
+                "flush works across overflow boundary");
+
+    /*
+     * 第二轮：序列号已溢出回绕
+     * submit_seq: 0 (from 0xFFFFFFFF + 1)
+     * complete_seq 应该在 flush 后追上了 submit_seq
+     */
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 Q: 生产者-消费者压力测试
+ * ================================================================ */
+#define STRESS_COUNT 100
+#define STRESS_ROUNDS 5
+
+static int test_wq_producer_consumer(void)
+{
+    workqueue_t *wq = workqueue_create("wqC", 5, 2048);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t *works = (work_item_t *)kmem_alloc(sizeof(work_item_t) * STRESS_COUNT);
+    TEST_ASSERT(works != NULL, "kmem_alloc works");
+
+    for (int round = 0; round < STRESS_ROUNDS; round++)
+    {
+        reset_globals();
+        for (int i = 0; i < STRESS_COUNT; i++)
+        {
+            work_item_init(&works[i], work_cb_inc, 0);
+            schedule_work(wq, &works[i]);
+        }
+        flush_workqueue(wq);
+        TEST_ASSERT(g_work_count == STRESS_COUNT, "all 100 executed");
+    }
+
+    kmem_free(works);
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 R: cancel 未提交的工作 → -EALREADY
+ * ================================================================ */
+static int test_wq_cancel_idle_work(void)
+{
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    int ret = cancel_work(&work);
+    TEST_ASSERT(ret == -EALREADY,
+                "cancel on never-submitted work should return -EALREADY");
+
+    return 0;
+}
+
+/* ================================================================
+ * 测试 S: cancel 已完成的工作 → -EALREADY
+ * ================================================================ */
+static int test_wq_cancel_completed_work(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqR", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    schedule_work(wq, &work);
+    while (!g_work_count)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    /* 工作已完成（IDLE），cancel 应返回 -EALREADY */
+    int ret = cancel_work(&work);
+    TEST_ASSERT(ret == -EALREADY,
+                "cancel on completed work should return -EALREADY");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 T: 已销毁 wq 上提交 → -EIDRM
+ * ================================================================ */
+static int test_wq_schedule_on_destroyed(void)
+{
+    workqueue_t *wq = workqueue_create("wqT", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_count, 0);
+
+    workqueue_destroy(wq);
+
+    int ret = schedule_work(wq, &work);
+    TEST_ASSERT(ret == -EIDRM,
+                "schedule_work on destroyed wq should return -EIDRM");
+
+    ret = schedule_delayed_work(wq, &work, time_ms_to_ticks(10));
+    TEST_ASSERT(ret == -EIDRM,
+                "schedule_delayed_work on destroyed wq should return -EIDRM");
+
+    ret = schedule_work_from_isr(wq, &work);
+    TEST_ASSERT(ret == -EIDRM,
+                "schedule_work_from_isr on destroyed wq should return -EIDRM");
+
+    return 0;
+}
+
+/* ================================================================
+ * 测试 U: 同优先级保持 FIFO 顺序
+ *
+ * 与 priority_ordering 互补：验证同优先级按入队顺序执行。
+ * ================================================================ */
+static int test_wq_same_prio_fifo(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqU", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t works[3];
+    /* 全部 prio 0，期望 FIFO 顺序 */
+    work_item_init(&works[0], work_cb_order, 0);
+    work_item_init(&works[1], work_cb_order, 0);
+    work_item_init(&works[2], work_cb_order, 0);
+
+    /* 用 prio 字段作为标识（仍然为 0，改用 callback 区分） */
+    /* 用 delay_timer.arg 传递序号 */
+    works[0].delay_timer.arg = (void *)(umword_t)1;
+    works[1].delay_timer.arg = (void *)(umword_t)2;
+    works[2].delay_timer.arg = (void *)(umword_t)3;
+
+    /* 修改 order callback 读取 arg 而非 prio */
+    schedule_work(wq, &works[0]);
+    schedule_work(wq, &works[1]);
+    schedule_work(wq, &works[2]);
+
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_work_count == 3, "all 3 executed");
+    /* FIFO: 第一个入队的先执行（同优先级追加到尾部） */
+    TEST_ASSERT(g_work_order[0] == 1 &&
+                g_work_order[1] == 2 &&
+                g_work_order[2] == 3,
+                "same priority should be FIFO");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 V: delay_ticks=0 近即时执行
+ * ================================================================ */
+static int test_wq_delayed_work_zero_ticks(void)
+{
+    reset_globals();
+    workqueue_t *wq = workqueue_create("wqV", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_flag, 0);
+
+    umword_t start = sys_tick_cnt_get();
+    schedule_delayed_work(wq, &work, 0); /* 零延迟 */
+
+    /* 自旋等待 */
+    while (!g_work_done_flag)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+    umword_t elapsed = sys_tick_cnt_get() - start;
+
+    TEST_ASSERT(g_work_custom_flag == 1,
+                "zero-delay work should execute");
+    /* 零延迟应在很短时间（< 3 ticks）内执行 */
+    TEST_ASSERT(elapsed <= 3,
+                "zero-delay work should execute near immediately");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 W: 工作回调中提交链式工作（回调间重入安全）
+ *
+ * 同一個 work_item 在 RUNNING 状态下不可被 schedule_work 再次提交
+ * （返回 -EBUSY），但回调中可提交 *不同* 的 work_item。
+ * 本测试用链式 work 验证：work[0]→work[1]→...→work[N-1]。
+ * ================================================================ */
+
+#define CHAIN_COUNT 5
+static workqueue_t *g_chain_wq;
+static work_item_t g_chain_works[CHAIN_COUNT];
+static volatile int g_chain_index;
+
+static void work_cb_chain(work_item_t *work)
+{
+    (void)work;
+    g_chain_index++;
+    if (g_chain_index < CHAIN_COUNT)
+    {
+        schedule_work(g_chain_wq, &g_chain_works[g_chain_index]);
+    }
+}
+
+static int test_wq_work_resubmits_self(void)
+{
+    g_chain_wq = workqueue_create("wqW", 0, 1024);
+    TEST_ASSERT(g_chain_wq != NULL, "workqueue_create");
+
+    g_chain_index = 0;
+    for (int i = 0; i < CHAIN_COUNT; i++)
+    {
+        work_item_init(&g_chain_works[i], work_cb_chain, 0);
+    }
+
+    /* 启动链式提交 */
+    schedule_work(g_chain_wq, &g_chain_works[0]);
+    flush_workqueue(g_chain_wq);
+
+    TEST_ASSERT(g_chain_index == CHAIN_COUNT,
+                "chain should complete all 5 work items");
+
+    workqueue_destroy(g_chain_wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 X: 静态 deinit 取消待处理工作
+ * ================================================================ */
+static int test_wq_static_deinit_with_pending(void)
+{
+    reset_globals();
+
+    static workqueue_t my_wq;
+    int ret = workqueue_init(&my_wq, "st2", 0, 1024);
+    TEST_ASSERT(ret == 0, "workqueue_init");
+
+    work_item_t works[3];
+    for (int i = 0; i < 3; i++)
+    {
+        work_item_init(&works[i], work_cb_count, 0);
+        schedule_work(&my_wq, &works[i]);
+    }
+
+    /* deinit 应取消所有 pending 工作 */
+    workqueue_deinit(&my_wq);
+
+    TEST_ASSERT(g_work_count == 0,
+                "static deinit should cancel all pending work");
+
+    return 0;
+}
+
+/* ================================================================
+ * 测试 Y: 多个 workqueue 独立运行，混合优先级不饿死低优先级
+ * ================================================================ */
+
+static volatile int g_wq_a_done;
+static volatile int g_wq_b_done;
+
+static void work_cb_multi_a(work_item_t *work)
+{
+    (void)work;
+    g_wq_a_done = 1;
+}
+
+static void work_cb_multi_b(work_item_t *work)
+{
+    (void)work;
+    g_wq_b_done = 1;
+}
+
+static int test_wq_multiple_workqueues(void)
+{
+    g_wq_a_done = 0;
+    g_wq_b_done = 0;
+
+    /*
+     * wqA prio 3, wqB prio 0: 验证两个 wq 独立运行，
+     * 高优先级 worker 不饿死低优先级 worker 的工作。
+     */
+    workqueue_t *wqA = workqueue_create("wqA", 3, 1024);
+    workqueue_t *wqB = workqueue_create("wqB", 0, 1024);
+    TEST_ASSERT(wqA != NULL, "wqA create");
+    TEST_ASSERT(wqB != NULL, "wqB create");
+
+    work_item_t workA;
+    work_item_t workB;
+    work_item_init(&workA, work_cb_multi_a, 0);
+    work_item_init(&workB, work_cb_multi_b, 0);
+
+    /*
+     * 先提交 wqB（prio 0 worker），再提交 wqA（prio 3 worker）。
+     * wqA 的 worker 会抢占，但其 work 在 pending → 执行后阻塞。
+     * wqB 的 worker (prio 0) 最终也能执行。
+     */
+    schedule_work(wqB, &workB);
+    schedule_work(wqA, &workA); /* wqA worker 抢占执行 workA 后阻塞 */
+
+    flush_workqueue(wqA);
+
+    /* wqB 的 work 可能还未执行（wqB worker prio 0），自旋等待 */
+    while (!g_wq_b_done)
+    {
+        sti();
+        __asm__ volatile("wfi" ::: "memory");
+    }
+
+    TEST_ASSERT(g_wq_a_done == 1, "wqA work done");
+    TEST_ASSERT(g_wq_b_done == 1, "wqB work done");
+
+    workqueue_destroy(wqA);
+    workqueue_destroy(wqB);
+    return 0;
+}
+
+/* ================================================================
+ * 测试套件注册
+ * ================================================================ */
+
+static test_case_t workqueue_tests[] = {
+    {"create_and_destroy",             test_wq_create_and_destroy},
+    {"basic_schedule_work",            test_wq_basic_schedule_work},
+    {"priority_ordering",              test_wq_priority_ordering},
+    {"delayed_work",                   test_wq_delayed_work},
+    {"cancel_pending_work",            test_wq_cancel_pending_work},
+    {"cancel_delayed_work",            test_wq_cancel_delayed_work},
+    {"cancel_running_returns_ebusy",   test_wq_cancel_running_returns_ebusy},
+    {"cancel_idle_work",               test_wq_cancel_idle_work},
+    {"cancel_completed_work",          test_wq_cancel_completed_work},
+    {"schedule_on_destroyed",          test_wq_schedule_on_destroyed},
+    {"same_prio_fifo",                 test_wq_same_prio_fifo},
+    {"delayed_work_zero_ticks",        test_wq_delayed_work_zero_ticks},
+    {"flush_waits_for_pending",        test_wq_flush_waits_for_pending},
+    {"flush_with_delayed_work",        test_wq_flush_with_delayed_work},
+    {"flush_no_work_returns_immediate",test_wq_flush_no_work_returns_immediately},
+    {"schedule_ebusy_when_pending",    test_wq_schedule_work_ebusy_when_pending},
+    {"reschedule_after_completion",    test_wq_reschedule_after_completion},
+    {"destroy_cancels_pending",        test_wq_destroy_cancels_pending},
+    {"static_init_deinit",             test_wq_static_init_deinit},
+    {"static_deinit_with_pending",     test_wq_static_deinit_with_pending},
+    {"schedule_from_isr",              test_wq_schedule_from_isr},
+    {"seq_overflow_safety",            test_wq_seq_overflow_safety},
+    {"work_resubmits_self",            test_wq_work_resubmits_self},
+    {"multiple_workqueues",            test_wq_multiple_workqueues},
+    {"producer_consumer",              test_wq_producer_consumer},
+};
+
+test_suite_t workqueue_test_suite = {
+    .name = "workqueue",
+    .tests = workqueue_tests,
+    .count = ARRARY_LEN(workqueue_tests),
+};

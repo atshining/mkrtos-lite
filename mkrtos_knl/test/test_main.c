@@ -20,6 +20,7 @@ extern test_suite_t mm_chain_test_suite;
 extern test_suite_t mutex_test_suite;
 extern test_suite_t semaphore_test_suite;
 extern test_suite_t mq_test_suite;
+extern test_suite_t workqueue_test_suite;
 extern test_suite_t timer_test_suite;
 extern test_suite_t wait_test_suite;
 extern test_suite_t mpu_mem_test_suite;
@@ -45,6 +46,7 @@ static test_suite_t *test_suites[] = {
     &mutex_test_suite,
     &semaphore_test_suite,
     &mq_test_suite,
+    &workqueue_test_suite,
 #if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,
     #endif
