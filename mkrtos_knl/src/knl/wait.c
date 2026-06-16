@@ -248,3 +248,58 @@ umword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
 
     return remaining;
 }
+
+/* ================================================================
+ * 优先级排序等待队列 — 供信号量、消息队列等同步原语复用
+ * ================================================================ */
+
+/**
+ * @brief 将线程按优先级降序插入等待队列
+ */
+void wait_add_waiter_prio(slist_head_t *head, thread_t *th)
+{
+    thread_t *entry;
+
+    slist_foreach(entry, head, wait_node)
+    {
+        if (thread_get_prio(th) > thread_get_prio(entry))
+        {
+            slist_add(entry->wait_node.prev, &th->wait_node);
+            return;
+        }
+    }
+    slist_add_append(head, &th->wait_node);
+}
+
+/**
+ * @brief 唤醒等待队列中最高优先级的线程
+ */
+thread_t *wait_wake_highest_prio(slist_head_t *head, bool_t *need_resched)
+{
+    thread_t *cur = thread_get_current();
+    thread_t *waiter;
+    slist_head_t *first;
+
+    if (slist_is_empty(head))
+    {
+        return NULL;
+    }
+
+    first = slist_first(head);
+    waiter = container_of(first, thread_t, wait_node);
+
+    slist_del(&waiter->wait_node);
+    slist_init(&waiter->wait_node);
+
+    timer_stop(&waiter->sleep_timer);
+
+    thread_set_state(waiter, THREAD_READY);
+    *need_resched = scheduler_add(&waiter->sche);
+
+    if (!*need_resched && cur && thread_get_prio(waiter) > thread_get_prio(cur))
+    {
+        *need_resched = TRUE;
+    }
+
+    return waiter;
+}

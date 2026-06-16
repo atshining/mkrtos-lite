@@ -109,3 +109,34 @@ umword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
  */
 #define wait_event(wq, condition) \
     wait_event_timeout(wq, condition, 0)
+
+/* ================================================================
+ * 优先级排序等待队列 — 供信号量、消息队列等同步原语复用
+ * ================================================================ */
+
+/**
+ * @brief 将线程按优先级降序插入等待队列（高优先级在前）
+ *
+ * @param head 等待队列头（通过 thread_t.wait_node 链接）
+ * @param th   待插入的线程
+ *
+ * @note 必须在 cpulock 保护下调用。
+ *       优先级数值越大 = 优先级越高，最大者在最前面。
+ */
+void wait_add_waiter_prio(slist_head_t *head, thread_t *th);
+
+/**
+ * @brief 唤醒等待队列中最高优先级的线程
+ *
+ * 从等待队列头部取出最高优先级线程，取消其超时定时器，
+ * 加入就绪队列，并判断是否需要重新调度。
+ *
+ * @param head         等待队列头
+ * @param need_resched 输出：是否需要上下文切换
+ * @return 被唤醒的线程指针，队列为空则返回 NULL
+ *
+ * @note 必须在 cpulock 保护下调用。
+ *       调用者负责在适当上下文执行 thread_schedule() 或
+ *       thread_schedule_defer()。
+ */
+thread_t *wait_wake_highest_prio(slist_head_t *head, bool_t *need_resched);

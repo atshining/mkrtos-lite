@@ -24,6 +24,10 @@ static uint8_t test_pool[TEST_POOL_SIZE] __attribute__((aligned(4)));
 static uint8_t extra_pool1[2048] __attribute__((aligned(4)));
 static uint8_t extra_pool2[2048] __attribute__((aligned(4)));
 
+/* 大池，用于混合对齐/非对齐压力测试 */
+#define STRESS_POOL_SIZE 32768
+static uint8_t stress_pool[STRESS_POOL_SIZE] __attribute__((aligned(4)));
+
 /* ---------- 辅助函数 ---------- */
 
 /* 通过数据指针获取块头 */
@@ -1125,6 +1129,209 @@ static int test_mem_info_and_trace(void)
 }
 
 /* ================================================================
+ * 类 G: 混合对齐/非对齐分配压力测试 — 模拟消息队列使用场景
+ *
+ * 消息队列测试通过 kmem_alloc (非对齐) 分配 mq pool/mq struct，
+ * 通过 kmem_alloc_align (8 字节对齐) 分配 thread struct/stack，
+ * 混合释放后触发 mm_chain 魔数断言。
+ *
+ * 本测试精确模拟该模式：交替对齐/非对齐分配释放，每次操作后
+ * 验证链表完整性，定位魔数损坏的精确操作。
+ * ================================================================ */
+
+/* G1: 混合 alloc/free 压力测试 */
+static int test_mixed_align_alloc_free(void)
+{
+    mem_t mm;
+    mem_init(&mm);
+    mem_heap_add(&mm, stress_pool, STRESS_POOL_SIZE);
+
+    /* 模拟消息队列场景:
+     * - mq pool:     kmem_alloc(28~800) — 非对齐
+     * - mq struct:   kmem_alloc(~60)    — 非对齐
+     * - thread:      kmem_alloc_align(~80, 8)  — 对齐 8
+     * - thread stack:kmem_alloc_align(2048, 8) — 对齐 8
+     */
+
+#define N_CYCLES 20
+#define N_ALLOCS 6
+
+    void *alloced[N_ALLOCS];
+    int n = 0;
+
+    for (int cycle = 0; cycle < N_CYCLES; cycle++)
+    {
+        n = 0;
+
+        /* 模拟创建 mq pool + struct (非对齐) */
+        alloced[n++] = mem_alloc(&mm, 140); /* mq pool 5*28 */
+        alloced[n++] = mem_alloc(&mm, 60);  /* mq struct */
+        alloced[n++] = mem_alloc(&mm, 28);  /* 小 mq pool */
+
+        /* 模拟创建 thread struct + stack (对齐 8) */
+        alloced[n++] = mem_alloc_align(&mm, 80, 8);
+        alloced[n++] = mem_alloc_align(&mm, 2048, 8);
+
+        /* 再分配一些小块 */
+        alloced[n++] = mem_alloc(&mm, 128);
+
+        /* 验证所有分配 */
+        for (int i = 0; i < n; i++)
+        {
+            if (alloced[i] == NULL)
+            {
+                /* 内存不够，提前释放已分配的然后跳过此轮 */
+                for (int j = 0; j < i; j++)
+                {
+                    if (j == 3 || j == 4)
+                        mem_free_align(&mm, alloced[j]);
+                    else
+                        mem_free(&mm, alloced[j]);
+                }
+                cycle--; /* 重试此轮 */
+                break;
+            }
+        }
+
+        if (alloced[n - 1] == NULL)
+            continue; /* 重试 */
+
+        /* 验证链表完整性 */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after allocs");
+
+        /* 模拟销毁: 释放 thread (对齐) + mq (非对齐)，混合顺序 */
+        mem_free_align(&mm, alloced[3]); /* thread struct */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free thread struct");
+
+        mem_free(&mm, alloced[0]); /* mq pool */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free mq pool");
+
+        mem_free_align(&mm, alloced[4]); /* thread stack */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free thread stack");
+
+        mem_free(&mm, alloced[2]); /* 小 mq pool */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free small pool");
+
+        mem_free(&mm, alloced[1]); /* mq struct */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free mq struct");
+
+        mem_free(&mm, alloced[5]); /* 额外小块 */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free extra block");
+    }
+
+    /* 全部释放后应回到单一块状态 */
+    TEST_ASSERT(count_free_blocks(&mm) == 1, "should merge back to 1 free block");
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "final chain integrity ok");
+
+    return 0;
+}
+
+/* G2: 密集对齐分配后混合释放 */
+static int test_align_free_cycle_stress(void)
+{
+    mem_t mm;
+    mem_init(&mm);
+    mem_heap_add(&mm, test_pool, TEST_POOL_SIZE);
+
+    /* 多次对齐分配 → 对齐释放 → 非对齐分配 → 非对齐释放 */
+    for (int round = 0; round < 10; round++)
+    {
+        void *a1 = mem_alloc_align(&mm, 64, 8);
+        void *a2 = mem_alloc_align(&mm, 128, 8);
+        void *a3 = mem_alloc_align(&mm, 2048, 8);
+
+        if (!a1 || !a2 || !a3)
+        {
+            if (a1) mem_free_align(&mm, a1);
+            if (a2) mem_free_align(&mm, a2);
+            if (a3) mem_free_align(&mm, a3);
+            break;
+        }
+
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after align allocs");
+
+        /* 交叉释放顺序 */
+        mem_free_align(&mm, a2);
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free a2");
+
+        void *u1 = mem_alloc(&mm, 100);
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after unaligned alloc");
+
+        mem_free_align(&mm, a1);
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free a1");
+
+        mem_free_align(&mm, a3);
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free a3");
+
+        if (u1)
+        {
+            mem_free(&mm, u1);
+            TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after free u1");
+        }
+    }
+
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "final chain integrity ok");
+    return 0;
+}
+
+/* G3: 模拟 mq_destroy 触发 thread cleanup 的场景 */
+static int test_mq_like_alloc_free(void)
+{
+    mem_t mm;
+    mem_init(&mm);
+    mem_heap_add(&mm, test_pool, TEST_POOL_SIZE);
+
+    /*
+     * 精确模拟消息队列测试的分配模式:
+     * 多个测试各创建 mq + thread, 然后销毁
+     */
+    for (int test = 0; test < 15; test++)
+    {
+        /* mq_create(2, 16): pool=56, struct=~60 */
+        void *pool = mem_alloc(&mm, 56);
+        void *mq   = mem_alloc(&mm, 60);
+
+        /* thread_create_run(2048, 2, ...): thread~80 aligned, stack=2048 aligned */
+        void *th   = mem_alloc_align(&mm, 80, 8);
+        void *stk  = mem_alloc_align(&mm, 2048, 8);
+
+        if (!pool || !mq || !th || !stk)
+        {
+            if (pool) mem_free(&mm, pool);
+            if (mq)   mem_free(&mm, mq);
+            if (th)   mem_free_align(&mm, th);
+            if (stk)  mem_free_align(&mm, stk);
+            break;
+        }
+
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain intact after allocs");
+
+        /*
+         * 模拟 mq_destroy: 先 mq_deinit (唤醒线程) → thread 退出清理
+         * → kobject_list_remove → kmem_free(pool) + kmem_free(mq)
+         *
+         * 关键顺序: 对齐释放 (thread) 先于非对齐释放 (pool/mq)
+         */
+        mem_free_align(&mm, th);  /* thread struct */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain after free thread");
+
+        mem_free_align(&mm, stk); /* thread stack */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain after free stack");
+
+        mem_free(&mm, pool);      /* mq pool */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain after free pool");
+
+        mem_free(&mm, mq);        /* mq struct */
+        TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain after free mq");
+    }
+
+    TEST_ASSERT(count_free_blocks(&mm) == 1, "all merged back");
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "final chain integrity ok");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件汇总 (30 个用例)
  * ================================================================ */
 static test_case_t mm_chain_tests[] = {
@@ -1170,6 +1377,11 @@ static test_case_t mm_chain_tests[] = {
     /* 类 F: 健壮性与边界 */
     {"mem_null_params", test_mem_null_params},
     {"mem_info_and_trace", test_mem_info_and_trace},
+
+    /* 类 G: 混合对齐/非对齐压力测试 — 模拟消息队列场景 */
+    {"mixed_align_alloc_free", test_mixed_align_alloc_free},
+    {"align_free_cycle_stress", test_align_free_cycle_stress},
+    {"mq_like_alloc_free", test_mq_like_alloc_free},
 };
 
 test_suite_t mm_chain_test_suite = {

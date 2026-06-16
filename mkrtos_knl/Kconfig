@@ -44,6 +44,17 @@ config SEMAPHORE
         and resource counting scenarios. Unlike mutexes, semaphores have
         no ownership and any thread may post.
 
+config MESSAGE_QUEUE
+    bool "Enable message queue support"
+    default y
+    help
+        Enable message queue with timeout and ISR-safe send support.
+        Message queues provide FIFO data passing between threads (and
+        ISR-to-thread), supporting arbitrary-length data blocks with
+        configurable limits on message count and total data bytes.
+        Blocking send/receive with timeout, non-blocking try-send,
+        and ISR-safe send are all supported.
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000

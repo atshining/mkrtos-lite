@@ -20,32 +20,6 @@
 #include <time.h>
 
 /* ================================================================
- * 内部辅助函数
- * ================================================================ */
-
-/**
- * @brief 将线程按优先级降序插入等待队列（高优先级在前）
- *
- * 优先级数值越大 = 优先级越高，因此最大的在最前面。
- */
-static void sem_add_waiter_sorted(slist_head_t *head, thread_t *th)
-{
-    thread_t *entry;
-
-    slist_foreach(entry, head, wait_node)
-    {
-        if (thread_get_prio(th) > thread_get_prio(entry))
-        {
-            /* th 优先级更高，插入到 entry 之前 */
-            slist_add(entry->wait_node.prev, &th->wait_node);
-            return;
-        }
-    }
-    /* th 优先级最低，追加到末尾 */
-    slist_add_append(head, &th->wait_node);
-}
-
-/* ================================================================
  * 公共 API
  * ================================================================ */
 
@@ -106,7 +80,7 @@ static int sem_wait_inner(semaphore_t *sem, umword_t timeout_ms)
     }
 
     /* 慢速路径：资源不足，需要阻塞等待 */
-    sem_add_waiter_sorted(&sem->wait_list, cur);
+    wait_add_waiter_prio(&sem->wait_list, cur);
 
     /*
      * 通过 schedule_timeout 阻塞当前线程。
@@ -208,9 +182,6 @@ int sem_trywait(semaphore_t *sem)
  */
 static int sem_post_inner(semaphore_t *sem, bool_t *need_resched)
 {
-    thread_t *cur = thread_get_current();
-    thread_t *waiter;
-    slist_head_t *first;
     mword_t status;
 
     *need_resched = FALSE;
@@ -234,25 +205,7 @@ static int sem_post_inner(semaphore_t *sem, bool_t *need_resched)
     }
 
     /* 有等待者：唤醒最高优先级等待者 */
-    first = slist_first(&sem->wait_list);
-    waiter = container_of(first, thread_t, wait_node);
-
-    /* 从等待队列中移除 */
-    slist_del(&waiter->wait_node);
-    slist_init(&waiter->wait_node);
-
-    /* 清除等待者的超时定时器 */
-    timer_stop(&waiter->sleep_timer);
-
-    thread_set_state(waiter, THREAD_READY);
-    /* 将等待者加入就绪队列，scheduler_add 返回 1 表示需要重新调度 */
-    *need_resched = scheduler_add(&waiter->sche);
-
-    /* 双重检查：等待者优先级是否高于当前线程 */
-    if (!*need_resched && thread_get_prio(waiter) > thread_get_prio(cur))
-    {
-        *need_resched = TRUE;
-    }
+    wait_wake_highest_prio(&sem->wait_list, need_resched);
 
     cpulock_set(status);
     return 0;
@@ -312,7 +265,6 @@ int sem_post_from_isr(semaphore_t *sem)
  */
 void sem_destroy(semaphore_t *sem)
 {
-    thread_t *cur = thread_get_current();
     bool_t need_resched = FALSE;
     mword_t status;
 
@@ -321,21 +273,7 @@ void sem_destroy(semaphore_t *sem)
     /* 如果有线程正在等待，唤醒所有等待者 */
     while (!slist_is_empty(&sem->wait_list))
     {
-        slist_head_t *first = slist_first(&sem->wait_list);
-        thread_t *waiter = container_of(first, thread_t, wait_node);
-
-        slist_del(&waiter->wait_node);
-        slist_init(&waiter->wait_node);
-        timer_stop(&waiter->sleep_timer);
-        thread_set_state(waiter, THREAD_READY);
-        if (scheduler_add(&waiter->sche))
-        {
-            need_resched = TRUE;
-        }
-        if (!need_resched && thread_get_prio(waiter) > thread_get_prio(cur))
-        {
-            need_resched = TRUE;
-        }
+        wait_wake_highest_prio(&sem->wait_list, &need_resched);
     }
 
     /*

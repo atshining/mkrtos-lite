@@ -1,11 +1,11 @@
 ENTRY(Reset_Handler)
-_estack = 0x20000000 + 0x10000;
+_estack = 0x20000000 + 0x20000;
 _Min_Heap_Size = 0;
 _Min_Stack_Size = 0x400;
 MEMORY
 {
-RAM (xrw) : ORIGIN = 0x20000000 + 0x10000 - 0x4000, LENGTH = 0x4000 - 0x300
-FLASH (rx) : ORIGIN = 0x8000000, LENGTH = 0x4000
+RAM (xrw) : ORIGIN = 0x20000000 + 0x20000 - 0x4000, LENGTH = 0x4000 - 0x300
+FLASH (rx) : ORIGIN = 0x8000000, LENGTH = 0x2000
 }
 SECTIONS
 {

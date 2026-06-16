@@ -28,6 +28,8 @@ static void thread_release(kobject_t *kobj)
         mword_t status = cpulock_lock();
         slist_del(&th->wait_node);
         slist_init(&th->wait_node);
+        slist_del(&th->kobj.task_node);
+        slist_init(&th->kobj.task_node);
         th->blocking_wq = NULL;
         timer_stop(&th->sleep_timer);
         cpulock_set(status);
