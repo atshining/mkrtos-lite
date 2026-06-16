@@ -28,6 +28,9 @@ extern test_suite_t vfs_test_suite;
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
 extern test_suite_t littlefs_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_BLKDEV)
+extern test_suite_t blkdev_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -45,6 +48,9 @@ static test_suite_t *test_suites[] = {
     #endif
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
         &littlefs_test_suite,
+    #endif
+#if IS_ENABLED(CONFIG_BLKDEV)
+        &blkdev_test_suite,
     #endif
     &mpu_mem_test_suite,
 };

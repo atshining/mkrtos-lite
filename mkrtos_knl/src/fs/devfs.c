@@ -1,15 +1,16 @@
 /**
  * @file devfs.c
  * @author ATShining (1358745329@qq.com)
- * @brief devfs 设备文件系统实现 — 桥接 chardev 到 VFS
- * @version 0.1
- * @date 2024-01-01
+ * @brief devfs 设备文件系统实现 — 桥接 chardev/blkdev 到 VFS
+ * @version 0.2
+ * @date 2026-06-16
  *
- * @copyright Copyright (c) 2024
+ * @copyright Copyright (c) 2024-2026
  *
  */
 #include <devfs.h>
 #include <chardev.h>
+#include <blkdev.h>
 #include <string.h>
 #include <err.h>
 #include <kmem.h>
@@ -33,7 +34,7 @@ static int devfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int fla
         return -EROFS;
     }
 
-    /* node->priv 在 lookup 时已设置为 chardev_t* */
+    /* node->priv 在 lookup 时已设置为 chardev_t* 或 blkdev_t* */
     file->priv = node->priv;
 
     return 0;
@@ -105,11 +106,37 @@ static int devfs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
         buf->st_mode = S_IFDIR | 0555;
         buf->st_size = 0;
     }
+    else if (node->type == VFS_NODE_BLKDEV)
+    {
+        blkdev_t *bdev = (blkdev_t *)node->priv;
+        buf->st_mode = S_IFBLK | 0666;
+        if (bdev)
+        {
+            buf->st_blksize = bdev->block_size;
+            buf->st_size = bdev->block_size * bdev->block_count;
+            buf->st_blocks = bdev->block_count;
+        }
+    }
     else
     {
         buf->st_mode = S_IFCHR | 0666;
     }
 
+    return 0;
+}
+
+/* blkdev foreach 索引查找回调（file-scope） */
+struct blkdev_idx_ctx {
+    int target;
+    int cur;
+    blkdev_t *found;
+};
+
+static int blkdev_foreach_idx_cb(blkdev_t *dev, void *arg)
+{
+    struct blkdev_idx_ctx *c = (struct blkdev_idx_ctx *)arg;
+    if (c->cur == c->target) { c->found = dev; return 1; }
+    c->cur++;
     return 0;
 }
 
@@ -123,39 +150,76 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
     }
 
     /* file->pos 状态机:
-     *   0 (NULL)       → 返回 "."，推进到第一个设备
-     *   设备指针       → 返回该设备名，推进到下一个设备
-     *   (off_t)(-1)    → 遍历结束，返回 -ENOENT
+     *   0 (NULL)           → 返回 "."，推进到第一个 chardev
+     *   chardev 指针       → 返回 chardev 名，推进到下一个
+     *   (off_t)(-2)        → chardev 遍历完，切换到第一个 blkdev
+     *   index (0,1,2,...)  → blkdev 遍历中（索引方式重扫）
+     *   (off_t)(-1)        → 全部遍历结束，返回 -ENOENT
      */
     if (file->pos == (off_t)(-1))
     {
         return -ENOENT;
     }
 
-    chardev_t *cdev = (chardev_t *)(umword_t)file->pos;
-
-    if (cdev == NULL)
+    /* 阶段 1：还在遍历 chardev */
+    if (file->pos != (off_t)(-2))
     {
-        /* 起点：返回 "." */
-        strncpy(dirent->name, ".", VFS_NAME_MAX - 1);
-        dirent->type = VFS_NODE_DIR;
+        chardev_t *cdev = (chardev_t *)(umword_t)file->pos;
+
+        if (cdev == NULL)
+        {
+            /* 起点：返回 "." */
+            strncpy(dirent->name, ".", VFS_NAME_MAX - 1);
+            dirent->type = VFS_NODE_DIR;
+            dirent->size = 0;
+            cdev = chardev_first();
+            file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-2);
+            return 0;
+        }
+
+        /* 返回当前 chardev 名 */
+        strncpy(dirent->name, cdev->name, VFS_NAME_MAX - 1);
+        dirent->name[VFS_NAME_MAX - 1] = '\0';
+        dirent->type = VFS_NODE_CHARDEV;
         dirent->size = 0;
-        cdev = chardev_first();
-        file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-1);
+
+        cdev = chardev_next(cdev);
+        file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-2);
         return 0;
     }
 
-    /* 返回当前设备名 */
-    strncpy(dirent->name, cdev->name, VFS_NAME_MAX - 1);
-    dirent->name[VFS_NAME_MAX - 1] = '\0';
-    dirent->type = VFS_NODE_CHARDEV;
-    dirent->size = 0;
+    /* 阶段 2：遍历 blkdev（索引方式 + blkdev_foreach 安全遍历）
+     * pos > 0 时直接作为 blkdev 索引；pos == -2 时从索引 0 开始 */
+    {
+        struct blkdev_idx_ctx ctx;
+        int wanted;
 
-    /* 推进游标 */
-    cdev = chardev_next(cdev);
-    file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-1);
+        if (file->pos == (off_t)(-2))
+            wanted = 0;
+        else
+            wanted = (int)file->pos;
 
-    return 0;
+        ctx.target = wanted;
+        ctx.cur    = 0;
+        ctx.found  = NULL;
+
+        blkdev_foreach(blkdev_foreach_idx_cb, &ctx);
+
+        if (!ctx.found)
+        {
+            file->pos = (off_t)(-1);
+            return -ENOENT;
+        }
+
+        strncpy(dirent->name, ctx.found->name, VFS_NAME_MAX - 1);
+        dirent->name[VFS_NAME_MAX - 1] = '\0';
+        dirent->type = VFS_NODE_BLKDEV;
+        dirent->size = 0;
+
+        /* pos 存下一个索引（>0 的值），下次直接作为 wanted */
+        file->pos = (off_t)(wanted + 1);
+        return 0;
+    }
 }
 
 static off_t devfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int whence)
@@ -167,8 +231,9 @@ static off_t devfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int when
         return (off_t)-EINVAL;
     }
 
-    /* 字符设备文件不支持 seek */
-    if (file->node->type == VFS_NODE_CHARDEV)
+    /* 字符设备/块设备文件不支持 seek */
+    if (file->node->type == VFS_NODE_CHARDEV ||
+        file->node->type == VFS_NODE_BLKDEV)
     {
         return (off_t)-ESPIPE;
     }
@@ -198,25 +263,35 @@ static vfs_node_t *devfs_lookup(void *fs_priv, vfs_node_t *parent, const char *n
         return NULL;
     }
 
+    /* 先查 chardev */
     chardev_t *cdev = chardev_find(name);
-    if (!cdev)
+    if (cdev)
     {
-        return NULL;
+        vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+        if (!node) return NULL;
+
+        vfs_node_init(node, cdev->name, VFS_NODE_CHARDEV);
+        node->priv = cdev;
+        node->ops = parent->ops;
+        node->fs_priv = parent->fs_priv;
+        return node;
     }
 
-    /* 动态创建 vfs_node_t */
-    vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
-    if (!node)
+    /* 再查 blkdev */
+    blkdev_t *bdev = blkdev_find(name);
+    if (bdev)
     {
-        return NULL;
+        vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+        if (!node) return NULL;
+
+        vfs_node_init(node, bdev->name, VFS_NODE_BLKDEV);
+        node->priv = bdev;
+        node->ops = parent->ops;
+        node->fs_priv = parent->fs_priv;
+        return node;
     }
 
-    vfs_node_init(node, cdev->name, VFS_NODE_CHARDEV);
-    node->priv = cdev;           /* 指向已注册的 chardev_t */
-    node->ops = parent->ops;     /* 使用 devfs 的 ops */
-    node->fs_priv = parent->fs_priv;
-
-    return node;
+    return NULL;
 }
 
 static void devfs_release_node(void *fs_priv, vfs_node_t *node)
@@ -244,7 +319,6 @@ static vfs_node_t *devfs_create(void *fs_priv, vfs_node_t *parent, const char *n
     return NULL; /* 只读 */
 }
 
-/* devfs 是只读文件系统，不支持写操作 */
 static int devfs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
 {
     (void)fs_priv; (void)parent; (void)name;

@@ -47,7 +47,7 @@ target_link_libraries(
     drv
     fs
     shell
-    test
+    test_knl
     --no-whole-archive
 )
 add_dependencies(mkrtos.elf arch)
@@ -56,7 +56,7 @@ add_dependencies(mkrtos.elf lib)
 add_dependencies(mkrtos.elf drv)
 add_dependencies(mkrtos.elf fs)
 add_dependencies(mkrtos.elf shell)
-add_dependencies(mkrtos.elf test)
+add_dependencies(mkrtos.elf test_knl)
 # add_dependencies(mkrtos.elf test)
 
 set_target_properties(mkrtos.elf PROPERTIES 

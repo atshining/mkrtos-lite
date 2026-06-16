@@ -4,8 +4,8 @@ file(GLOB deps
     *.c
     *.S
 )
-add_library(test STATIC ${deps})
-target_include_directories(test PUBLIC
+add_library(test_knl STATIC ${deps})
+target_include_directories(test_knl PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/
     ${CMAKE_SOURCE_DIR}/mkrtos_knl/arch/cortex-m
     ${CMAKE_SOURCE_DIR}/mkrtos_knl/arch/cortex-m/netduino2

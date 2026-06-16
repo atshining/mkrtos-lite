@@ -199,6 +199,52 @@ menu "VFS config"
             Maximum length of a file or directory name component.
 endmenu
 
+menu "BLKDEV config"
+    config BLKDEV
+        bool "Enable Block Device Framework (blkdev)"
+        default y
+        help
+            Enable the block device (blkdev) driver framework for flash,
+            SD cards, and other block-oriented storage devices. Provides
+            a thin abstraction over block-level read/write/erase/sync.
+
+            blkdev devices appear as /dev/* nodes via devfs and can be
+            mounted with filesystems such as littlefs.
+
+    config DRV_FLASH_STM32F2XX
+        bool "STM32F2xx internal flash driver"
+        depends on BLKDEV
+        default n
+        help
+            Block device driver for STM32F2xx internal flash memory.
+            Exposes a portion of the on-chip flash as /dev/flash0
+            for use with littlefs or other filesystems.
+
+    config DRV_RAMBLK
+        bool "RAM block device driver"
+        depends on BLKDEV
+        default y
+        help
+            Block device backed by dynamically allocated RAM.
+            Exposed as /dev/ram0. Memory is not allocated until
+            the BLKDEV_IOC_RAM_PREPARE ioctl is issued.
+            Useful as a LittleFS backend for /data.
+
+    config RAMBLK_BLOCK_SIZE
+        int "RAM block device block size (bytes)"
+        depends on DRV_RAMBLK
+        default 512
+        help
+            Logical block size for /dev/ram0.
+
+    config RAMBLK_BLOCK_COUNT
+        int "RAM block device block count"
+        depends on DRV_RAMBLK
+        default 64
+        help
+            Number of blocks for /dev/ram0. Default 64 * 512 = 32KB.
+endmenu
+
 menu "Shell config"
     config SHELL
         bool "Enable Letter Shell"

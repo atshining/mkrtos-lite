@@ -22,6 +22,7 @@
 #include <littlefs_vfs.h>
 #include <lfs.h>
 #include <lfs_rambd.h>
+#include <blkdev.h>
 #include <string.h>
 #include <err.h>
 #include <kmem.h>
@@ -934,9 +935,13 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
     memcpy(&fs->cfg, cfg, sizeof(struct lfs_config));
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
-    spinlock_init(&fs->lock);
-    fs->cfg.lock   = littlefs_lock;
-    fs->cfg.unlock = littlefs_unlock;
+    /* 仅在调用者未提供 lock/unlock 时设置默认回调 */
+    if (!fs->cfg.lock)
+    {
+        spinlock_init(&fs->lock);
+        fs->cfg.lock   = littlefs_lock;
+        fs->cfg.unlock = littlefs_unlock;
+    }
 #endif
 
     /* 尝试挂载（设备可能已有文件系统） */
@@ -1095,6 +1100,199 @@ int littlefs_destroy_mount(const char *path)
     if (fs->fs_data_owned)       kmem_free(fs);
 
     return 0;
+}
+
+/* ================================================================
+ * blkdev → lfs_config 桥接回调
+ *
+ * context 直接指向 blkdev_t 指针。
+ *
+ * 锁策略：
+ * - LFS_THREADSAFE 启用时：LittleFS 的 lock/unlock 回调持有 dev->lock，
+ *   read/prog/erase/sync 回调直接调用裸 ops（避免双重加锁）。
+ * - LFS_THREADSAFE 禁用时：read/prog/erase/sync 回调调用带锁的
+ *   blkdev_read/blkdev_write 等接口（自给自足）。
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
+
+/* === 线程安全版本：裸 ops 调用，由 lock/unlock 保护 === */
+
+static int blkdev_lfs_read(const struct lfs_config *c, lfs_block_t block,
+                           lfs_off_t off, void *buffer, lfs_size_t size)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return dev->ops->read(dev->priv, (uint32_t)block, (uint32_t)off,
+                          buffer, (uint32_t)size);
+}
+
+static int blkdev_lfs_prog(const struct lfs_config *c, lfs_block_t block,
+                           lfs_off_t off, const void *buffer, lfs_size_t size)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return dev->ops->write(dev->priv, (uint32_t)block, (uint32_t)off,
+                           buffer, (uint32_t)size);
+}
+
+static int blkdev_lfs_erase(const struct lfs_config *c, lfs_block_t block)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return dev->ops->erase(dev->priv, (uint32_t)block);
+}
+
+static int blkdev_lfs_sync(const struct lfs_config *c)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return dev->ops->sync(dev->priv);
+}
+
+static int blkdev_lfs_lock(const struct lfs_config *c)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    spinlock_lock(&dev->lock);
+    return 0;
+}
+
+static int blkdev_lfs_unlock(const struct lfs_config *c)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    spinlock_set(&dev->lock, 0);
+    return 0;
+}
+
+#else /* !CONFIG_VFS_LITTLEFS_THREADSAFE */
+
+/* === 非线程安全版本：调用带锁的 blkdev_* 接口 === */
+
+static int blkdev_lfs_read(const struct lfs_config *c, lfs_block_t block,
+                           lfs_off_t off, void *buffer, lfs_size_t size)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return blkdev_read(dev, (uint32_t)block, (uint32_t)off,
+                       buffer, (uint32_t)size);
+}
+
+static int blkdev_lfs_prog(const struct lfs_config *c, lfs_block_t block,
+                           lfs_off_t off, const void *buffer, lfs_size_t size)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return blkdev_write(dev, (uint32_t)block, (uint32_t)off,
+                        buffer, (uint32_t)size);
+}
+
+static int blkdev_lfs_erase(const struct lfs_config *c, lfs_block_t block)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return blkdev_erase(dev, (uint32_t)block);
+}
+
+static int blkdev_lfs_sync(const struct lfs_config *c)
+{
+    blkdev_t *dev = (blkdev_t *)c->context;
+    return blkdev_sync(dev);
+}
+
+#endif /* CONFIG_VFS_LITTLEFS_THREADSAFE */
+
+/* ================================================================
+ * littlefs_mount — 通用 blkdev 挂载入口
+ *
+ * 自动解析设备名 → 构建 lfs_config → 挂载。
+ * 调用者无需接触 lfs_config。
+ * ================================================================ */
+
+int littlefs_mount(const char *mount_path, const char *blkdev_name)
+{
+    lfs_size_t block_size, block_count, cache_size;
+    int ret;
+    littlefs_fs_data_t *fs;
+    blkdev_t *bdev;
+
+    if (!mount_path || !blkdev_name)
+    {
+        return -EINVAL;
+    }
+
+    /* 1. 查找块设备 */
+    bdev = blkdev_find(blkdev_name);
+    if (!bdev)
+    {
+        return -ENODEV;
+    }
+
+    /* 2. 获取设备几何参数 */
+    block_size  = bdev->block_size;
+    block_count = bdev->block_count;
+
+    cache_size  = CONFIG_VFS_LITTLEFS_CACHE_SIZE;
+    if (cache_size == 0)
+    {
+        cache_size = 512;
+    }
+
+    /* 3. 分配 fs_data */
+    fs = kmem_alloc(sizeof(*fs));
+    if (!fs) return -ENOMEM;
+    memset(fs, 0, sizeof(*fs));
+    fs->fs_data_owned = 1;
+
+    /* 4. 分配缓冲区 */
+    fs->read_buf      = kmem_alloc(cache_size);
+    fs->prog_buf      = kmem_alloc(cache_size);
+    fs->lookahead_buf = kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
+
+    if (!fs->read_buf || !fs->prog_buf || !fs->lookahead_buf)
+    {
+        ret = -ENOMEM;
+        goto err_free;
+    }
+    fs->buf_owned_read      = 1;
+    fs->buf_owned_prog      = 1;
+    fs->buf_owned_lookahead = 1;
+
+    /* 5. 构建 lfs_config，映射到 blkdev */
+    struct lfs_config *cfg = &fs->cfg;
+    memset(cfg, 0, sizeof(*cfg));
+
+    cfg->context = bdev;  /* 直接传 blkdev 指针 */
+    cfg->read    = blkdev_lfs_read;
+    cfg->prog    = blkdev_lfs_prog;
+    cfg->erase   = blkdev_lfs_erase;
+    cfg->sync    = blkdev_lfs_sync;
+
+    cfg->read_size      = bdev->read_size;
+    cfg->prog_size      = bdev->write_size;
+    cfg->block_size     = block_size;
+    cfg->block_count    = block_count;
+    cfg->block_cycles   = LFS_VFS_BLOCK_CYCLES;
+    cfg->cache_size     = cache_size;
+    cfg->lookahead_size = LFS_VFS_LOOKAHEAD_SIZE;
+
+    cfg->read_buffer      = fs->read_buf;
+    cfg->prog_buffer      = fs->prog_buf;
+    cfg->lookahead_buffer = fs->lookahead_buf;
+
+#if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
+    spinlock_init(&fs->lock);
+    cfg->lock   = blkdev_lfs_lock;
+    cfg->unlock = blkdev_lfs_unlock;
+#endif
+
+    /* 6. 通过 littlefs_mount_with_config 完成挂载 */
+    ret = littlefs_mount_with_config(mount_path, cfg, fs);
+    if (ret < 0) goto err_free;
+
+    /* 恢复所有权标记（littlefs_mount_with_config 重置了它） */
+    fs->fs_data_owned = 1;
+
+    return 0;
+
+err_free:
+    if (fs->lookahead_buf) kmem_free(fs->lookahead_buf);
+    if (fs->prog_buf)      kmem_free(fs->prog_buf);
+    if (fs->read_buf)      kmem_free(fs->read_buf);
+    kmem_free(fs);
+    return ret;
 }
 
 #endif /* CONFIG_VFS_LITTLEFS */

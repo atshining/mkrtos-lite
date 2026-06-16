@@ -33,11 +33,11 @@ execute_process(
     OUTPUT_STRIP_TRAILING_WHITESPACE
 )
 
-execute_process(
-    COMMAND sh build.sh
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/mkrtos_user/server/fs/appfs/src
-    COMMAND_ECHO STDOUT
-)
+# execute_process(
+#     COMMAND sh build.sh
+#     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/mkrtos_user/server/fs/appfs/src
+#     COMMAND_ECHO STDOUT
+# )
 
 set(code_version ${BRANCH}-${COMMIT} CACHE STRING " " FORCE)
 set(compile_time "${DATE} ${TIME}" CACHE STRING " " FORCE)

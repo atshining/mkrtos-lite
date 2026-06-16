@@ -7,6 +7,11 @@
  *
  * @copyright Copyright (c) 2024
  *
+ * 挂载方案：
+ *   /      → ramfs          (根文件系统)
+ *   /dev   → devfs          (设备节点)
+ *   /data  → littlefs @ ram0 (RAM 块设备，启动时自动分配内存)
+ *   /mnt   → littlefs @ flash0_littlefs (Flash 分区，若存在)
  */
 #include <vfs.h>
 #include <devfs.h>
@@ -18,11 +23,13 @@
 #include <littlefs_vfs.h>
 #endif
 
+#if IS_ENABLED(CONFIG_BLKDEV)
+#include <blkdev.h>
+#endif
+
 #if IS_ENABLED(CONFIG_VFS)
 /**
  * @brief VFS 系统初始化 — 注册文件系统类型并创建默认挂载
- *
- * 在 INIT_STAGE1 阶段调用，确保在 chardev 注册之后、用户线程启动之前执行。
  */
 static void vfs_system_init(void)
 {
@@ -51,9 +58,37 @@ static void vfs_system_init(void)
     }
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
-    /* 挂载 littlefs 到 /data */
-    littlefs_create_mount("/data", CONFIG_VFS_LITTLEFS_BLOCK_COUNT);
+#if IS_ENABLED(CONFIG_DRV_RAMBLK)
+    /*
+     * /data: RAM 块设备 + LittleFS
+     * 启动时自动分配 RAM，作为运行时文件存储。
+     */
+    {
+        blkdev_t *ram = blkdev_find("ram0");
+        if (ram)
+        {
+            uint32_t blk_cnt = CONFIG_RAMBLK_BLOCK_COUNT;
+            blkdev_ioctl(ram, 0x10 /* BLKDEV_IOC_RAM_PREPARE */, &blk_cnt);
+            littlefs_mount("/data", "ram0");
+        }
+    }
 #endif
+
+#if 0
+    /*
+     * /mnt: Flash 分区 + LittleFS
+     * 挂载 flash0_littlefs 分区（由 boot_info 分区表创建）。
+     * 若分区不存在则跳过（不报错，允许只跑 RAM 配置）。
+     */
+    {
+        blkdev_t *flash_part = blkdev_find("flash0_littlefs");
+        if (flash_part)
+        {
+            littlefs_mount("/mnt", "flash0_littlefs");
+        }
+    }
+#endif
+#endif /* CONFIG_VFS_LITTLEFS */
 }
 
 INIT_STAGE2(vfs_system_init);

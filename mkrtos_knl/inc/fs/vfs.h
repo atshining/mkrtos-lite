@@ -73,6 +73,7 @@ enum vfs_node_type
     VFS_NODE_FILE       = 0,   /* 普通文件 */
     VFS_NODE_DIR        = 1,   /* 目录 */
     VFS_NODE_CHARDEV    = 2,   /* 字符设备 */
+    VFS_NODE_BLKDEV     = 3,   /* 块设备 */
 };
 
 /* ================================================================

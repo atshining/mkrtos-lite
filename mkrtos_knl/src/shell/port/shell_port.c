@@ -9,6 +9,8 @@
 
 #include "shell.h"
 #include <chardev.h>
+#include <blkdev.h>
+#include <boot_info.h>
 #include <console.h>
 #include <arch.h>
 #include <test.h>
@@ -578,3 +580,99 @@ static int cmd_test(int argc, char *argv[])
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  test, cmd_test, run kernel test suite);
+
+/**
+ * @brief blkdev - 查看块设备与分区表信息
+ *
+ * 不带参数：列出所有 /dev 下的块设备及几何信息
+ */
+struct blkdev_shell_ctx {
+    Shell *s;
+    char *line;
+    int line_size;
+    int count;
+};
+
+static int blkdev_shell_cb(blkdev_t *dev, void *arg)
+{
+    struct blkdev_shell_ctx *c = (struct blkdev_shell_ctx *)arg;
+    xsnprintf(c->line, c->line_size,
+             "  /dev/%-16s blocks=%-4d bsize=%-5d",
+             dev->name, (int)dev->block_count, (int)dev->block_size);
+    shellWriteString(c->s, c->line);
+    if (dev->is_partition) {
+        xsnprintf(c->line, c->line_size, "  (partition)");
+        shellWriteString(c->s, c->line);
+    }
+    shellWriteString(c->s, "");
+    c->count++;
+    return 0;
+}
+/*
+ * blkdev pt：打印 boot_info 中的分区表
+ */
+static int cmd_blkdev(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    char line[128];
+    blkdev_t *dev;
+    int count = 0;
+#if IS_ENABLED(CONFIG_BLKDEV)
+    boot_info_t *info = arch_get_boot_info();
+#endif
+
+    /* 分区表模式 */
+    if (argc >= 2 && strcmp(argv[1], "pt") == 0)
+    {
+#if IS_ENABLED(CONFIG_BLKDEV)
+        flash_part_table_t *pt;
+        if (!info) {
+            shellWriteString(s, "no boot info\r\n");
+            return 0;
+        }
+        pt = &info->part_table;
+        xsnprintf(line, sizeof(line), "Partition Table: %d device(s), %d partition(s)\r\n",
+                 pt->dev_num, pt->part_num);
+        shellWriteString(s, line);
+
+        for (int i = 0; i < pt->dev_num; i++) {
+            xsnprintf(line, sizeof(line),
+                     "  dev[%d]: %s  block=%d count=%d rw=(%d,%d)\r\n",
+                     i, pt->devs[i].name,
+                     (int)pt->devs[i].block_size, (int)pt->devs[i].block_count,
+                     (int)pt->devs[i].read_size, (int)pt->devs[i].write_size);
+            shellWriteString(s, line);
+        }
+        for (int i = 0; i < pt->part_num; i++) {
+            xsnprintf(line, sizeof(line),
+                     "  part[%d]: %s  dev=%d start=%d count=%d\r\n",
+                     i, pt->entries[i].name ? pt->entries[i].name : "?",
+                     (int)pt->entries[i].dev_idx,
+                     (int)pt->entries[i].start_block, (int)pt->entries[i].block_count);
+            shellWriteString(s, line);
+        }
+        if (pt->dev_num == 0)
+            shellWriteString(s, "  (empty)\r\n");
+#else
+        shellWriteString(s, "BLKDEV not enabled\r\n");
+#endif
+        return 0;
+    }
+
+    shellWriteString(s, "Block Devices:");
+    {
+        struct blkdev_shell_ctx ctx;
+        ctx.s = s;
+        ctx.line = line;
+        ctx.line_size = sizeof(line);
+        ctx.count = 0;
+        blkdev_foreach(blkdev_shell_cb, &ctx);
+        count = ctx.count;
+    }
+    if (count == 0)
+        shellWriteString(s, "  (none)\r\n");
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 blkdev, cmd_blkdev, show block devices & partitions (blkdev [pt]));

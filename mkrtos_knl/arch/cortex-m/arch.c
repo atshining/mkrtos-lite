@@ -88,15 +88,21 @@ void arch_set_enable_irq_prio(int inx, int sub_prio, int pre_prio)
 void arch_set_boot_info(void *bi)
 {
     boot_info = *((boot_info_t *)bi);
-
-    printk("==============================sys flash layer info============================\n");
-    for (int i = 0; i < boot_info.flash_layer.flash_layer_num; i++)
+#if 0
+    printk("===========================sys partition table============================\n");
+    for (int i = 0; i < boot_info.part_table.dev_num; i++)
     {
-        printk("[%d]\t[0x%x 0x%x]\t%s %dB\n", i,
-               boot_info.flash_layer.flash_layer_list[i].st_addr,
-               boot_info.flash_layer.flash_layer_list[i].st_addr + boot_info.flash_layer.flash_layer_list[i].size - 1,
-               boot_info.flash_layer.flash_layer_list[i].name,
-               boot_info.flash_layer.flash_layer_list[i].size);
+        flash_dev_desc_t *d = &boot_info.part_table.devs[i];
+        printk("dev[%d]: %s  block=%d count=%d rw=(%d,%d)\n", i,
+               d->name, (int)d->block_size, (int)d->block_count,
+               (int)d->read_size, (int)d->write_size);
+    }
+    for (int i = 0; i < boot_info.part_table.part_num; i++)
+    {
+        flash_part_entry_t *e = &boot_info.part_table.entries[i];
+        printk("part[%d]: %s  dev=%d start=%d count=%d\n", i,
+               e->name ? e->name : "?", (int)e->dev_idx,
+               (int)e->start_block, (int)e->block_count);
     }
     printk("=======================================================================\n");
     printk("==============================sys flash info============================\n");
@@ -117,6 +123,7 @@ void arch_set_boot_info(void *bi)
                boot_info.mem.mem_list[i].size);
     }
     printk("=======================================================================\n");
+#endif
 }
 boot_info_t *arch_get_boot_info(void)
 {

@@ -3,7 +3,11 @@
 
 #define MEM_NODES_NUM 4
 #define FLASH_NODES_NUM 4
-#define FLASH_LAYER_NUM 4
+
+/* 分区表最大条目数 */
+#define FLASH_PART_MAX 8
+#define FLASH_DEV_MAX 2
+
 typedef struct mem_node
 {
     addr_t addr;       //!< 开始地址
@@ -22,29 +26,41 @@ typedef struct flash_list
     int flash_num;
 } flash_list_t;
 
-typedef struct flash_layer
+/* ================================================================
+ * Flash 分区表
+ * ================================================================ */
+
+typedef struct flash_part_entry
 {
-    addr_t st_addr;
-    size_t size;
     const char *name;
-} flash_layer_t;
+    uint32_t dev_idx;
+    uint32_t start_block;
+    uint32_t block_count;
+} flash_part_entry_t;
 
-typedef struct flash_layer_list
+typedef struct flash_dev_desc
 {
-    flash_layer_t flash_layer_list[FLASH_LAYER_NUM];
-    int flash_layer_num;
-} flash_layer_list_t;
+    const char *name;
+    uint32_t block_size;
+    uint32_t block_count;
+    uint32_t read_size;
+    uint32_t write_size;
+    uint32_t dev_idx;
+} flash_dev_desc_t;
 
-#define BOOTSTARP_LAYER_0 0
-#define DTBO_LAYER_1 1
-#define KNL_LAYER_2 2
-#define BOOTFS_LAYER_3 3
+typedef struct flash_part_table
+{
+    flash_dev_desc_t  devs[FLASH_DEV_MAX];
+    int               dev_num;
+    flash_part_entry_t entries[FLASH_PART_MAX];
+    int               part_num;
+} flash_part_table_t;
 
 typedef struct boot_info
 {
     mem_list_t mem;
     flash_list_t flash;
-    flash_layer_list_t flash_layer;
+    flash_part_table_t part_table;
 } boot_info_t;
 
 void (*_main)(void *arg);

@@ -62,6 +62,22 @@ int littlefs_destroy_mount(const char *path);
  */
 int littlefs_create_mount(const char *path, lfs_size_t blk_cnt);
 
+/**
+ * @brief 挂载 LittleFS 到指定块设备（通用入口）
+ *
+ * 调用者只需提供挂载路径和块设备名称（如 "flash0"），
+ * 底层自动通过 blkdev_find() 解析设备并构建 lfs_config。
+ * 若设备未格式化，自动执行 lfs_format 后重试挂载。
+ *
+ * 使用示例：
+ *   littlefs_mount("/data", "flash0");
+ *
+ * @param mount_path   VFS 挂载路径（如 "/data"）
+ * @param blkdev_name  块设备名称（如 "flash0"）
+ * @return int 0 成功，负值失败
+ */
+int littlefs_mount(const char *mount_path, const char *blkdev_name);
+
 /** 默认块数（Kconfig 未启用时的后备值） */
 #ifndef LFS_VFS_DEFAULT_BLOCK_COUNT
 #define LFS_VFS_DEFAULT_BLOCK_COUNT 128
