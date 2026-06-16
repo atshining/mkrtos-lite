@@ -1149,14 +1149,14 @@ static int blkdev_lfs_sync(const struct lfs_config *c)
 static int blkdev_lfs_lock(const struct lfs_config *c)
 {
     blkdev_t *dev = (blkdev_t *)c->context;
-    spinlock_lock(&dev->lock);
+    dev->lock_status = spinlock_lock(&dev->lock);
     return 0;
 }
 
 static int blkdev_lfs_unlock(const struct lfs_config *c)
 {
     blkdev_t *dev = (blkdev_t *)c->context;
-    spinlock_set(&dev->lock, 0);
+    spinlock_set(&dev->lock, dev->lock_status);
     return 0;
 }
 
@@ -1260,8 +1260,11 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
     cfg->erase   = blkdev_lfs_erase;
     cfg->sync    = blkdev_lfs_sync;
 
-    cfg->read_size      = bdev->read_size;
-    cfg->prog_size      = bdev->write_size;
+    /* RAM/Flash 块设备没有对齐限制，用较大粒度提升 littlefs 效率。
+     * bdev->read_size/write_size 是硬件最小单位（通常=1），
+     * 但对 littlefs 来说 16 是推荐的 prog 粒度。 */
+    cfg->read_size      = LFS_VFS_READ_SIZE;
+    cfg->prog_size      = LFS_VFS_PROG_SIZE;
     cfg->block_size     = block_size;
     cfg->block_count    = block_count;
     cfg->block_cycles   = LFS_VFS_BLOCK_CYCLES;

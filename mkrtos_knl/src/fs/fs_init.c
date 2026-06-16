@@ -53,19 +53,31 @@ static void vfs_system_init(void)
         blkdev_t *ram = blkdev_find("ram0");
         if (ram)
         {
-            littlefs_mount("/data", "ram0");
+            int ret;
+
+            ret = littlefs_mount("/data", "ram0");
+            if (ret < 0)
+            {
+                printk("littlefs_mount ram0 failed: %d\n", ret);
+            }
             blkdev_put(ram);
         }
     }
 #endif
 
-#if 0
+#if 1
     /* /mnt: Flash littlefs 分区 */
     {
         blkdev_t *flash_part = blkdev_find("flash0_littlefs");
         if (flash_part)
         {
-            littlefs_mount("/mnt", "flash0_littlefs");
+            int ret;
+
+            ret = littlefs_mount("/mnt", "flash0_littlefs");
+            if (ret < 0)
+            {
+                printk("littlefs_mount flash0_littlefs failed: %d\n", ret);
+            }
             blkdev_put(flash_part);
         }
     }

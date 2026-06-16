@@ -43,6 +43,7 @@ typedef struct blkdev
     uint32_t read_size;
     uint32_t write_size;
     spinlock_t lock;
+    mword_t lock_status;
     uint8_t  is_partition;
     ref_counter_t ref;           /* 引用计数 */
 } blkdev_t;
