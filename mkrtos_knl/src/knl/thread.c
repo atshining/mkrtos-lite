@@ -124,7 +124,7 @@ void thread_run(thread_t *th)
     if (ret)
     {
         scheduler_next();
-        thread_sche_arch_direct();
+        thread_sche_arch();
     }
     cpulock_set(status);
 }
@@ -149,20 +149,13 @@ void thread_schedule(void)
     status = cpulock_lock();
     if (scheduler_next())
     {
-        thread_sche_arch_direct();
+        thread_sche_arch();
     }
     cpulock_set(status);
 }
 void thread_schedule_defer(void)
 {
-    mword_t status;
-
-    status = cpulock_lock();
-    if (scheduler_next())
-    {
-        thread_sche_arch();
-    }
-    cpulock_set(status);
+    thread_schedule();
 }
 void thread_suspend(void)
 {

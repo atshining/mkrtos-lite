@@ -62,10 +62,24 @@ INIT_KOBJ(timer_subsys_init);
 
 /**
  * @brief 重置定时器子系统 — 强制停止所有定时器
+ *
+ * @warning 仅在确认**无线程因 schedule_timeout 挂起**时调用！
+ *          若线程的 sleep_timer 在链表中，此操作将导致该线程永远无法被唤醒。
+ *          当前仅在测试框架中（timer 套件结束后，所有测试线程已退出时）使用。
  */
 void timer_subsys_reset(void)
 {
     mword_t status = cpulock_lock();
+
+#if IS_ENABLED(CONFIG_DEBUG)
+    {
+        int count = 0;
+        timer_t *t;
+        slist_foreach(t, &timer_list, node) { count++; }
+        if (count > 0)
+            printk("timer_subsys_reset: force-stopping %d leftover timers\n", count);
+    }
+#endif
 
     while (!slist_is_empty(&timer_list))
     {

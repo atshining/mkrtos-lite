@@ -55,11 +55,6 @@ void sched_reap_zombies(void)
     }
 }
 
-void PendSV_Handler(void)
-{
-    thread_sche_arch_direct();
-}
-
 sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
 {
     scheduler_t *sche = scheduler_get_current();
@@ -82,15 +77,6 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
             cur_th->sp.primask = 0;
     }
     sche->cur_sche = next;
-    sche->last_schedule_tick = sys_tick_cnt_get();
-
-    /*
-     * 重编程 SysTick：新线程可能改变了同优先级线程数，
-     * 需重新评估时间片到期事件。若仅有一个线程则时间片检查
-     * 自动跳过（无其他同优先级线程可抢占）。
-     */
-    systick_reprogram();
-
     mpu_switch_to();
 
     return &next_th->sp;

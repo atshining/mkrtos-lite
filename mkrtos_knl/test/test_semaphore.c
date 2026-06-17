@@ -163,7 +163,7 @@ static int test_sem_timeout(void)
     TEST_ASSERT(g_sem_waiter_result == -ETIMEDOUT,
                 "sem_wait_timeout should return -ETIMEDOUT");
     TEST_ASSERT(g_sem_waiter_elapsed >= 40,
-                "timeout should take at least ~50 ticks");
+                "timeout should take at least ~40 ticks");
     TEST_ASSERT(g_sem_waiter_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
 

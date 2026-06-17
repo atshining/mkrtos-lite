@@ -107,6 +107,7 @@ void time_init_ns(void);
 void time_advance_to(uint64_t target_ns);
 void time_reset_ns(void);
 bool_t systick_is_armed(void);
+umword_t systick_isr_count(void);
 
 /* Full tickless (dynamic tick) — 当新定时器/超时加入时重新编程 SysTick */
 void systick_reprogram(void);

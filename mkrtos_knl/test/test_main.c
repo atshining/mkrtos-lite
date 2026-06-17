@@ -73,7 +73,7 @@ static void run_suite(test_suite_t *suite, int *out_passed, int *out_failed)
     for (int i = 0; i < suite->count; i++)
     {
         test_case_t *tc = &suite->tests[i];
-        printk("  %s ... ", tc->name);
+        printk("  %s ... \n", tc->name);
 
         int ret = tc->func();
         if (ret == 0)

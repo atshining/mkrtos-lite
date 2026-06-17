@@ -181,6 +181,13 @@ sched_t *scheduler_next(void)
     next_sch = container_of(next, sched_t, node);
     assert(next_sch->prio < PRIO_MAX);
     sche->next_sche = next_sch;
+    /*
+     * 在此记录新线程的调度时刻，而非在 sched_arch.c 的上下文切换中。
+     * last_schedule_tick 是调度器概念（决定时间片何时到期），
+     * 不应与架构相关的上下文切换逻辑耦合。scheduler_next() 是
+     * 所有调度路径的必经之路，在此处统一更新可确保一致性。
+     */
+    sche->last_schedule_tick = sys_tick_cnt_get();
     scheduler_unlock(sche, status);
     return next_sch;
 }

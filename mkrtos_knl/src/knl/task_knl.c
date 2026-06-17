@@ -100,7 +100,6 @@ void knl_task_init(void)
     knl_thread.k_stack_size = (char *)_estack - (char *)_sstack;
 
     task_attach_thread(&knl_task, &knl_thread);
-    thread_knl_ef_set(&knl_thread, init, (umword_t)0xdeaddead);
     thread_set_state(&knl_thread, THREAD_READY);
     ret = scheduler_add(&knl_thread.sche);
     if (ret)
@@ -108,6 +107,7 @@ void knl_task_init(void)
         scheduler_next();
     }
     sys_startup();
-    thread_sche_arch_direct();
+    thread_knl_ef_set(&knl_thread, init, (umword_t)0xdeaddead);
+    thread_sche_arch();
     sti(); // 打开终端，允许调度
 }

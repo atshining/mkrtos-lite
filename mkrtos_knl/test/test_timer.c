@@ -100,12 +100,22 @@ static void test_reset_counters(void)
  * 更新时间再调用 timer_process_expired 的行为。这样回调中调用
  * timer_start → time_now_ns() 会返回模拟时间，避免到期时间
  * 与模拟时间脱节导致的死循环。
+ *
+ * 回调中 timer_start 可能通过 systick_reprogram → systick_arm
+ * 重新使能硬件 SysTick。第二次 time_advance_to 确保在 cpulock_set
+ * 恢复中断前再次禁用 SysTick，防止硬件 ISR 在两次模拟到期之间
+ * 意外触发，干扰 g_time_ns 和定时器状态的确定性。
  */
 static void timer_simulate_expiry(uint64_t now_ns)
 {
     mword_t status = cpulock_lock();
     time_advance_to(now_ns);
     timer_process_expired(now_ns);
+    /*
+     * 传入当前时间（等于 g_time_ns），仅用于禁用被回调重新使能的
+     * SysTick，不推进时间。
+     */
+    time_advance_to(time_now_ns());
     cpulock_set(status);
 }
 

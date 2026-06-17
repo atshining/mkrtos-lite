@@ -177,8 +177,8 @@ static int test_mq_recv_timeout(void)
 
     TEST_ASSERT(g_recv_timeout_result == -ETIMEDOUT,
                 "recv_timeout on empty queue should return -ETIMEDOUT");
-    TEST_ASSERT(g_recv_timeout_elapsed >= 30,
-                "timeout should take at least ~50 ticks");
+    TEST_ASSERT(g_recv_timeout_elapsed >= 40,
+                "timeout should take at least ~40 ticks");
     TEST_ASSERT(g_recv_timeout_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
     TEST_ASSERT(mq_get_count(mq) == 0, "count should still be 0 after timeout");

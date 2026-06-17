@@ -162,8 +162,8 @@ static int test_mutex_timeout(void)
 
     TEST_ASSERT(g_waiter_result == -ETIMEDOUT,
                 "mutex_lock_timeout should return -ETIMEDOUT");
-    TEST_ASSERT(g_waiter_elapsed >= 10,
-                "timeout should take at least ~50 ticks");
+    TEST_ASSERT(g_waiter_elapsed >= 40,
+                "timeout should take at least ~40 ticks");
     TEST_ASSERT(g_waiter_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
 

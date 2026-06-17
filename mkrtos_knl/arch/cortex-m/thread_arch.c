@@ -6,10 +6,27 @@
 
 void sched_defer_cleanup(thread_t *dying);
 
+/**
+ * @brief 新线程入口蹦床 — 开中断后跳转到真正的入口
+ *
+ * 所有新线程初始 PC 指向此函数。R1 保存真正的入口地址
+ * （由 thread_knl_ef_set 设置 rg0[1]），R0 为入口参数。
+ * CPSIE I 后 BX R1 跳转，避免汇编切换中恢复 PRIMASK
+ * 引入的 PendSV 抢占窗口。
+ */
+__attribute__((naked)) static void thread_trampoline(void)
+{
+    __asm__ __volatile__(
+        "cpsie i\n"      /* 使能中断 */
+        "bx r1\n"        /* 跳转到真正的入口 (R0=arg 已就绪) */
+    );
+}
+
 void thread_sche_arch(void)
 {
     // 开启pensv中断
     write_reg(REG1_ADDR, 0x10000000);
+    preemption();
 }
 /**
  * @brief 架构相关的线程退出处理函数
@@ -67,9 +84,14 @@ void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
     entry_frame_t *cur_pf = ((entry_frame_t *)((char *)cur_th->k_stack + cur_th->k_stack_size)) - 1;
 
     cur_pf->ef_hard.xpsr = 0x01000000L;
-    cur_pf->ef_hard.lr = (umword_t)thread_exit_arch; //!< 线程退出时调用的函数 TODO:
-    cur_pf->ef_hard.pc = (umword_t)pc | 0x1;
-    cur_pf->ef_hard.rg0[0] = rg0; // 传递一个参数
+    cur_pf->ef_hard.lr = (umword_t)thread_exit_arch; //!< 线程退出时调用的函数
+    /*
+     * 新线程经 trampoline 启动：PC → thread_trampoline（CPSIE I），
+     * R1 保存真正的入口地址（BX R1 跳转），R0 为入口参数。
+     */
+    cur_pf->ef_hard.pc = (umword_t)thread_trampoline | 0x1;
+    cur_pf->ef_hard.rg0[0] = rg0;              // R0 = 入口参数
+    cur_pf->ef_hard.rg0[1] = (umword_t)pc | 0x1; // R1 = 真正的入口
 
     cur_th->sp.knl_sp = (char *)cur_pf; // 设置内核栈
     cur_th->sp.user_sp = 0;

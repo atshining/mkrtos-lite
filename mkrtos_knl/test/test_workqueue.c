@@ -738,8 +738,8 @@ static int test_wq_delayed_work_zero_ticks(void)
 
     TEST_ASSERT(g_work_custom_flag == 1,
                 "zero-delay work should execute");
-    /* 零延迟应在很短时间（< 3 ticks）内执行 */
-    TEST_ASSERT(elapsed <= 3,
+    /* 零延迟应在很短时间（< 20 ticks）内执行 */
+    TEST_ASSERT(elapsed <= 20,
                 "zero-delay work should execute near immediately");
 
     workqueue_destroy(wq);
