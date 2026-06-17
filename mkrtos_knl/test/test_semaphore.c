@@ -400,6 +400,43 @@ static int test_sem_destroy_wake(void)
 }
 
 /* ================================================================
+ * 测试 L: sem_wait_timeout_ns 纳秒超时
+ * ================================================================ */
+
+static volatile int g_sem_ns_done;
+static volatile int g_sem_ns_ret;
+
+static void sem_ns_waiter_entry(void *arg)
+{
+    semaphore_t *sem = (semaphore_t *)arg;
+    g_sem_ns_ret = sem_wait_timeout_ns(sem, 5000000);  /* 5ms */
+    g_sem_ns_done = 1;
+}
+
+static int test_sem_wait_timeout_ns(void)
+{
+    semaphore_t sem;
+    thread_t *waiter;
+
+    sem_init(&sem, 0, 5);
+    g_sem_ns_done = 0;
+    g_sem_ns_ret  = 0;
+
+    waiter = thread_create_run(1024, 2, sem_ns_waiter_entry, &sem);
+    TEST_ASSERT(waiter != NULL, "sem ns waiter thread creation");
+
+    while (!g_sem_ns_done)
+    {
+        thread_schedule();
+    }
+
+    TEST_ASSERT(g_sem_ns_ret == -ETIMEDOUT,
+                "sem_wait_timeout_ns should return -ETIMEDOUT on timeout");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -415,6 +452,7 @@ static test_case_t semaphore_tests[] = {
     {"contention", test_sem_contention},
     {"max_count", test_sem_max_count},
     {"destroy_wakes_waiter", test_sem_destroy_wake},
+    {"wait_timeout_ns", test_sem_wait_timeout_ns},
 };
 
 test_suite_t semaphore_test_suite = {

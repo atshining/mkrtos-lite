@@ -137,11 +137,11 @@ mutex_t *mutex_create(void)
 /**
  * @brief 锁定互斥锁的内部实现
  *
- * @param mutex     互斥锁
- * @param timeout_ms 超时毫秒数，0 = 永久等待
+ * @param mutex      互斥锁
+ * @param timeout_ns 超时纳秒数，0 = 永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
-static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
+static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
     mword_t status;
@@ -172,8 +172,7 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     mutex_boost_priority(mutex->holder, cur);
 
     {
-        umword_t ticks = time_ms_to_ticks(timeout_ms);
-        mword_t __ret = schedule_timeout(ticks);
+        int64_t __ret = schedule_timeout_ns(timeout_ns);
 
         /* 异常唤醒：从等待队列移除，降级 holder 优先级，直接返回 */
         if (__ret < 0)
@@ -218,11 +217,19 @@ int mutex_lock(mutex_t *mutex)
 }
 
 /**
- * @brief 带超时的锁定互斥锁
+ * @brief 带毫秒超时的锁定互斥锁
  */
 int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms)
 {
-    return mutex_lock_inner(mutex, timeout_ms);
+    return mutex_lock_inner(mutex, MS_TO_NS(timeout_ms));
+}
+
+/**
+ * @brief 带纳秒超时的锁定互斥锁
+ */
+int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns)
+{
+    return mutex_lock_inner(mutex, timeout_ns);
 }
 
 /**

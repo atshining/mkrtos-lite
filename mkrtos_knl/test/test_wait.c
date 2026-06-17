@@ -35,9 +35,9 @@ static void st_basic_entry(void *arg)
 {
     (void)arg;
     umword_t start = sys_tick_cnt_get();
-    mword_t ret   = schedule_timeout(50);
+    mword_t ret = schedule_timeout(50);
     g_st_basic_elapsed = sys_tick_cnt_get() - start;
-    g_st_basic_done    = (ret == 0) ? 1 : -1;
+    g_st_basic_done = (ret == 0) ? 1 : -1;
 }
 
 static int test_schedule_timeout_basic(void)
@@ -49,14 +49,14 @@ static int test_schedule_timeout_basic(void)
     time_reset_ns();
 
     g_st_basic_elapsed = 0;
-    g_st_basic_done    = 0;
+    g_st_basic_done = 0;
 
     helper = thread_create_run(1024, TEST_PRIO, st_basic_entry, NULL);
     TEST_ASSERT(helper != NULL, "helper thread creation");
 
     while (g_st_basic_done == 0)
     {
-                thread_schedule();
+        thread_schedule();
     }
 
     TEST_ASSERT(g_st_basic_done == 1 || g_st_basic_elapsed >= 30,
@@ -98,7 +98,7 @@ static int test_schedule_timeout_infinite_wake(void)
 
     wait_queue_init(&g_wq_forever);
     g_forever_woken = 0;
-    g_forever_ret   = 0;
+    g_forever_ret = 0;
 
     /* 启动延迟定时器 — 30 ticks 后唤醒 */
     timer_init(&g_forever_wake_timer, forever_wake_cb, NULL);
@@ -111,7 +111,7 @@ static int test_schedule_timeout_infinite_wake(void)
 
     while (!g_forever_woken)
     {
-                thread_schedule();
+        thread_schedule();
     }
 
     TEST_ASSERT(g_forever_woken == 1, "waiter should have been woken");
@@ -165,7 +165,7 @@ static int test_schedule_timeout_early_wake(void)
 
     while (!g_remaining_done)
     {
-                thread_schedule();
+        thread_schedule();
     }
 
     TEST_ASSERT(g_remaining_ret > 0,
@@ -206,7 +206,7 @@ static int test_wake_up_single(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_single);
-    g_single_flag    = 0;
+    g_single_flag = 0;
     g_single_resumed = 0;
 
     /* 延迟定时器 — 20 ticks 后设置条件并唤醒 */
@@ -219,8 +219,7 @@ static int test_wake_up_single(void)
 
     while (!g_single_resumed)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_single_resumed == 1, "waiter should have resumed");
@@ -258,7 +257,7 @@ static int test_wake_up_all(void)
     thread_t *w1, *w2, *w3;
 
     wait_queue_init(&g_wq_all);
-    g_all_flag          = 0;
+    g_all_flag = 0;
     g_all_resumed_count = 0;
 
     /* 创建 3 个等待者 — 全部阻塞在 wait_event */
@@ -276,8 +275,7 @@ static int test_wake_up_all(void)
 
     while (g_all_resumed_count < 3)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_all_resumed_count == 3, "all 3 waiters should have resumed");
@@ -322,7 +320,7 @@ static int test_wait_event_timeout_immediate(void)
     thread_t *waiter;
 
     wait_queue_init(&wq);
-    g_imm_elapsed      = 0;
+    g_imm_elapsed = 0;
     g_imm_ret_positive = -1;
 
     waiter = thread_create_run(1024, TEST_PRIO, immediate_waiter_entry, &wq);
@@ -330,8 +328,7 @@ static int test_wait_event_timeout_immediate(void)
 
     while (g_imm_ret_positive == -1)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_imm_ret_positive == 1,
@@ -357,7 +354,7 @@ static void expire_waiter_entry(void *arg)
     (void)arg;
     umword_t start = sys_tick_cnt_get();
     mword_t ret = wait_event_timeout(&g_wq_expire,
-                                      g_expire_flag != 0, 50);
+                                     g_expire_flag != 0, 50);
     g_expire_elapsed = sys_tick_cnt_get() - start;
     g_expire_ret_zero = (ret == 0) ? 1 : 0;
     g_expire_done = 1;
@@ -368,16 +365,15 @@ static int test_wait_event_timeout_expires(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_expire);
-    g_expire_flag  = 0;
-    g_expire_done  = 0;
+    g_expire_flag = 0;
+    g_expire_done = 0;
 
     waiter = thread_create_run(1024, TEST_PRIO, expire_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_expire_done)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_expire_ret_zero == 1 || g_expire_elapsed >= 45,
@@ -403,7 +399,7 @@ static void woken_waiter_entry(void *arg)
     (void)arg;
     umword_t start = sys_tick_cnt_get();
     mword_t ret = wait_event_timeout(&g_wq_woken,
-                                      g_woken_flag != 0, 200);
+                                     g_woken_flag != 0, 200);
     g_woken_elapsed = sys_tick_cnt_get() - start;
     g_woken_ret_positive = (ret > 0) ? 1 : 0;
     g_woken_done = 1;
@@ -424,9 +420,9 @@ static int test_wait_event_timeout_woken(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_woken);
-    g_woken_flag          = 0;
-    g_woken_ret_positive  = -1;
-    g_woken_done          = 0;
+    g_woken_flag = 0;
+    g_woken_ret_positive = -1;
+    g_woken_done = 0;
 
     /* 提前唤醒定时器 — 50 ticks 后唤醒 */
     timer_init(&g_woken_wake_timer, woken_wake_cb, NULL);
@@ -438,8 +434,7 @@ static int test_wait_event_timeout_woken(void)
 
     while (!g_woken_done)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_woken_ret_positive == 1,
@@ -480,7 +475,7 @@ static int test_wait_event_infinite(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_infinite);
-    g_infinite_flag    = 0;
+    g_infinite_flag = 0;
     g_infinite_resumed = 0;
 
     /* 延迟定时器 — 30 ticks 后唤醒 */
@@ -493,8 +488,7 @@ static int test_wait_event_infinite(void)
 
     while (!g_infinite_resumed)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_infinite_resumed == 1,
@@ -518,9 +512,15 @@ static void multi_sleeper_entry(void *arg)
 
     switch (idx)
     {
-    case 0: delay = 30;  break;
-    case 1: delay = 70;  break;
-    default: delay = 110; break;
+    case 0:
+        delay = 30;
+        break;
+    case 1:
+        delay = 70;
+        break;
+    default:
+        delay = 110;
+        break;
     }
 
     umword_t start = sys_tick_cnt_get();
@@ -545,8 +545,7 @@ static int test_schedule_timeout_multiple(void)
 
     while (g_multi_done_count < 3)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_multi_ret_zero[0] == 1 || g_multi_elapsed[0] >= 10,
@@ -591,17 +590,16 @@ static int test_timeout_wq_cleanup(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_cleanup);
-    g_cleanup_flag     = 0;
+    g_cleanup_flag = 0;
     g_cleanup_bwq_null = 0;
-    g_cleanup_done     = 0;
+    g_cleanup_done = 0;
 
     waiter = thread_create_run(1024, TEST_PRIO, cleanup_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_cleanup_done)
     {
-                thread_schedule();
-
+        thread_schedule();
     }
 
     TEST_ASSERT(g_cleanup_bwq_null == 1,
@@ -632,7 +630,7 @@ static int test_signal_wakeup_basic(void)
 
     time_reset_ns();
 
-    g_signal_test_ret  = 0;
+    g_signal_test_ret = 0;
     g_signal_test_done = 0;
 
     waiter = thread_create_run(1024, TEST_PRIO, signal_waiter_entry, NULL);
@@ -676,7 +674,7 @@ static int test_force_wakeup_basic(void)
 {
     thread_t *waiter;
 
-    g_force_test_ret  = 0;
+    g_force_test_ret = 0;
     g_force_test_done = 0;
 
     waiter = thread_create_run(1024, TEST_PRIO, force_waiter_entry, NULL);
@@ -721,9 +719,9 @@ static int test_wait_event_timeout_interrupt(void)
     thread_t *waiter;
 
     wait_queue_init(&g_wq_intr);
-    g_intr_flag  = 0;
-    g_intr_ret   = 0;
-    g_intr_done  = 0;
+    g_intr_flag = 0;
+    g_intr_ret = 0;
+    g_intr_done = 0;
 
     waiter = thread_create_run(1024, TEST_PRIO, intr_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "interrupt waiter thread creation");
@@ -747,29 +745,67 @@ static int test_wait_event_timeout_interrupt(void)
 }
 
 /* ================================================================
+ * 测试 16: schedule_timeout_ns 基本超时（纳秒精度）
+ * ================================================================ */
+
+static volatile int g_ns_done;
+static volatile int64_t g_ns_ret;
+
+static void ns_waiter_entry(void *arg)
+{
+    (void)arg;
+    g_ns_ret = schedule_timeout_ns(5000000); /* 5ms */
+    g_ns_done = 1;
+}
+
+static int test_schedule_timeout_ns_basic(void)
+{
+    thread_t *helper;
+
+    time_reset_ns();
+
+    g_ns_done = 0;
+    g_ns_ret = 0;
+
+    helper = thread_create_run(1024, TEST_PRIO, ns_waiter_entry, NULL);
+    TEST_ASSERT(helper != NULL, "ns waiter thread creation");
+
+    while (!g_ns_done)
+    {
+        thread_schedule();
+    }
+
+    TEST_ASSERT(g_ns_ret == 0,
+                "schedule_timeout_ns should return 0 on timeout");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
 static test_case_t wait_tests[] = {
-    {"schedule_timeout_basic",          test_schedule_timeout_basic},
-    {"schedule_timeout_infinite_wake",  test_schedule_timeout_infinite_wake},
-    {"schedule_timeout_early_wake",     test_schedule_timeout_early_wake},
-    {"wake_up_single",                  test_wake_up_single},
-    {"wake_up_all",                     test_wake_up_all},
-    {"wake_up_empty",                   test_wake_up_empty},
-    {"wait_event_timeout_immediate",    test_wait_event_timeout_immediate},
-    {"wait_event_timeout_expires",      test_wait_event_timeout_expires},
-    {"wait_event_timeout_woken",        test_wait_event_timeout_woken},
-    {"wait_event_infinite",             test_wait_event_infinite},
-    {"schedule_timeout_multiple",       test_schedule_timeout_multiple},
-    {"timeout_wq_cleanup",              test_timeout_wq_cleanup},
-    {"signal_wakeup_basic",             test_signal_wakeup_basic},
-    {"force_wakeup_basic",              test_force_wakeup_basic},
-    {"wait_event_timeout_interrupt",    test_wait_event_timeout_interrupt},
+    {"schedule_timeout_basic", test_schedule_timeout_basic},
+    {"schedule_timeout_infinite_wake", test_schedule_timeout_infinite_wake},
+    {"schedule_timeout_early_wake", test_schedule_timeout_early_wake},
+    {"wake_up_single", test_wake_up_single},
+    {"wake_up_all", test_wake_up_all},
+    {"wake_up_empty", test_wake_up_empty},
+    {"wait_event_timeout_immediate", test_wait_event_timeout_immediate},
+    {"wait_event_timeout_expires", test_wait_event_timeout_expires},
+    {"wait_event_timeout_woken", test_wait_event_timeout_woken},
+    {"wait_event_infinite", test_wait_event_infinite},
+    {"schedule_timeout_multiple", test_schedule_timeout_multiple},
+    {"timeout_wq_cleanup", test_timeout_wq_cleanup},
+    {"signal_wakeup_basic", test_signal_wakeup_basic},
+    {"force_wakeup_basic", test_force_wakeup_basic},
+    {"wait_event_timeout_interrupt", test_wait_event_timeout_interrupt},
+    {"schedule_timeout_ns_basic", test_schedule_timeout_ns_basic},
 };
 
 test_suite_t wait_test_suite = {
-    .name  = "wait",
+    .name = "wait",
     .tests = wait_tests,
     .count = ARRARY_LEN(wait_tests),
 };

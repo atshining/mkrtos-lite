@@ -299,10 +299,9 @@ int schedule_work_from_isr(workqueue_t *wq, work_item_t *work)
  * ================================================================ */
 
 static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
-                                       umword_t delay_ticks)
+                                       uint64_t delay_ns)
 {
     mword_t status;
-    uint64_t delay_ns;
     int ret = 0;
 
     status = cpulock_lock();
@@ -324,12 +323,6 @@ static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
     slist_add(&wq->delayed_list, &work->node);
     wq->submit_seq++;
 
-    /*
-     * 将系统 tick 转换为纳秒后启动单次定时器。
-     * 实际精度受限于 SysTick 周期（CONFIG_SYS_SCHE_HZ）。
-     * delay_ticks=0 时定时器在下一个 SysTick 中触发。
-     */
-    delay_ns = time_ticks_to_ns(delay_ticks);
     timer_start(&work->delay_timer, delay_ns);
 
 out:
@@ -339,13 +332,24 @@ out:
 
 int schedule_delayed_work(workqueue_t *wq, work_item_t *work, umword_t delay_ticks)
 {
-    return schedule_delayed_work_inner(wq, work, delay_ticks);
+    return schedule_delayed_work_inner(wq, work, time_ticks_to_ns(delay_ticks));
+}
+
+int schedule_delayed_work_ns(workqueue_t *wq, work_item_t *work, uint64_t delay_ns)
+{
+    return schedule_delayed_work_inner(wq, work, delay_ns);
 }
 
 int schedule_delayed_work_from_isr(workqueue_t *wq, work_item_t *work,
                                    umword_t delay_ticks)
 {
-    return schedule_delayed_work_inner(wq, work, delay_ticks);
+    return schedule_delayed_work_inner(wq, work, time_ticks_to_ns(delay_ticks));
+}
+
+int schedule_delayed_work_from_isr_ns(workqueue_t *wq, work_item_t *work,
+                                      uint64_t delay_ns)
+{
+    return schedule_delayed_work_inner(wq, work, delay_ns);
 }
 
 /* ================================================================

@@ -106,13 +106,22 @@ void mq_deinit(message_queue_t *mq);
 int mq_send(message_queue_t *mq, const void *data, size_t size);
 
 /**
- * @brief 发送消息，带超时
+ * @brief 发送消息，带超时（毫秒）
  *
  * @param timeout_ms 超时时间（毫秒），0 = 永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EMSGSIZE 数据超限，-EIDRM 队列已销毁
  */
 int mq_send_timeout(message_queue_t *mq, const void *data, size_t size,
                     umword_t timeout_ms);
+
+/**
+ * @brief 发送消息，带纳秒超时
+ *
+ * @param timeout_ns 超时时间（纳秒），0 = 永久等待
+ * @return 0 成功，-ETIMEDOUT 超时，-EMSGSIZE 数据超限，-EIDRM 队列已销毁
+ */
+int mq_send_timeout_ns(message_queue_t *mq, const void *data, size_t size,
+                       uint64_t timeout_ns);
 
 /**
  * @brief 尝试发送消息（非阻塞）
@@ -142,13 +151,22 @@ int mq_send_from_isr(message_queue_t *mq, const void *data, size_t size);
 ssize_t mq_recv(message_queue_t *mq, void *buf, size_t buf_size);
 
 /**
- * @brief 接收消息，带超时
+ * @brief 接收消息，带超时（毫秒）
  *
  * @param timeout_ms 超时时间（毫秒），0 = 永久等待
  * @return >0 接收到的数据字节数，-ETIMEDOUT 超时，-EIDRM 队列已销毁
  */
 ssize_t mq_recv_timeout(message_queue_t *mq, void *buf, size_t buf_size,
                         umword_t timeout_ms);
+
+/**
+ * @brief 接收消息，带纳秒超时
+ *
+ * @param timeout_ns 超时时间（纳秒），0 = 永久等待
+ * @return >0 接收到的数据字节数，-ETIMEDOUT 超时，-EIDRM 队列已销毁
+ */
+ssize_t mq_recv_timeout_ns(message_queue_t *mq, void *buf, size_t buf_size,
+                           uint64_t timeout_ns);
 
 /**
  * @brief 查询当前消息数

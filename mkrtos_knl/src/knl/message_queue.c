@@ -274,7 +274,7 @@ void mq_destroy(message_queue_t *mq)
  * @return 0 成功，-ETIMEDOUT 超时，-EMSGSIZE 超限，-EIDRM 已销毁
  */
 static int mq_send_inner(message_queue_t *mq, const void *data, size_t size,
-                         umword_t timeout_ms)
+                         uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
     mword_t status;
@@ -308,8 +308,7 @@ static int mq_send_inner(message_queue_t *mq, const void *data, size_t size,
     wait_add_waiter_prio(&mq->send_wait, cur);
 
     {
-        umword_t ticks = time_ms_to_ticks(timeout_ms);
-        mword_t __ret = schedule_timeout(ticks);
+        int64_t __ret = schedule_timeout_ns(timeout_ns);
 
         if (__ret < 0)
         {
@@ -376,7 +375,13 @@ int mq_send(message_queue_t *mq, const void *data, size_t size)
 int mq_send_timeout(message_queue_t *mq, const void *data, size_t size,
                     umword_t timeout_ms)
 {
-    return mq_send_inner(mq, data, size, timeout_ms);
+    return mq_send_inner(mq, data, size, MS_TO_NS(timeout_ms));
+}
+
+int mq_send_timeout_ns(message_queue_t *mq, const void *data, size_t size,
+                       uint64_t timeout_ns)
+{
+    return mq_send_inner(mq, data, size, timeout_ns);
 }
 
 /**
@@ -464,7 +469,7 @@ int mq_send_from_isr(message_queue_t *mq, const void *data, size_t size)
  * @brief 接收消息的内部实现
  */
 static ssize_t mq_recv_inner(message_queue_t *mq, void *buf, size_t buf_size,
-                             umword_t timeout_ms)
+                             uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
     mword_t status;
@@ -492,8 +497,7 @@ static ssize_t mq_recv_inner(message_queue_t *mq, void *buf, size_t buf_size,
     wait_add_waiter_prio(&mq->recv_wait, cur);
 
     {
-        umword_t ticks = time_ms_to_ticks(timeout_ms);
-        mword_t __ret = schedule_timeout(ticks);
+        int64_t __ret = schedule_timeout_ns(timeout_ns);
 
         if (__ret < 0)
         {
@@ -571,7 +575,13 @@ ssize_t mq_recv(message_queue_t *mq, void *buf, size_t buf_size)
 ssize_t mq_recv_timeout(message_queue_t *mq, void *buf, size_t buf_size,
                         umword_t timeout_ms)
 {
-    return mq_recv_inner(mq, buf, buf_size, timeout_ms);
+    return mq_recv_inner(mq, buf, buf_size, MS_TO_NS(timeout_ms));
+}
+
+ssize_t mq_recv_timeout_ns(message_queue_t *mq, void *buf, size_t buf_size,
+                           uint64_t timeout_ns)
+{
+    return mq_recv_inner(mq, buf, buf_size, timeout_ns);
 }
 
 /* ================================================================

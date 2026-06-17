@@ -20,6 +20,7 @@
 #include <thread.h>
 #include <cpulock.h>
 #include <err.h>
+#include <arch.h>
 
 /**
  * @brief 通用等待队列 (FIFO)
@@ -44,15 +45,29 @@ static inline void wait_queue_init(wait_queue_t *wq)
  * @brief 阻塞当前线程，最多 @p ticks 个系统 tick
  *
  * @param ticks 等待的 tick 数。0 = 永久等待
- * @return >0  被外部事件提前唤醒时的剩余 tick 数
+ * @return >0  被外部事件提前唤醒（值无意义）
  * @return 0   超时到期
  * @return -EINTR     被 thread_signal_wakeup 信号唤醒
  * @return -ECANCELED 被 thread_force_wakeup 强制唤醒
  *
- * @note 必须在线程上下文调用，内部持有 cpulock。
- *       调用者若已持有 cpulock 也不影响（嵌套 cli 安全）。
+ * @note 内部调用 schedule_timeout_ns，精度受 ticks 粒度限制。
+ *       需要纳秒精度请使用 schedule_timeout_ns。
  */
 mword_t schedule_timeout(umword_t ticks);
+
+/**
+ * @brief 阻塞当前线程，最多 @p timeout_ns 纳秒
+ *
+ * @param timeout_ns 等待的纳秒数。0 = 永久等待
+ * @return >0  被外部事件提前唤醒时的剩余纳秒数
+ * @return 0   超时到期
+ * @return -EINTR     被 thread_signal_wakeup 信号唤醒
+ * @return -ECANCELED 被 thread_force_wakeup 强制唤醒
+ *
+ * @note 基于高精度 timer_t，精度为纳秒级。timeout_ns=0 表示永久等待。
+ *       必须在线程上下文调用，内部持有 cpulock。
+ */
+int64_t schedule_timeout_ns(uint64_t timeout_ns);
 
 /**
  * @brief 唤醒等待队列中的第一个等待者 (FIFO)
@@ -79,7 +94,7 @@ bool_t wake_up(wait_queue_t *wq);
 bool_t wake_up_all(wait_queue_t *wq);
 
 /**
- * @brief 内部辅助：将当前线程加入等待队列并阻塞
+ * @brief 内部辅助：将当前线程加入等待队列并阻塞（tick 版本）
  *
  * @param wq            等待队列
  * @param timeout_ticks 超时 tick 数，0 = 无超时
@@ -88,7 +103,16 @@ bool_t wake_up_all(wait_queue_t *wq);
 mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
 
 /**
- * @brief 等待条件为真，带超时
+ * @brief 内部辅助：将当前线程加入等待队列并阻塞（纳秒版本）
+ *
+ * @param wq          等待队列
+ * @param timeout_ns  超时纳秒数，0 = 无超时
+ * @return 同 schedule_timeout_ns
+ */
+int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns);
+
+/**
+ * @brief 等待条件为真，带超时（tick 版本）
  *
  * 用法:
  *   mword_t ret = wait_event_timeout(&wq, data_ready, 100);
@@ -98,7 +122,7 @@ mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
  * @param wq            要等待的队列
  * @param condition     可反复求值的布尔表达式
  * @param timeout_ticks 最大等待 tick 数
- * @return              >0 条件为真（剩余 tick 数），0 超时，<0 异常唤醒
+ * @return              >0 条件为真，0 超时，<0 异常唤醒
  */
 #define wait_event_timeout(wq, condition, timeout_ticks)         \
     ({                                                           \
@@ -106,6 +130,36 @@ mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
         while (!(condition) && __ret > 0)                        \
             __ret = __wait_event_sleep(wq, (umword_t)__ret);     \
         __ret;                                                   \
+    })
+
+/**
+ * @brief 等待条件为真，带纳秒超时
+ *
+ * 基于高精度 timer_t，超时精度为纳秒级。
+ *
+ * 用法:
+ *   mword_t ret = wait_event_timeout_ns(&wq, data_ready, 500000);
+ *   if (ret == 0) { ... 超时处理 ... }
+ *   if (ret < 0) { ... 异常唤醒 ... }
+ *
+ * @param wq          要等待的队列
+ * @param condition   可反复求值的布尔表达式
+ * @param timeout_ns  最大等待纳秒数，0 = 无限等待
+ * @return            >0 条件为真，0 超时，<0 异常唤醒
+ */
+#define wait_event_timeout_ns(wq, condition, timeout_ns)                 \
+    ({                                                                   \
+        int64_t __ret = 0;                                               \
+        uint64_t __deadline = time_now_ns() + (uint64_t)(timeout_ns);    \
+        while (!(condition)) {                                           \
+            uint64_t __now = time_now_ns();                              \
+            uint64_t __rem = (__deadline > __now)                        \
+                             ? (__deadline - __now) : 0;                 \
+            if (__rem == 0) { __ret = 0; break; }                        \
+            __ret = __wait_event_sleep_ns(wq, __rem);                    \
+            if (__ret <= 0) break;                                       \
+        }                                                                \
+        __ret;                                                           \
     })
 
 /**

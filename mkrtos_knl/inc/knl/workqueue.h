@@ -207,20 +207,24 @@ void workqueue_deinit(workqueue_t *wq);
 int schedule_work(workqueue_t *wq, work_item_t *work);
 
 /**
- * @brief 提交延迟工作项（线程上下文）
- *
- * 启动内部定时器，到期后在 SysTick ISR 中将工作移入 pending_list。
- * 实际工作函数仍在 worker 线程上下文中执行。
+ * @brief 提交延迟工作项（线程上下文，tick 延迟）
  *
  * @param wq          目标工作队列
- * @param work        已初始化的工作项（状态必须为 WORK_STATE_IDLE）
- * @param delay_ticks 延迟的系统 tick 数。使用 time_ms_to_ticks() 从毫秒转换。
- *                    实际精度取决于 CONFIG_SYS_SCHE_HZ。
+ * @param work        已初始化的工作项
+ * @param delay_ticks 延迟的系统 tick 数
  * @return 0 成功，-EBUSY 工作已被提交，-EIDRM 工作队列已销毁
- *
- * @note timer_t 使用纳秒精度，但实际唤醒粒度受限于 SysTick 周期。
  */
 int schedule_delayed_work(workqueue_t *wq, work_item_t *work, umword_t delay_ticks);
+
+/**
+ * @brief 提交延迟工作项（线程上下文，纳秒延迟）
+ *
+ * @param wq        目标工作队列
+ * @param work      已初始化的工作项
+ * @param delay_ns  延迟的纳秒数
+ * @return 0 成功，-EBUSY 工作已被提交，-EIDRM 工作队列已销毁
+ */
+int schedule_delayed_work_ns(workqueue_t *wq, work_item_t *work, uint64_t delay_ns);
 
 /* ================================================================
  * 提交工作（ISR 上下文）
@@ -239,10 +243,7 @@ int schedule_delayed_work(workqueue_t *wq, work_item_t *work, umword_t delay_tic
 int schedule_work_from_isr(workqueue_t *wq, work_item_t *work);
 
 /**
- * @brief 提交延迟工作项（ISR 上下文）
- *
- * 与 schedule_delayed_work 功能相同，延迟工作本身不触发
- * 上下文切换（仅启动定时器），天然 ISR 安全。
+ * @brief 提交延迟工作项（ISR 上下文，tick 延迟）
  *
  * @param wq          目标工作队列
  * @param work        已初始化的工作项
@@ -250,6 +251,16 @@ int schedule_work_from_isr(workqueue_t *wq, work_item_t *work);
  * @return 0 成功，-EBUSY 工作已被提交，-EIDRM 工作队列已销毁
  */
 int schedule_delayed_work_from_isr(workqueue_t *wq, work_item_t *work, umword_t delay_ticks);
+
+/**
+ * @brief 提交延迟工作项（ISR 上下文，纳秒延迟）
+ *
+ * @param wq        目标工作队列
+ * @param work      已初始化的工作项
+ * @param delay_ns  延迟的纳秒数
+ * @return 0 成功，-EBUSY 工作已被提交，-EIDRM 工作队列已销毁
+ */
+int schedule_delayed_work_from_isr_ns(workqueue_t *wq, work_item_t *work, uint64_t delay_ns);
 
 /* ================================================================
  * 取消 / 等待

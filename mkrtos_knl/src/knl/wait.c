@@ -17,6 +17,7 @@
 #include <arch.h>
 #include <util.h>
 #include <err.h>
+#include <time.h>
 #include <asm/thread_arch.h>
 
 /* ================================================================
@@ -85,26 +86,30 @@ static bool_t timeout_wake_cb(timer_t *tmr, void *arg)
 }
 
 /* ================================================================
- * schedule_timeout — 阻塞当前线程
+ * schedule_timeout_ns — 阻塞当前线程（纳秒精度）
+ *
+ * 核心实现。基于高精度 timer_t，timeout_ns=0 表示永久等待。
+ * 返回:
+ *   >0        剩余纳秒数（正常唤醒）
+ *    0        超时到期
+ *   -EINTR    被 thread_signal_wakeup 信号唤醒
+ *   -ECANCELED 被 thread_force_wakeup 强制唤醒
  * ================================================================ */
 
-mword_t schedule_timeout(umword_t ticks)
+int64_t schedule_timeout_ns(uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
-    umword_t start;
+    uint64_t start_ns;
     mword_t status;
 
     status = cpulock_lock();
-    start = sys_tick_cnt_get();
+    start_ns = time_now_ns();
 
     thread_set_state(cur, THREAD_SUSPEND);
     scheduler_del(&cur->sche);
 
-    if (ticks > 0)
+    if (timeout_ns > 0)
     {
-        uint64_t timeout_ns = (uint64_t)ticks *
-                              (1000000000ULL / CONFIG_SYS_SCHE_HZ);
-
         cur->sleep_timer.callback = timeout_wake_cb;
         cur->sleep_timer.arg = NULL;
         timer_start(&cur->sleep_timer, timeout_ns);
@@ -114,7 +119,7 @@ mword_t schedule_timeout(umword_t ticks)
 
     /* ----- 被唤醒 ----- */
 
-    if (ticks > 0)
+    if (timeout_ns > 0)
     {
         timer_stop(&cur->sleep_timer);
     }
@@ -138,19 +143,43 @@ mword_t schedule_timeout(umword_t ticks)
         }
     }
 
-    /* 正常唤醒 */
-    if (ticks > 0)
+    /* 计算剩余纳秒 */
+    if (timeout_ns > 0)
     {
-        umword_t now = sys_tick_cnt_get();
-        umword_t elapsed = now - start;
-        umword_t remaining = (elapsed >= ticks) ? 0 : (ticks - elapsed);
+        uint64_t now_ns = time_now_ns();
+        uint64_t elapsed_ns = now_ns - start_ns;
 
+        if (elapsed_ns >= timeout_ns)
+        {
+            cpulock_set(status);
+            return 0;  /* 超时 */
+        }
+
+        uint64_t remaining_ns = timeout_ns - elapsed_ns;
         cpulock_set(status);
-        return (mword_t)remaining;
+        return (int64_t)remaining_ns;
     }
 
     cpulock_set(status);
-    return 1;
+    return 1;  /* 永久等待被正常唤醒 */
+}
+
+/* ================================================================
+ * schedule_timeout — 基于 schedule_timeout_ns 的 tick 兼容包装
+ * ================================================================ */
+
+mword_t schedule_timeout(umword_t ticks)
+{
+    if (ticks == 0)
+        return (mword_t)schedule_timeout_ns(0);  /* 永久等待，透传 sentinel */
+
+    uint64_t timeout_ns = time_ticks_to_ns(ticks);
+    int64_t remaining_ns = schedule_timeout_ns(timeout_ns);
+
+    if (remaining_ns <= 0)
+        return (mword_t)remaining_ns;
+
+    return (mword_t)time_ns_to_ticks((uint64_t)remaining_ns);
 }
 
 /* ================================================================
@@ -215,13 +244,13 @@ bool_t wake_up_all(wait_queue_t *wq)
 }
 
 /* ================================================================
- * __wait_event_sleep — wait_event_timeout 的内部实现
+ * __wait_event_sleep_ns — wait_event_timeout_ns 的内部实现（纳秒版）
  * ================================================================ */
 
-mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
+int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
-    mword_t remaining;
+    int64_t remaining;
     mword_t status;
 
     status = cpulock_lock();
@@ -229,7 +258,7 @@ mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
     cur->blocking_wq = wq;
     slist_add_append(&wq->wait_list, &cur->wait_node);
 
-    remaining = schedule_timeout(timeout_ticks);
+    remaining = schedule_timeout_ns(timeout_ns);
 
     if (remaining < 0)
     {
@@ -252,6 +281,27 @@ mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
     cpulock_set(status);
 
     return remaining;
+}
+
+/* ================================================================
+ * __wait_event_sleep — 将当前线程加入等待队列并阻塞（tick 版）
+ *
+ * 独立实现而非包装 __wait_event_sleep_ns，因为调用方
+ * （wait_event_timeout 宏）期望返回值是剩余 tick 数。
+ * ================================================================ */
+
+mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
+{
+    uint64_t timeout_ns = (timeout_ticks == 0) ? 0 : time_ticks_to_ns(timeout_ticks);
+    int64_t remaining_ns = __wait_event_sleep_ns(wq, timeout_ns);
+
+    if (remaining_ns <= 0)
+        return (mword_t)remaining_ns;
+
+    if (timeout_ticks == 0)
+        return 1;  /* 永久等待被正常唤醒 */
+
+    return (mword_t)time_ns_to_ticks((uint64_t)remaining_ns);
 }
 
 /* ================================================================

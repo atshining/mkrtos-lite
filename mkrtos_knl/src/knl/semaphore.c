@@ -61,10 +61,10 @@ semaphore_t *sem_create(int initial_count, int max_count)
  * @brief P 操作的内部实现
  *
  * @param sem        信号量
- * @param timeout_ms 超时毫秒数，0 = 永久等待
+ * @param timeout_ns 超时纳秒数，0 = 永久等待
  * @return 0 成功，-ETIMEDOUT 超时
  */
-static int sem_wait_inner(semaphore_t *sem, umword_t timeout_ms)
+static int sem_wait_inner(semaphore_t *sem, uint64_t timeout_ns)
 {
     thread_t *cur = thread_get_current();
     mword_t status;
@@ -83,8 +83,7 @@ static int sem_wait_inner(semaphore_t *sem, umword_t timeout_ms)
     wait_add_waiter_prio(&sem->wait_list, cur);
 
     {
-        umword_t ticks = time_ms_to_ticks(timeout_ms);
-        mword_t __ret = schedule_timeout(ticks);
+        int64_t __ret = schedule_timeout_ns(timeout_ns);
 
         /* 异常唤醒：从等待队列移除，直接返回错误 */
         if (__ret < 0)
@@ -146,11 +145,19 @@ int sem_wait(semaphore_t *sem)
 }
 
 /**
- * @brief P 操作 — 等待信号量，带超时
+ * @brief P 操作 — 等待信号量，带毫秒超时
  */
 int sem_wait_timeout(semaphore_t *sem, umword_t timeout_ms)
 {
-    return sem_wait_inner(sem, timeout_ms);
+    return sem_wait_inner(sem, MS_TO_NS(timeout_ms));
+}
+
+/**
+ * @brief P 操作 — 等待信号量，带纳秒超时
+ */
+int sem_wait_timeout_ns(semaphore_t *sem, uint64_t timeout_ns)
+{
+    return sem_wait_inner(sem, timeout_ns);
 }
 
 /**

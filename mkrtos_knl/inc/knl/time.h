@@ -46,3 +46,13 @@ static inline uint64_t time_ticks_to_ns(umword_t ticks)
     return (uint64_t)ticks * (1000000000ULL / CONFIG_SYS_SCHE_HZ);
 }
 
+/**
+ * @brief 毫秒转纳秒
+ */
+#define MS_TO_NS(ms)  ((uint64_t)(ms) * 1000000ULL)
+
+/**
+ * @brief 纳秒转毫秒（向下取整）
+ */
+#define NS_TO_MS(ns)  ((ns) / 1000000ULL)
+

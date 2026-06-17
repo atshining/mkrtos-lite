@@ -48,12 +48,20 @@ mutex_t *mutex_create(void);
 int mutex_lock(mutex_t *mutex);
 
 /**
- * @brief 带超时的锁定互斥锁
+ * @brief 带超时的锁定互斥锁（毫秒）
  *
  * @param timeout_ms 超时时间 (毫秒)，0 表示永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
 int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms);
+
+/**
+ * @brief 带超时的锁定互斥锁（纳秒）
+ *
+ * @param timeout_ns 超时时间 (纳秒)，0 表示永久等待
+ * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
+ */
+int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns);
 
 /**
  * @brief 尝试锁定互斥锁 (非阻塞)

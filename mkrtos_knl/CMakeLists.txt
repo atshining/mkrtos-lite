@@ -48,6 +48,7 @@ target_link_libraries(
     fs
     shell
     test_knl
+    ${GCC_LIB_PATH}/libgcc.a
     --no-whole-archive
 )
 add_dependencies(mkrtos.elf arch)
