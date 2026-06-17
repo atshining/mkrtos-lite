@@ -12,7 +12,7 @@
 
 #include <types.h>
 #include <slist.h>
-#include <spinlock.h>
+#include <mutex.h>
 #include <ref.h>
 #include <fcntl.h>
 
@@ -89,7 +89,7 @@ typedef struct vfs_node
     const vfs_fs_ops_t *ops;    /* 所属文件系统操作 */
     void *fs_priv;              /* 文件系统挂载私有数据 */
     ref_counter_t ref;          /* 引用计数 */
-    spinlock_t lock;            /* 节点锁 */
+    mutex_t lock;               /* 节点锁 */
 } vfs_node_t;
 
 /* ================================================================
@@ -103,7 +103,7 @@ typedef struct vfs_file
     off_t pos;                  /* 当前读写位置 */
     void *priv;                 /* 文件系统私有数据 */
     ref_counter_t ref;          /* 引用计数 */
-    spinlock_t lock;            /* 文件锁 (轻量级，仅保护 pos 等字段) */
+    mutex_t lock;               /* 文件锁 (轻量级，仅保护 pos 等字段) */
 } vfs_file_t;
 
 /* ================================================================
@@ -170,7 +170,7 @@ struct stat
 typedef struct vfs_fdtable
 {
     vfs_file_t *fds[VFS_FD_MAX]; /* fd -> 文件对象映射 */
-    spinlock_t lock;             /* 并发保护 */
+    mutex_t lock;                /* 并发保护 */
 } vfs_fdtable_t;
 
 /* ================================================================

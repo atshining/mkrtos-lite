@@ -85,5 +85,6 @@ static inline void kobject_unlock(kobject_t *kobj, mword_t status)
 
 
 void kobject_list_init(void);
+void kobject_list_add_unlock(kobject_t *kobj);
 void kobject_list_add(kobject_t *kobj);
 void kobject_list_remove(kobject_t *kobj);

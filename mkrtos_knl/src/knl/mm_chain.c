@@ -9,13 +9,14 @@
  *
  */
 #include <mm_chain.h>
+#include <mutex.h>
 #include <thread.h>
 #include <string.h>
 #include <task.h>
 
 void mem_init(mem_t *_this)
 {
-    spinlock_init(&_this->lock);
+    mutex_init(&_this->lock);
     _this->heap_start = NULL;
     _this->heap_end = NULL;
     _this->l_heap = NULL;
@@ -85,18 +86,18 @@ void mem_free(mem_t *_this, void *mem)
     {
         return;
     }
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     m_mem = (struct mem_heap *)((ptr_t)mem - MEM_HEAP_STRUCT_SIZE);
     assert(m_mem->magic == MAGIC_NUM);
     if (!m_mem->used)
     {
-        spinlock_set(&_this->lock, status);
+        mutex_unlock(&_this->lock);
         return;
     }
     m_mem->used = 0;
     m_mem->name[0] = '\0';
     mem_merge(_this, m_mem);
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 }
 /**
  * @brief 划分内存
@@ -109,12 +110,12 @@ void *mem_split(mem_t *_this, void *mem, uint32_t size)
     {
         return NULL;
     }
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     t_mem = (struct mem_heap *)((ptr_t)mem - MEM_HEAP_STRUCT_SIZE);
     if (t_mem->used == 0 || t_mem->size < MEM_HEAP_STRUCT_SIZE ||
         t_mem->size < size || size < MEM_HEAP_STRUCT_SIZE)
     {
-        spinlock_set(&_this->lock, status);
+        mutex_unlock(&_this->lock);
         return NULL;
     }
 
@@ -132,7 +133,7 @@ void *mem_split(mem_t *_this, void *mem, uint32_t size)
     t_mem->size = size - MEM_HEAP_STRUCT_SIZE;
 
     memcpy(t_mem->name, task_get_current_name(), MEM_HEAP_NAME);
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
     // mem_trace(_this);
 
     return (void *)((ptr_t)r_mem + MEM_HEAP_STRUCT_SIZE);
@@ -220,7 +221,7 @@ void mem_free_align(mem_t *_this, void *f_mem)
 {
     struct mem_heap *mem;
 
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MAGIC_NUM);
@@ -229,7 +230,7 @@ void mem_free_align(mem_t *_this, void *f_mem)
             break;
         }
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 
     if (mem == _this->heap_end)
     {
@@ -249,7 +250,7 @@ void *mem_alloc(mem_t *_this, uint32_t size)
 
     struct mem_heap *mem;
     size = ALIGN(size, 4);
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     for (mem = _this->l_heap; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MAGIC_NUM);
@@ -275,7 +276,7 @@ void *mem_alloc(mem_t *_this, uint32_t size)
                 _this->l_heap = mem_temp; /* 下次分配从剩余空闲块开始 */
 
                 memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
-                spinlock_set(&_this->lock, status);
+                mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }
             else
@@ -283,12 +284,12 @@ void *mem_alloc(mem_t *_this, uint32_t size)
                 mem->used = 1;
                 _this->l_heap = mem->next; /* 下次分配从下一个块开始 */
                 memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
-                spinlock_set(&_this->lock, status);
+                mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }
         }
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 
     return NULL;
 }
@@ -309,7 +310,7 @@ int mem_heap_add(mem_t *_this, void *mem, uint32_t size)
 
     ((struct mem_heap *)mem)->name[0] = '\0';
     ((struct mem_heap *)mem)->used = 0;
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     if (!_this->heap_start)
     {
         _this->heap_start = mem;
@@ -340,7 +341,7 @@ int mem_heap_add(mem_t *_this, void *mem, uint32_t size)
         _this->heap_start = mem;
         _this->l_heap = _this->heap_start;
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 
     return 0;
 }
@@ -349,7 +350,7 @@ size_t mem_get_free_size(mem_t *_this)
     size_t size = 0;
     struct mem_heap *mem;
 
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MAGIC_NUM);
@@ -358,7 +359,7 @@ size_t mem_get_free_size(mem_t *_this)
             size += mem->size;
         }
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 
     return size;
 }
@@ -383,26 +384,26 @@ struct mem_heap *mem_get_free(mem_t *_this, struct mem_heap *next,
         mem = next;
     }
 
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     for (; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MAGIC_NUM);
         if (hope_size > 0 && !mem->used && mem->size >= (umword_t)hope_size)
         {
             *ret_addr = (ptr_t)mem + MEM_HEAP_STRUCT_SIZE;
-            spinlock_set(&_this->lock, status);
+            mutex_unlock(&_this->lock);
 
             return mem;
         }
         else if (hope_size < 0 && !mem->used)
         {
             *ret_addr = (ptr_t)mem + MEM_HEAP_STRUCT_SIZE;
-            spinlock_set(&_this->lock, status);
+            mutex_unlock(&_this->lock);
 
             return mem;
         }
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
 
     return NULL;
 }
@@ -423,7 +424,7 @@ struct mem_heap *mem_get_free_next(mem_t *_this, struct mem_heap *next,
         mem = next;
     }
 
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
     for (; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MAGIC_NUM);
@@ -454,7 +455,7 @@ struct mem_heap *mem_get_free_next(mem_t *_this, struct mem_heap *next,
         }
     }
 
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
     return result;
 }
 
@@ -466,7 +467,7 @@ void mem_trace(mem_t *_this)
     printk("start heap:0x%x.\n", _this->heap_start);
     printk("l heap:0x%x.\n", _this->l_heap);
     printk("end heap:0x%x.\n", _this->heap_end);
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
 
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
@@ -474,7 +475,7 @@ void mem_trace(mem_t *_this)
         printk("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
         total += mem->size + MEM_HEAP_STRUCT_SIZE;
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
     printk("mem total size:%d.\n", total);
     printk("================\n");
 }
@@ -489,7 +490,7 @@ void mem_info(mem_t *_this, size_t *total, size_t *free)
     printk("start heap:0x%x.\n", _this->heap_start);
     printk("l heap:0x%x.\n", _this->l_heap);
     printk("end heap:0x%x.\n", _this->heap_end);
-    umword_t status = spinlock_lock(&_this->lock);
+    mutex_lock(&_this->lock);
 
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
@@ -500,7 +501,7 @@ void mem_info(mem_t *_this, size_t *total, size_t *free)
             free_ += mem->size;
         }
     }
-    spinlock_set(&_this->lock, status);
+    mutex_unlock(&_this->lock);
     printk("================\n");
     *total = total_;
     *free = free_;

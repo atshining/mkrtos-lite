@@ -40,7 +40,7 @@ static void thread_release(kobject_t *kobj)
     }
     kmem_free_align(th);
 }
-void thread_init(thread_t *th)
+static void thread_init_inner(thread_t *th)
 {
     kobject_init(&th->kobj, THREAD_KOBJ_TYPE);
     sched_init(&th->sche);
@@ -54,6 +54,17 @@ void thread_init(thread_t *th)
     th->blocking_wq = NULL;
     timer_init(&th->sleep_timer, NULL, NULL);
 }
+int thread_init(thread_t *th, int prio, int is_lock)
+{
+    thread_init_inner(th);
+    thread_set_prio(th, prio);
+    if (is_lock) {
+        kobject_list_add(&th->kobj);
+    } else {
+        kobject_list_add_unlock(&th->kobj);
+    }
+    return 0;
+}
 thread_t *thread_create_without_stack(int prio)
 {
     /* 必须 8 字节对齐：PendSV 中用 LDRD 加载 sp_info_t 要求 8 字节对齐 */
@@ -63,10 +74,7 @@ thread_t *thread_create_without_stack(int prio)
         printk("thread_create failed\n");
         return NULL;
     }
-    th->status = THREAD_IDLE;
-    thread_init(th);
-    thread_set_prio(th, prio);
-    kobject_list_add(&th->kobj);
+    thread_init(th, prio, TRUE);
     return th;
 }
 /* 编译时校验 LDRD 对齐前提 */
@@ -140,7 +148,7 @@ void thread_schedule(void)
     status = cpulock_lock();
     if (scheduler_next())
     {
-         thread_sche_arch_direct();
+        thread_sche_arch_direct();
     }
     cpulock_set(status);
 }
@@ -151,7 +159,7 @@ void thread_schedule_defer(void)
     status = cpulock_lock();
     if (scheduler_next())
     {
-         thread_sche_arch();
+        thread_sche_arch();
     }
     cpulock_set(status);
 }
@@ -314,7 +322,8 @@ bool_t thread_timeout_check(void)
  */
 umword_t thread_timeout_next_tick(void)
 {
-    if (slist_is_empty(&timeout_list)) {
+    if (slist_is_empty(&timeout_list))
+    {
         return 0;
     }
     thread_t *first = container_of(slist_first(&timeout_list),

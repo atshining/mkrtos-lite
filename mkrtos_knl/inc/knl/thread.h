@@ -51,13 +51,13 @@ typedef struct thread
     void *usp_bottom; //!< 用户栈低
     size_t usp_size;  //!< 用户栈大小
 
-    slist_head_t timeout_node;    //!< 全局超时链表节点
-    umword_t wakeup_tick;         //!< 唤醒tick (0 = 无超时)
-    slist_head_t wait_node;       //!< 同步对象等待链表节点
-    int original_prio;            //!< 优先级继承前的原始优先级
-    struct wait_queue *blocking_wq;    //!< 当前阻塞的等待队列 (NULL = 未阻塞)
-    timer_t sleep_timer;               //!< 用于 schedule_timeout 的高精度定时器
-    umword_t magic;               //!< maigc
+    slist_head_t timeout_node;      //!< 全局超时链表节点
+    umword_t wakeup_tick;           //!< 唤醒tick (0 = 无超时)
+    slist_head_t wait_node;         //!< 同步对象等待链表节点
+    int original_prio;              //!< 优先级继承前的原始优先级
+    struct wait_queue *blocking_wq; //!< 当前阻塞的等待队列 (NULL = 未阻塞)
+    timer_t sleep_timer;            //!< 用于 schedule_timeout 的高精度定时器
+    umword_t magic;                 //!< maigc
 } thread_t;
 
 static inline int thread_get_prio(thread_t *th)
@@ -99,6 +99,7 @@ typedef struct wait_queue wait_queue_t;
 
 thread_t *thread_get_current(void);
 
+int thread_init(thread_t *th, int prio, int is_lock);
 thread_t *thread_create_without_stack(int prio);
 thread_t *thread_create(size_t stack_size, int prio);
 void thread_run(thread_t *th);

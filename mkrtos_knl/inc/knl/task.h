@@ -2,6 +2,7 @@
 
 #include <types.h>
 #include <kobject.h>
+#include <mutex.h>
 #include <slist.h>
 #include <thread.h>
 #include <task_mem.h>
@@ -21,7 +22,7 @@ typedef struct pid_m
 {
     task_t *tks[SYS_PID_MAX];                                      //!< 进程对象指针数组
     umword_t bit_map[ROUND_UP(SYS_PID_MAX, sizeof(umword_t) * 8)]; //!< 位图，表示pid的使用情况
-    spinlock_t lock;                                               //!< 锁
+    mutex_t lock;                                                  //!< 锁
 } pid_m_t;
 
 typedef struct task
@@ -49,5 +50,5 @@ static inline task_t *task_get_current(void)
 {
     return thread_get_current()->tk;
 }
-
+int task_init(task_t *task, int is_lock);
 task_t *task_create(void);

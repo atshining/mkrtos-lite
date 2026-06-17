@@ -139,4 +139,4 @@ void arch_init(void)
     // RCC_ClocksTypeDef RCC_ClocksStatus;
     // RCC_GetClocksFreq(&RCC_ClocksStatus);
 }
-INIT_LOW_HARD(arch_init);
+// INIT_LOW_HARD(arch_init);

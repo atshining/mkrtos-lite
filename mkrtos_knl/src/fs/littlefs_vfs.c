@@ -26,7 +26,7 @@
 #include <string.h>
 #include <err.h>
 #include <kmem.h>
-#include <spinlock.h>
+#include <mutex.h>
 
 /* ================================================================
  * 默认配置 — 由 Kconfig 覆盖
@@ -89,7 +89,7 @@ typedef struct littlefs_fs_data
 
     /* 线程安全 */
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
-    spinlock_t lock;            /* 保护 lfs 和 cfg 的互斥锁 */
+    mutex_t lock;               /* 保护 lfs 和 cfg 的互斥锁 */
 #endif
 } littlefs_fs_data_t;
 
@@ -118,15 +118,13 @@ typedef struct littlefs_file_priv
 static int littlefs_lock(const struct lfs_config *c)
 {
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)c->context;
-    spinlock_lock(&fs->lock);
-    return 0;
+    return mutex_lock(&fs->lock);
 }
 
 static int littlefs_unlock(const struct lfs_config *c)
 {
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)c->context;
-    spinlock_set(&fs->lock, 0);
-    return 0;
+    return mutex_unlock(&fs->lock);
 }
 
 #endif /* CONFIG_VFS_LITTLEFS_THREADSAFE */
@@ -938,7 +936,7 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
     /* 仅在调用者未提供 lock/unlock 时设置默认回调 */
     if (!fs->cfg.lock)
     {
-        spinlock_init(&fs->lock);
+        mutex_init(&fs->lock);
         fs->cfg.lock   = littlefs_lock;
         fs->cfg.unlock = littlefs_unlock;
     }
@@ -1149,15 +1147,13 @@ static int blkdev_lfs_sync(const struct lfs_config *c)
 static int blkdev_lfs_lock(const struct lfs_config *c)
 {
     blkdev_t *dev = (blkdev_t *)c->context;
-    dev->lock_status = spinlock_lock(&dev->lock);
-    return 0;
+    return mutex_lock(&dev->lock);
 }
 
 static int blkdev_lfs_unlock(const struct lfs_config *c)
 {
     blkdev_t *dev = (blkdev_t *)c->context;
-    spinlock_set(&dev->lock, dev->lock_status);
-    return 0;
+    return mutex_unlock(&dev->lock);
 }
 
 #else /* !CONFIG_VFS_LITTLEFS_THREADSAFE */
@@ -1276,7 +1272,7 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
     cfg->lookahead_buffer = fs->lookahead_buf;
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
-    spinlock_init(&fs->lock);
+    mutex_init(&fs->lock);
     cfg->lock   = blkdev_lfs_lock;
     cfg->unlock = blkdev_lfs_unlock;
 #endif

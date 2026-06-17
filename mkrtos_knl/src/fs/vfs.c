@@ -20,8 +20,8 @@
 
 static slist_head_t vfs_type_list = SLIST_HEAD_INIT(vfs_type_list);
 static slist_head_t vfs_mount_list = SLIST_HEAD_INIT(vfs_mount_list);
-static spinlock_t vfs_type_lock;
-static spinlock_t vfs_mount_lock;
+static mutex_t vfs_type_lock;
+static mutex_t vfs_mount_lock;
 static int vfs_initialized = 0;
 
 /* ================================================================
@@ -30,14 +30,13 @@ static int vfs_initialized = 0;
 
 int vfs_register_fs_type(vfs_type_t *type)
 {
-    mword_t status;
 
     if (!type || !type->name || !type->ops)
     {
         return -EINVAL;
     }
 
-    status = spinlock_lock(&vfs_type_lock);
+    mutex_lock(&vfs_type_lock);
 
     /* 检查重名 */
     vfs_type_t *exist;
@@ -45,14 +44,14 @@ int vfs_register_fs_type(vfs_type_t *type)
     {
         if (exist->name && strcmp(exist->name, type->name) == 0)
         {
-            spinlock_set(&vfs_type_lock, status);
+            mutex_unlock(&vfs_type_lock);
             return -EEXIST;
         }
     }
 
     INIT_SLIST_HEAD(&type->node);
     slist_add_append(&vfs_type_list, &type->node);
-    spinlock_set(&vfs_type_lock, status);
+    mutex_unlock(&vfs_type_lock);
 
     return 0;
 }
@@ -60,21 +59,25 @@ int vfs_register_fs_type(vfs_type_t *type)
 vfs_type_t *vfs_find_fs_type(const char *name)
 {
     vfs_type_t *type;
+    vfs_type_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&vfs_type_lock);
     slist_foreach(type, &vfs_type_list, node)
     {
         if (type->name && strcmp(type->name, name) == 0)
         {
-            return type;
+            found = type;
+            break;
         }
     }
+    mutex_unlock(&vfs_type_lock);
 
-    return NULL;
+    return found;
 }
 
 /* ================================================================
@@ -89,7 +92,7 @@ void vfs_node_init(vfs_node_t *node, const char *name, int type)
     node->name = name;
     node->type = type;
     INIT_SLIST_HEAD(&node->node);
-    spinlock_init(&node->lock);
+    mutex_init(&node->lock);
     ref_counter_init(&node->ref);
     ref_counter_inc(&node->ref); /* 初始引用 */
 }
@@ -106,9 +109,9 @@ void vfs_node_ref_dec(vfs_node_t *node)
 {
     if (!node) return;
 
-    mword_t status = spinlock_lock(&node->lock);
+    mutex_lock(&node->lock);
     int old = ref_counter_dec(&node->ref);
-    spinlock_set(&node->lock, status);
+    mutex_unlock(&node->lock);
 
     /* 引用降为 0 则释放 */
     if (old == 1)
@@ -130,7 +133,6 @@ void vfs_node_ref_dec(vfs_node_t *node)
 
 int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
 {
-    mword_t status;
     vfs_mount_t *mount, *exist;
 
     if (!path || !fs_type || !fs_type->ops)
@@ -179,14 +181,14 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
         }
     }
 
-    status = spinlock_lock(&vfs_mount_lock);
+    mutex_lock(&vfs_mount_lock);
 
     /* 检查挂载路径冲突 */
     slist_foreach(exist, &vfs_mount_list, node)
     {
         if (strcmp(exist->path, mount->path) == 0)
         {
-            spinlock_set(&vfs_mount_lock, status);
+            mutex_unlock(&vfs_mount_lock);
             vfs_node_ref_dec(mount->root);
             kmem_free(mount);
             return -EEXIST;
@@ -195,14 +197,13 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
 
     INIT_SLIST_HEAD(&mount->node);
     slist_add_append(&vfs_mount_list, &mount->node);
-    spinlock_set(&vfs_mount_lock, status);
+    mutex_unlock(&vfs_mount_lock);
 
     return 0;
 }
 
 int vfs_umount(const char *path)
 {
-    mword_t status;
     vfs_mount_t *mount;
 
     if (!path)
@@ -210,13 +211,13 @@ int vfs_umount(const char *path)
         return -EINVAL;
     }
 
-    status = spinlock_lock(&vfs_mount_lock);
+    mutex_lock(&vfs_mount_lock);
     slist_foreach(mount, &vfs_mount_list, node)
     {
         if (strcmp(mount->path, path) == 0)
         {
             slist_del(&mount->node);
-            spinlock_set(&vfs_mount_lock, status);
+            mutex_unlock(&vfs_mount_lock);
 
             if (mount->root)
             {
@@ -226,7 +227,7 @@ int vfs_umount(const char *path)
             return 0;
         }
     }
-    spinlock_set(&vfs_mount_lock, status);
+    mutex_unlock(&vfs_mount_lock);
 
     return -ENOENT;
 }
@@ -368,9 +369,8 @@ static vfs_mount_t *vfs_find_mount_by_path(const char *path)
 {
     vfs_mount_t *mount, *best = NULL;
     size_t best_len = 0;
-    mword_t status;
 
-    status = spinlock_lock(&vfs_mount_lock);
+    mutex_lock(&vfs_mount_lock);
     slist_foreach(mount, &vfs_mount_list, node)
     {
         size_t mlen = strlen(mount->path);
@@ -387,7 +387,7 @@ static vfs_mount_t *vfs_find_mount_by_path(const char *path)
             }
         }
     }
-    spinlock_set(&vfs_mount_lock, status);
+    mutex_unlock(&vfs_mount_lock);
 
     return best;
 }
@@ -660,7 +660,7 @@ int vfs_open(const char *path, int flags)
     file->node = node;
     file->flags = flags;
     file->pos = 0;
-    spinlock_init(&file->lock);
+    mutex_init(&file->lock);
     ref_counter_init(&file->ref);
     ref_counter_inc(&file->ref);
 
@@ -747,9 +747,9 @@ ssize_t vfs_read(int fd, uint8_t *buf, size_t len)
         return -ENOSYS;
     }
 
-    mword_t status = spinlock_lock(&file->lock);
+    mutex_lock(&file->lock);
     ssize_t ret = file->node->ops->read(file->node->fs_priv, file, buf, len);
-    spinlock_set(&file->lock, status);
+    mutex_unlock(&file->lock);
 
     return ret;
 }
@@ -780,9 +780,9 @@ ssize_t vfs_write(int fd, const uint8_t *buf, size_t len)
         return -ENOSYS;
     }
 
-    mword_t status = spinlock_lock(&file->lock);
+    mutex_lock(&file->lock);
     ssize_t ret = file->node->ops->write(file->node->fs_priv, file, buf, len);
-    spinlock_set(&file->lock, status);
+    mutex_unlock(&file->lock);
 
     return ret;
 }
@@ -801,9 +801,9 @@ off_t vfs_lseek(int fd, off_t offset, int whence)
         return (off_t)-ENOSYS;
     }
 
-    mword_t status = spinlock_lock(&file->lock);
+    mutex_lock(&file->lock);
     off_t ret = file->node->ops->lseek(file->node->fs_priv, file, offset, whence);
-    spinlock_set(&file->lock, status);
+    mutex_unlock(&file->lock);
 
     return ret;
 }
@@ -1161,8 +1161,8 @@ int vfs_init(void)
         return 0;
     }
 
-    spinlock_init(&vfs_type_lock);
-    spinlock_init(&vfs_mount_lock);
+    mutex_init(&vfs_type_lock);
+    mutex_init(&vfs_mount_lock);
     vfs_initialized = 1;
 
     return 0;

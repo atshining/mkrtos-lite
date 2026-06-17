@@ -109,6 +109,7 @@ void time_reset_ns(void);
 
 /* Full tickless (dynamic tick) — 当新定时器/超时加入时重新编程 SysTick */
 void systick_reprogram(void);
+void arch_init(void);
 
 extern void *_sstack;
 extern void *_estack;

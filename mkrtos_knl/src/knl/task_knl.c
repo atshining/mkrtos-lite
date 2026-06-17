@@ -4,17 +4,62 @@
 #include <printk.h>
 #include <arch.h>
 #include <test.h>
+#include <auto_call.h>
+
+extern void sched_reap_zombies(void);
 #if IS_ENABLED(CONFIG_SHELL)
 extern void shell_thread(void *arg);
 #endif
-static task_t *knl_task;
-static thread_t *knl_thread;
+static task_t knl_task;
+__attribute__((aligned(8))) thread_t knl_thread;
+static thread_t *idel_thread;
+
+static void print_mkrtos_info(void)
+{
+    static const char *start_info[] = {
+        " _____ ______   ___  __    ________  _________  ________  ________      \r\n",
+        "|\\   _ \\  _   \\|\\  \\|\\  \\ |\\   __  \\|\\___   ___\\\\   __  \\|\\   ____\\     \r\n",
+        "\\ \\  \\\\\\__\\ \\  \\ \\  \\/  /|\\ \\  \\|\\  \\|___ \\  \\_\\ \\  \\|\\  \\ \\  \\___|_    \r\n",
+        " \\ \\  \\\\|__| \\  \\ \\   ___  \\ \\   _  _\\   \\ \\  \\ \\ \\  \\\\\\  \\ \\_____  \\   \r\n",
+        "  \\ \\  \\    \\ \\  \\ \\  \\\\ \\  \\ \\  \\\\  \\|   \\ \\  \\ \\ \\  \\\\\\  \\|____|\\  \\  \r\n",
+        "   \\ \\__\\    \\ \\__\\ \\__\\\\ \\__\\ \\__\\\\ _\\    \\ \\__\\ \\ \\_______\\____\\_\\  \\ \r\n",
+        "    \\|__|     \\|__|\\|__| \\|__|\\|__|\\|__|    \\|__|  \\|_______|\\_________\\\r\n",
+        "                                                            \\|_________|\r\n",
+        "Compile Time:" __DATE__ " " __TIME__ "\r\n",
+    };
+    for (umword_t i = 0; i < sizeof(start_info) / sizeof(void *); i++)
+    {
+        printk(start_info[i]);
+    }
+}
 
 static void idle(void *arg)
 {
-    (void)arg;
     assert((umword_t)arg == 0xdeaddead);
     printk("Idle thread running\n");
+
+    /*
+     * Full tickless idle: SysTick 始终 one-shot，按需唤醒。
+     * 无事件时 SysTick 关闭，仅由其他 IRQ 唤醒，然后
+     * thread_schedule()（在 ISR 中）或 PendSV 切换到就绪线程。
+     */
+    while (1)
+    {
+        sched_reap_zombies();
+        cpu_sleep();
+    }
+}
+
+static void init(void *arg)
+{
+    (void)arg;
+
+    sys_auto_call_init();
+    printk("mkrtos init done..\n");
+    printk("mkrtos running..\n");
+    print_mkrtos_info();
+    idel_thread = thread_create_run(1024, 0, idle, (void *)0xdeaddead);
+    assert(idel_thread);
     run_all_tests();
 #if IS_ENABLED(CONFIG_SHELL)
     /*
@@ -24,13 +69,9 @@ static void idle(void *arg)
      */
     shell_thread(NULL);
 #else
-    /*
-     * Full tickless idle: SysTick 始终 one-shot，按需唤醒。
-     * 无事件时 SysTick 关闭，仅由其他 IRQ 唤醒，然后
-     * thread_schedule()（在 ISR 中）或 PendSV 切换到就绪线程。
-     */
     while (1)
     {
+        sched_reap_zombies();
         cpu_sleep();
     }
 #endif
@@ -38,26 +79,26 @@ static void idle(void *arg)
 
 void knl_task_init(void)
 {
-    bool_t ret;
+    int ret;
     char resv[128] = {0}; // 下面会重用内核栈空间，这里留一块出来，防止修改时破坏到了运行栈
 
     printk(resv);
-    knl_task = task_create();
-    assert(knl_task != NULL);
+    ret = task_init(&knl_task, FALSE);
+    assert(ret >= 0);
 
-    knl_thread = thread_create_without_stack(0);
-    assert(knl_thread != NULL);
+    ret = thread_init(&knl_thread, 0, FALSE);
+    assert(ret >= 0);
 
     assert(!((umword_t)_sstack & (8 - 1))); // 8字节对齐
 
     // set knl thread stack.
-    knl_thread->k_stack = _sstack;
-    knl_thread->k_stack_size = (char *)_estack - (char *)_sstack;
+    knl_thread.k_stack = _sstack;
+    knl_thread.k_stack_size = (char *)_estack - (char *)_sstack;
 
-    task_attach_thread(knl_task, knl_thread);
-    thread_knl_ef_set(knl_thread, idle, (umword_t)0xdeaddead);
-    thread_set_state(knl_thread, THREAD_READY);
-    ret = scheduler_add(&knl_thread->sche);
+    task_attach_thread(&knl_task, &knl_thread);
+    thread_knl_ef_set(&knl_thread, init, (umword_t)0xdeaddead);
+    thread_set_state(&knl_thread, THREAD_READY);
+    ret = scheduler_add(&knl_thread.sche);
     if (ret)
     {
         scheduler_next();

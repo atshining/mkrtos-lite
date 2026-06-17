@@ -10,7 +10,7 @@
  */
 #include <test.h>
 #include <auto_call.h>
-
+#include <wait.h>
 /**
  * @brief 声明外部测试套件
  */
@@ -85,6 +85,7 @@ static void run_suite(test_suite_t *suite, int *out_passed, int *out_failed)
             printkln("FAIL");
             failed++;
         }
+        schedule_timeout(100);
     }
 
     printkln("  Result: %d passed, %d failed\n", passed, failed);

@@ -28,7 +28,7 @@ int vfs_fdtable_init(vfs_fdtable_t *table)
     }
 
     memset(table->fds, 0, sizeof(table->fds));
-    spinlock_init(&table->lock);
+    mutex_init(&table->lock);
 
     return 0;
 }
@@ -69,7 +69,6 @@ int vfs_fd_alloc(vfs_file_t *file)
     thread_t *th;
     task_t *tk;
     vfs_fdtable_t *table;
-    mword_t status;
 
     if (!file)
     {
@@ -85,18 +84,18 @@ int vfs_fd_alloc(vfs_file_t *file)
     tk = th->tk;
     table = &tk->fdtable;
 
-    status = spinlock_lock(&table->lock);
+    mutex_lock(&table->lock);
     for (int i = 0; i < VFS_FD_MAX; i++)
     {
         if (!table->fds[i])
         {
             table->fds[i] = file;
             ref_counter_inc(&file->ref);
-            spinlock_set(&table->lock, status);
+            mutex_unlock(&table->lock);
             return i;
         }
     }
-    spinlock_set(&table->lock, status);
+    mutex_unlock(&table->lock);
 
     return -EMFILE;
 }
@@ -112,7 +111,6 @@ void vfs_fd_free(int fd)
     task_t *tk;
     vfs_fdtable_t *table;
     vfs_file_t *file;
-    mword_t status;
 
     if (fd < 0 || fd >= VFS_FD_MAX)
     {
@@ -128,14 +126,14 @@ void vfs_fd_free(int fd)
     tk = th->tk;
     table = &tk->fdtable;
 
-    status = spinlock_lock(&table->lock);
+    mutex_lock(&table->lock);
     file = table->fds[fd];
     if (file)
     {
         table->fds[fd] = NULL;
         ref_counter_dec(&file->ref);
     }
-    spinlock_set(&table->lock, status);
+    mutex_unlock(&table->lock);
 }
 
 /**
@@ -150,7 +148,6 @@ vfs_file_t *vfs_fd_get(int fd)
     task_t *tk;
     vfs_fdtable_t *table;
     vfs_file_t *file;
-    mword_t status;
 
     if (fd < 0 || fd >= VFS_FD_MAX)
     {
@@ -167,9 +164,9 @@ vfs_file_t *vfs_fd_get(int fd)
     table = &tk->fdtable;
 
     /* 持锁读取，避免与 vfs_fd_alloc 的 data race */
-    status = spinlock_lock(&table->lock);
+    mutex_lock(&table->lock);
     file = table->fds[fd];
-    spinlock_set(&table->lock, status);
+    mutex_unlock(&table->lock);
 
     return file;
 }

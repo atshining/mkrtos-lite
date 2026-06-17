@@ -3,7 +3,7 @@
 #include <types.h>
 #include <util.h>
 #include <assert.h>
-#include <spinlock.h>
+#include <mutex.h>
 
 
 #define MAGIC_NUM 0xFEDCBA98 //!< mm的幻数
@@ -26,7 +26,7 @@ typedef struct mem
     struct mem_heap *heap_start; //!< 开始位置
     struct mem_heap *heap_end;   //!< 结束位置
     struct mem_heap *l_heap;     //!< 空闲位置
-    spinlock_t lock;
+    mutex_t lock;
 } mem_t;
 
 void mem_init(mem_t *_this);

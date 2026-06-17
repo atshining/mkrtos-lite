@@ -26,7 +26,7 @@ void kmem_init(void)
         }
     }
 }
-INIT_MEM(kmem_init);
+INIT_LOW_HARD(kmem_init);
 
 void *kmem_alloc(size_t size)
 {

@@ -17,7 +17,7 @@
 
 #include <types.h>
 #include <slist.h>
-#include <spinlock.h>
+#include <mutex.h>
 #include <util.h>
 #include <ref.h>
 
@@ -42,8 +42,7 @@ typedef struct blkdev
     uint32_t block_count;
     uint32_t read_size;
     uint32_t write_size;
-    spinlock_t lock;
-    mword_t lock_status;
+    mutex_t lock;
     uint8_t  is_partition;
     ref_counter_t ref;           /* 引用计数 */
 } blkdev_t;

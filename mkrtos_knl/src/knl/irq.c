@@ -68,7 +68,9 @@ bool_t irq_alloc(int inx, void *priv, void (*irq_tigger_func)(irq_entry_t *irq))
 void irq_free(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
+    umword_t status = spinlock_lock(&lock);
     irqs[inx].irq_tigger_func = NULL;
+    spinlock_set(&lock, status);
 }
 /**
  * @brief 获取一个irq

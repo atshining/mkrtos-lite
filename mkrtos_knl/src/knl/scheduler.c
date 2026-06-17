@@ -35,7 +35,6 @@ scheduler_t *scheduler_get_cpu(int inx)
 void scheduler_init(void)
 {
     scheduler_t *sched;
-
     for (int j = 0; j < CONFIG_CPU; j++)
     {
         sched = scheduler_get_cpu(j);
@@ -49,7 +48,7 @@ void scheduler_init(void)
         spinlock_init(&(sched->lock));
     }
 }
-INIT_KOBJ(scheduler_init);
+// INIT_LOW_HARD(scheduler_init);
 
 static mword_t scheduler_lock(scheduler_t *sched)
 {

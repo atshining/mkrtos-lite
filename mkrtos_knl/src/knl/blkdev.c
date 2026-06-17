@@ -16,14 +16,21 @@
 #include <blkdev.h>
 #include <string.h>
 #include <err.h>
-#include <spinlock.h>
+#include <mutex.h>
+#include <auto_call.h>
 
 /* ================================================================
  * 全局链表 + 锁
  * ================================================================ */
 
 static slist_head_t blkdev_list = SLIST_HEAD_INIT(blkdev_list);
-static spinlock_t   blkdev_list_lock;
+static mutex_t      blkdev_list_lock;
+
+static void blkdev_list_init(void)
+{
+    mutex_init(&blkdev_list_lock);
+}
+INIT_LOW_HARD(blkdev_list_init);
 
 /* ================================================================
  * 注册
@@ -32,28 +39,27 @@ static spinlock_t   blkdev_list_lock;
 int blkdev_register(blkdev_t *dev)
 {
     blkdev_t *exist;
-    umword_t state;
 
     if (!dev || !dev->name)
         return -EINVAL;
 
-    state = spinlock_lock(&blkdev_list_lock);
+    mutex_lock(&blkdev_list_lock);
 
     slist_foreach(exist, &blkdev_list, node)
     {
         if (exist->name && strcmp(exist->name, dev->name) == 0)
         {
-            spinlock_set(&blkdev_list_lock, state);
+            mutex_unlock(&blkdev_list_lock);
             return -EEXIST;
         }
     }
 
-    spinlock_init(&dev->lock);
+    mutex_init(&dev->lock);
     ref_counter_init(&dev->ref);
     INIT_SLIST_HEAD(&dev->node);
     slist_add_append(&blkdev_list, &dev->node);
 
-    spinlock_set(&blkdev_list_lock, state);
+    mutex_unlock(&blkdev_list_lock);
     return 0;
 }
 
@@ -64,23 +70,22 @@ int blkdev_register(blkdev_t *dev)
 blkdev_t *blkdev_find(const char *name)
 {
     blkdev_t *dev;
-    umword_t state;
 
     if (!name) return NULL;
 
-    state = spinlock_lock(&blkdev_list_lock);
+    mutex_lock(&blkdev_list_lock);
 
     slist_foreach(dev, &blkdev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
             ref_counter_inc(&dev->ref);
-            spinlock_set(&blkdev_list_lock, state);
+            mutex_unlock(&blkdev_list_lock);
             return dev;
         }
     }
 
-    spinlock_set(&blkdev_list_lock, state);
+    mutex_unlock(&blkdev_list_lock);
     return NULL;
 }
 
@@ -90,13 +95,12 @@ blkdev_t *blkdev_find(const char *name)
 
 void blkdev_put(blkdev_t *dev)
 {
-    umword_t state;
 
     if (!dev) return;
 
-    state = spinlock_lock(&blkdev_list_lock);
+    mutex_lock(&blkdev_list_lock);
     ref_counter_dec(&dev->ref);
-    spinlock_set(&blkdev_list_lock, state);
+    mutex_unlock(&blkdev_list_lock);
 }
 
 /* ================================================================
@@ -106,26 +110,25 @@ void blkdev_put(blkdev_t *dev)
 int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
 {
     blkdev_t *dev;
-    umword_t state;
     int ret = 0;
 
     if (!cb) return -EINVAL;
 
-    state = spinlock_lock(&blkdev_list_lock);
+    mutex_lock(&blkdev_list_lock);
 
     slist_foreach(dev, &blkdev_list, node)
     {
         ref_counter_inc(&dev->ref);
-        spinlock_set(&blkdev_list_lock, state);  /* I/O 期间释放列表锁 */
+        mutex_unlock(&blkdev_list_lock);  /* I/O 期间释放列表锁 */
 
         ret = cb(dev, arg);
 
-        state = spinlock_lock(&blkdev_list_lock);
+        mutex_lock(&blkdev_list_lock);
         ref_counter_dec(&dev->ref);
         if (ret != 0) break;
     }
 
-    spinlock_set(&blkdev_list_lock, state);
+    mutex_unlock(&blkdev_list_lock);
     return ret;
 }
 
@@ -137,14 +140,13 @@ int blkdev_read(blkdev_t *dev, uint32_t block, uint32_t off,
                 void *buf, uint32_t size)
 {
     int ret;
-    umword_t state;
 
     if (!dev || !dev->ops || !dev->ops->read || !buf)
         return -EINVAL;
 
-    state = spinlock_lock(&dev->lock);
+    mutex_lock(&dev->lock);
     ret = dev->ops->read(dev->priv, block, off, buf, size);
-    spinlock_set(&dev->lock, state);
+    mutex_unlock(&dev->lock);
     return ret;
 }
 
@@ -152,56 +154,52 @@ int blkdev_write(blkdev_t *dev, uint32_t block, uint32_t off,
                  const void *buf, uint32_t size)
 {
     int ret;
-    umword_t state;
 
     if (!dev || !dev->ops || !dev->ops->write || !buf)
         return -EINVAL;
 
-    state = spinlock_lock(&dev->lock);
+    mutex_lock(&dev->lock);
     ret = dev->ops->write(dev->priv, block, off, buf, size);
-    spinlock_set(&dev->lock, state);
+    mutex_unlock(&dev->lock);
     return ret;
 }
 
 int blkdev_erase(blkdev_t *dev, uint32_t block)
 {
     int ret;
-    umword_t state;
 
     if (!dev || !dev->ops || !dev->ops->erase)
         return -EINVAL;
 
-    state = spinlock_lock(&dev->lock);
+    mutex_lock(&dev->lock);
     ret = dev->ops->erase(dev->priv, block);
-    spinlock_set(&dev->lock, state);
+    mutex_unlock(&dev->lock);
     return ret;
 }
 
 int blkdev_sync(blkdev_t *dev)
 {
     int ret;
-    umword_t state;
 
     if (!dev || !dev->ops || !dev->ops->sync)
         return -EINVAL;
 
-    state = spinlock_lock(&dev->lock);
+    mutex_lock(&dev->lock);
     ret = dev->ops->sync(dev->priv);
-    spinlock_set(&dev->lock, state);
+    mutex_unlock(&dev->lock);
     return ret;
 }
 
 int blkdev_ioctl(blkdev_t *dev, int cmd, void *arg)
 {
     int ret;
-    umword_t state;
 
     if (!dev || !dev->ops || !dev->ops->ioctl)
         return -EINVAL;
 
-    state = spinlock_lock(&dev->lock);
+    mutex_lock(&dev->lock);
     ret = dev->ops->ioctl(dev->priv, cmd, arg);
-    spinlock_set(&dev->lock, state);
+    mutex_unlock(&dev->lock);
     return ret;
 }
 

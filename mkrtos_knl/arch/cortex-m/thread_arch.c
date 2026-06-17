@@ -2,6 +2,10 @@
 #include <asm/thread_arch.h>
 #include <asm/regs.h>
 #include <thread.h>
+#include <scheduler.h>
+
+void sched_defer_cleanup(thread_t *dying);
+
 void thread_sche_arch(void)
 {
     // 开启pensv中断
@@ -35,7 +39,15 @@ void thread_exit_arch(void)
     /* 从就绪队列移除，确保不再被调度 */
     scheduler_del(&cur_th->sche);
 
-    /* 触发 PendSV 上下文切换，当前线程的栈/TCB 将在 schde_to() 中释放 */
+    /*
+     * 加入僵尸队列延迟释放 TCB 和内核栈。
+     * 不能在当前上下文中直接调用 kmem_free — MSP 正指向
+     * 待释放的栈。僵尸队列由空闲线程（优先级最低、已切换
+     * 到自己的栈上）统一回收。
+     */
+    sched_defer_cleanup(cur_th);
+
+    /* 触发上下文切换，不会返回 */
     thread_schedule();
     cpulock_set(status);
 

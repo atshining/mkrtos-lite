@@ -381,6 +381,6 @@ static void flash_init(void)
     blkdev_register(&flash_dev);
 }
 
-INIT_HIGH_HAD(flash_init);
+INIT_ONBOOT(flash_init);
 
 #endif /* CONFIG_DRV_FLASH_STM32F2XX */

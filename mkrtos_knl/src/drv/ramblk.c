@@ -196,6 +196,6 @@ static void ramblk_init(void)
     blkdev_register(&ram_dev);
 }
 
-INIT_HIGH_HAD(ramblk_init);
+INIT_ONBOOT(ramblk_init);
 
 #endif /* CONFIG_DRV_RAMBLK */

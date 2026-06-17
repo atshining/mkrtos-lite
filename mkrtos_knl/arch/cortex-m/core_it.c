@@ -21,30 +21,30 @@ void NMI_Handler(void)
  * @param  None
  * @retval None
  */
-void HardFault_Handler(void)
-{
-  uint32_t lr_val = cmb_get_lr();
-  bool_t is_knl = is_run_knl();
-  bool_t reset_r9 = FALSE;
+// void HardFault_Handler(void)
+// {
+//   uint32_t lr_val = cmb_get_lr();
+//   bool_t is_knl = is_run_knl();
+//   bool_t reset_r9 = FALSE;
 
-  printk("%s\n", __FUNCTION__);
-  // cm_backtrace_fault(lr_val, cmb_get_msp() + sizeof(uint32_t) * 9);
-  // reset_r9 = task_knl_kill(thread_get_current(), is_knl);
-  // if (reset_r9)
-  // {
-  //   do
-  //   {
-  //     __asm__ __volatile__(
-  //         "mov r9, %0\n\t"
-  //         :                                                   /* 无输出操作数 */
-  //         : "r"(task_get_current()->mm_space->mm_block) // 输入操作数，将value的值传递给R0寄存器
-  //         :                                                   // 告诉编译器R9寄存器将被修改
-  //     );
-  //   } while (0);
-  // }
-  while (1)
-    ;
-}
+//   printk("%s\n", __FUNCTION__);
+//   // cm_backtrace_fault(lr_val, cmb_get_msp() + sizeof(uint32_t) * 9);
+//   // reset_r9 = task_knl_kill(thread_get_current(), is_knl);
+//   // if (reset_r9)
+//   // {
+//   //   do
+//   //   {
+//   //     __asm__ __volatile__(
+//   //         "mov r9, %0\n\t"
+//   //         :                                                   /* 无输出操作数 */
+//   //         : "r"(task_get_current()->mm_space->mm_block) // 输入操作数，将value的值传递给R0寄存器
+//   //         :                                                   // 告诉编译器R9寄存器将被修改
+//   //     );
+//   //   } while (0);
+//   // }
+//   while (1)
+//     ;
+// }
 
 /**
  * @brief  This function handles Memory Manage exception.
