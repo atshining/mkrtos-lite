@@ -46,8 +46,8 @@ typedef struct kobject
 {
     spinlock_t lock; //!< 锁对象
     kobj_dbg_t dbg;  //!< 调试用对象
-    slist_head_t node;   //!< 链表节点
-    slist_head_t task_node; //!< 线程链表节点
+    slist_head_t node;   //!< 链表节点，kobject_list使用
+    slist_head_t task_node; //!< 线程链表节点，进程使用
     ref_counter_t inc;
     kobj_release_t release; //!< 释放函数
     enum knl_obj_type kobj_type; //!< 当前对象类型

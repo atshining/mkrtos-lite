@@ -61,6 +61,26 @@ void timer_subsys_init(void)
 INIT_KOBJ(timer_subsys_init);
 
 /**
+ * @brief 重置定时器子系统 — 强制停止所有定时器
+ */
+void timer_subsys_reset(void)
+{
+    mword_t status = cpulock_lock();
+
+    while (!slist_is_empty(&timer_list))
+    {
+        timer_t *tmr;
+
+        tmr = container_of(slist_first(&timer_list), timer_t, node);
+        slist_del(&tmr->node);
+        slist_init(&tmr->node);
+        tmr->state = TIMER_STOPPED;
+    }
+
+    cpulock_set(status);
+}
+
+/**
  * @brief 初始化定时器对象
  */
 void timer_init(timer_t *tmr, timer_callback_t callback, void *arg)

@@ -51,6 +51,8 @@ typedef struct thread
     void *usp_bottom; //!< 用户栈低
     size_t usp_size;  //!< 用户栈大小
 
+    slist_head_t del_node;  //!< 删除链表节点
+
     slist_head_t timeout_node;      //!< 全局超时链表节点
     umword_t wakeup_tick;           //!< 唤醒tick (0 = 无超时)
     slist_head_t wait_node;         //!< 同步对象等待链表节点

@@ -38,15 +38,20 @@ static void idle(void *arg)
     assert((umword_t)arg == 0xdeaddead);
     printk("Idle thread running\n");
 
-    /*
-     * Full tickless idle: SysTick 始终 one-shot，按需唤醒。
-     * 无事件时 SysTick 关闭，仅由其他 IRQ 唤醒，然后
-     * thread_schedule()（在 ISR 中）或 PendSV 切换到就绪线程。
-     */
     while (1)
     {
         sched_reap_zombies();
-        cpu_sleep();
+
+        /*
+         * WFI 安全条件：
+         * 1. 无同优先级就绪线程（不会饿死其他线程）
+         * 2. SysTick 未武装（没有未到期的定时器/时间片事件，
+         *    否则 WFI 会停掉 HCLK → SysTick 冻结 → 事件永不触发）
+         */
+        if (!scheduler_same_prio_ready() && !systick_is_armed())
+            cpu_sleep();
+        else
+            thread_schedule();
     }
 }
 
@@ -71,7 +76,6 @@ static void init(void *arg)
 #else
     while (1)
     {
-        sched_reap_zombies();
         cpu_sleep();
     }
 #endif

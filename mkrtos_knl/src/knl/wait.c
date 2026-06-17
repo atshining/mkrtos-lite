@@ -36,7 +36,7 @@ static bool_t timeout_wake_cb(timer_t *tmr, void *arg)
 {
     thread_t *th = container_of(tmr, thread_t, sleep_timer);
     thread_t *cur;
-    bool_t need_sched;
+    bool_t need_sched = FALSE;
     (void)arg;
 
     if (!(thread_get_status(th) & THREAD_SUSPEND))
@@ -49,6 +49,7 @@ static bool_t timeout_wake_cb(timer_t *tmr, void *arg)
     if (!need_sched && cur && thread_get_prio(th) > thread_get_prio(cur))
         need_sched = TRUE;
 
+    // printk("timeout_wake_cb: th=0x%lx, need_sched=%d\n", th, need_sched);
     /*
      * 返回值由 timer_process_expired 收集，
      * 最终由 SysTick ISR 末尾统一调用 thread_schedule()。
@@ -223,21 +224,13 @@ umword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
     slist_add_append(&wq->wait_list, &cur->wait_node);
 
     /*
-     * 关键：不释放 cpulock 直接进入 schedule_timeout。
-     * 若在添加到队列与挂起之间释放锁，wake_up 可能在
-     * schedule_timeout(0) 无定时器挂起前抢先完成唤醒 →
-     * 线程永久挂死。
-     *
-     * schedule_timeout 内部嵌套 cpulock_lock/cpulock_set 为
-     * no-op（中断已关闭），与 mutex_lock_inner 的调用模式一致。
+     * 不释放 cpulock 直接进入 schedule_timeout，预防 wake_up 竞态。
+     * schedule_timeout 内部嵌套 cpulock_lock/cpulock_set 均不影响
+     * 此处的锁状态（嵌套 cli/sti 为 no-op），返回后中断仍关闭。
      */
     remaining = schedule_timeout(timeout_ticks);
 
-    /*
-     * schedule_timeout 返回后 cpulock 仍锁定。
-     * 若 wake_up / mutex_unlock 已将 blocking_wq 置 NULL，
-     * 说明线程被外部事件唤醒（非超时），跳过队列清理。
-     */
+    /* 外层的 cpulock 仍持有，可安全检查阻塞状态 */
     if (cur->blocking_wq == wq)
     {
         slist_del(&cur->wait_node);

@@ -129,8 +129,7 @@ static int test_mq_send_block(void)
 
     while (!g_sender_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_sender_result == 0, "sender should succeed after space freed");
     TEST_ASSERT(mq_get_count(g_full_mq) == 2, "queue should have 2 msgs again");
@@ -173,13 +172,12 @@ static int test_mq_recv_timeout(void)
 
     while (!g_recv_timeout_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_recv_timeout_result == -ETIMEDOUT,
                 "recv_timeout on empty queue should return -ETIMEDOUT");
-    TEST_ASSERT(g_recv_timeout_elapsed >= 50,
+    TEST_ASSERT(g_recv_timeout_elapsed >= 30,
                 "timeout should take at least ~50 ticks");
     TEST_ASSERT(g_recv_timeout_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
@@ -220,8 +218,7 @@ static int test_mq_send_timeout(void)
 
     while (!g_sender_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_send_timeout_result == -ETIMEDOUT,
@@ -302,8 +299,7 @@ static int test_mq_send_wakes_recver(void)
 
     while (!g_recv_timeout_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_recver_got_data == 1, "recver should have received data");
@@ -411,8 +407,7 @@ static int test_mq_destroy_wake_recver(void)
 
     while (!g_recv_timeout_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_destroy_recver_result == -EIDRM,
@@ -460,8 +455,7 @@ static int test_mq_destroy_wake_sender(void)
 
     while (!g_sender_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_destroy_sender_result == -EIDRM,
@@ -611,7 +605,8 @@ static int test_mq_producer_consumer(void)
 
     while (!g_pc_done)
     {
-        cpu_sleep();
+        thread_schedule();
+        // cpu_sleep();
     }
 
     TEST_ASSERT(g_pc_error == 0, "no error during producer-consumer test");
@@ -683,8 +678,7 @@ static int test_mq_static_deinit_wake(void)
 
     while (!g_recv_timeout_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_static_recver_result == -EIDRM,

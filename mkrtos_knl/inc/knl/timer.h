@@ -144,3 +144,11 @@ uint64_t timer_next_expiry_ns(void);
  * @brief 初始化定时器子系统
  */
 void timer_subsys_init(void);
+
+/**
+ * @brief 重置定时器子系统 — 强制停止所有定时器
+ *
+ * 在测试套件之间调用，清理可能残留的定时器节点。
+ * 仅在确认无线程挂起在定时器上时调用。
+ */
+void timer_subsys_reset(void);

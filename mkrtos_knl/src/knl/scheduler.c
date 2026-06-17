@@ -41,6 +41,7 @@ void scheduler_init(void)
         sched->cur_sche = NULL;
         sched->next_sche = NULL;
         sched->max_prio = -1;
+        sched->last_schedule_tick = 0;
         for (int i = 0; i < PRIO_MAX; i++)
         {
             slist_init(&(sched->prio_list[i]));
@@ -182,4 +183,70 @@ sched_t *scheduler_next(void)
     sche->next_sche = next_sch;
     scheduler_unlock(sche, status);
     return next_sch;
+}
+
+/**
+ * @brief 时间片到期检查
+ *
+ * 检查当前线程的同优先级链表中是否存在其他就绪线程，
+ * 且当前线程运行时间超过 CONFIG_TIME_SLICE_TICKS 时返回 TRUE。
+ *
+ * 必须使用 cur_sche->prio 而非 max_prio：
+ * 当前线程挂起后 max_prio 可能已降至其他值，
+ * 此时时间片应检查当前线程所在的优先级链表。
+ */
+bool_t scheduler_timeslice_expired(void)
+{
+    scheduler_t *sche = scheduler_get_current();
+    slist_head_t *first;
+    mword_t status;
+
+    /* 无当前线程 → 无需时间片 */
+    if (!sche->cur_sche)
+        return FALSE;
+
+    status = scheduler_lock(sche);
+    int prio = sche->cur_sche->prio;
+    slist_head_t *prio_head = &sche->prio_list[prio];
+
+    first = slist_first(prio_head);
+    if (first == prio_head || first->next == prio_head) {
+        scheduler_unlock(sche, status);
+        return FALSE; /* 0 或 1 个线程在此优先级 */
+    }
+
+    umword_t now = sys_tick_cnt_get();
+    umword_t elapsed = now - sche->last_schedule_tick;
+
+    scheduler_unlock(sche, status);
+    return elapsed >= CONFIG_TIME_SLICE_TICKS;
+}
+
+/**
+ * @brief 检查同优先级是否存在其他就绪线程
+ *
+ * 用于 idle 循环等主动 yield 场景：WFI 会停止 SysTick，
+ * 若存在同优先级线程，必须先 yield 而非 sleep。
+ */
+bool_t scheduler_same_prio_ready(void)
+{
+    scheduler_t *sche = scheduler_get_current();
+    slist_head_t *prio_head;
+    mword_t status;
+    bool_t ret = FALSE;
+
+    if (!sche->cur_sche)
+        return FALSE;
+
+    status = scheduler_lock(sche);
+    prio_head = &sche->prio_list[sche->cur_sche->prio];
+
+    if (slist_is_empty(prio_head)) {
+        scheduler_unlock(sche, status);
+        return FALSE;
+    }
+
+    ret = slist_first(prio_head)->next != prio_head;
+    scheduler_unlock(sche, status);
+    return ret;
 }

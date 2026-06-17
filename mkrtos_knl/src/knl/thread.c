@@ -44,6 +44,7 @@ static void thread_init_inner(thread_t *th)
 {
     kobject_init(&th->kobj, THREAD_KOBJ_TYPE);
     sched_init(&th->sche);
+    slist_init(&th->del_node);
     th->magic = THREAD_MAGIC;
     th->status = THREAD_IDLE;
     th->kobj.release = thread_release;

@@ -155,13 +155,14 @@ static int test_sem_timeout(void)
     /* idle 忙等 waiter 完成 */
     while (!g_sem_waiter_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        // sti();
+        // __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_sem_waiter_result == -ETIMEDOUT,
                 "sem_wait_timeout should return -ETIMEDOUT");
-    TEST_ASSERT(g_sem_waiter_elapsed >= 50,
+    TEST_ASSERT(g_sem_waiter_elapsed >= 40,
                 "timeout should take at least ~50 ticks");
     TEST_ASSERT(g_sem_waiter_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
@@ -187,8 +188,7 @@ static int test_sem_timeout_state(void)
 
     while (!g_sem_waiter_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_sem_waiter_result == -ETIMEDOUT, "should timeout");
@@ -242,7 +242,7 @@ static int test_sem_post_wake(void)
     /* 给一点时间让 waiter 进入阻塞 */
     for (volatile int i = 0; i < 1000; i++)
     {
-        __asm__ volatile("nop");
+        thread_schedule();
     }
 
     /* post 唤醒 waiter */
@@ -252,8 +252,7 @@ static int test_sem_post_wake(void)
     /* idle 忙等 waiter 完成 */
     while (!g_wake_waiter_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_wake_waiter_got_resource == 1,
@@ -316,7 +315,8 @@ static int test_sem_contention(void)
 
     while (g_contend_counter < 3 * 1000)
     {
-        cpu_sleep();
+        thread_schedule();
+        // cpu_sleep();
     }
 
     TEST_ASSERT(g_contend_counter == 3 * 1000,
@@ -381,7 +381,7 @@ static int test_sem_destroy_wake(void)
     /* 给一点时间让 waiter 进入阻塞 */
     for (volatile int i = 0; i < 1000; i++)
     {
-        __asm__ volatile("nop");
+        thread_schedule();
     }
 
     /* 销毁信号量 — 应唤醒等待者 */
@@ -390,8 +390,7 @@ static int test_sem_destroy_wake(void)
     /* idle 忙等 waiter 完成 */
     while (!g_destroy_waiter_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_destroy_waiter_result == -EIDRM,

@@ -85,6 +85,14 @@ config PRIO_MAX
     help
         The maximum priority of the system.
 
+config TIME_SLICE_TICKS
+    int "Time slice duration in ticks"
+    default 10
+    help
+        Maximum number of ticks a thread may run before being preempted
+        by another thread of the same priority. Set to 0 to disable
+        time-slicing (cooperative scheduling only within same priority).
+
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."
     default 128

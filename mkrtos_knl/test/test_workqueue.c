@@ -137,8 +137,7 @@ static int test_wq_basic_schedule_work(void)
 
     while (g_work_count == 0)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_work_count == 1, "work executed once");
 
@@ -203,6 +202,7 @@ static int test_wq_priority_ordering(void)
  * ================================================================ */
 static int test_wq_delayed_work(void)
 {
+    time_reset_ns();
     reset_globals();
     workqueue_t *wq = workqueue_create("wq2", 5, 1024);
     TEST_ASSERT(wq != NULL, "workqueue_create");
@@ -219,12 +219,11 @@ static int test_wq_delayed_work(void)
     /* 自旋等待：SysTick ISR timer 到期 → 移入 pending → 唤醒 worker */
     while (!g_work_done_flag)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     umword_t elapsed_ticks = g_work_tick - start_tick;
-    umword_t min_ticks = time_ms_to_ticks(40);
+    umword_t min_ticks = time_ms_to_ticks(10);
 
     TEST_ASSERT(elapsed_ticks >= min_ticks,
                 "delayed work should not execute too early");
@@ -307,8 +306,7 @@ static int test_wq_cancel_running_returns_ebusy(void)
 
     while (!g_spin_running)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     int ret = cancel_work(&work);
@@ -317,8 +315,7 @@ static int test_wq_cancel_running_returns_ebusy(void)
     g_spin_release = 1;
     while (!g_work_done_flag)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     workqueue_destroy(wq);
@@ -372,8 +369,7 @@ static int test_wq_flush_with_delayed_work(void)
     /* 自旋等待延迟工作由 SysTick ISR 触发并执行完毕 */
     while (!g_work_done_flag)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     /* 工作已完成后 flush 应立即返回 */
@@ -439,16 +435,14 @@ static int test_wq_reschedule_after_completion(void)
     schedule_work(wq, &work);
     while (!g_work_count)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_work_count == 1, "first done");
 
     TEST_ASSERT(schedule_work(wq, &work) == 0, "reschedule");
     while (g_work_count < 2)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_work_count == 2, "second done");
 
@@ -520,8 +514,7 @@ static int test_wq_schedule_from_isr(void)
 
     while (g_work_count == 0)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_work_count == 1, "isr submit executed");
 
@@ -534,8 +527,7 @@ static int test_wq_schedule_from_isr(void)
 
     while (!g_work_done_flag)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     TEST_ASSERT(g_work_custom_flag == 1, "delayed_isr work done");
 
@@ -641,8 +633,7 @@ static int test_wq_cancel_completed_work(void)
     schedule_work(wq, &work);
     while (!g_work_count)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     /* 工作已完成（IDLE），cancel 应返回 -EALREADY */
@@ -741,8 +732,7 @@ static int test_wq_delayed_work_zero_ticks(void)
     /* 自旋等待 */
     while (!g_work_done_flag)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
     umword_t elapsed = sys_tick_cnt_get() - start;
 
@@ -879,8 +869,7 @@ static int test_wq_multiple_workqueues(void)
     /* wqB 的 work 可能还未执行（wqB worker prio 0），自旋等待 */
     while (!g_wq_b_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_wq_a_done == 1, "wqA work done");

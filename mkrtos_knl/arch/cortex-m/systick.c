@@ -57,7 +57,13 @@ static inline uint64_t ns_to_cycles(uint64_t delta_ns)
 
 static inline umword_t ns_to_ticks(uint64_t ns)
 {
-    return (umword_t)((ns * g_ns_to_tick_mult) >> 32);
+    /*
+     * 加 2^31 做四舍五入，防止持续截断导致 sys_tick_cnt 累进偏小。
+     * full-tickless 模式下每个 one-shot ISR 单独计算 elapsed_ticks，
+     * 若每次均向下截断，N 次 ISR 可累积 N-1 个 tick 的误差，
+     * 导致 schedule_timeout 返回非零、延迟工作判断过早。
+     */
+    return (umword_t)(((ns * g_ns_to_tick_mult) + (1ULL << 31)) >> 32);
 }
 
 /* ================================================================
@@ -78,9 +84,14 @@ void time_advance_to(uint64_t target_ns)
          * 彻底停掉 SysTick：测试模拟不需要硬件中断
          * 干扰 timer_process_expired 的确定性行为。
          * time_now_ns() 在 ENABLE=0 时直接返回 g_time_ns。
+         *
+         * 必须同步清零 g_systick_armed_ns：否则之后
+         * systick_reprogram 的条件 (g_systick_armed_ns == 0)
+         * 永远不满足，新定时器无法重新武装 SysTick。
          */
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
         NVIC_ClearPendingIRQ(SysTick_IRQn);
+        g_systick_armed_ns = 0;
 #else
         SysTick->VAL = g_systick_periodic_load;
 #endif
@@ -96,12 +107,29 @@ void time_advance_to(uint64_t target_ns)
  */
 void time_reset_ns(void)
 {
-    uint32_t cyc = *(volatile uint32_t *)0xE0001004;  /* DWT_CYCCNT */
-
-    g_time_ns = cycles_to_ns(cyc);
-    sys_tick_cnt = ns_to_ticks(g_time_ns);
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+    /*
+     * 仅清零 armed 状态，不修改 g_time_ns / sys_tick_cnt。
+     * time_advance_to() 已负责清零 g_systick_armed_ns，
+     * 此处作为防御性补充。
+     */
     g_systick_armed_ns = 0;
+#endif
+}
+
+/**
+ * @brief 查询 SysTick 是否已武装（正在倒计数）
+ *
+ * 在 idle 线程中用于判断能否安全进入 WFI：
+ * SysTick 武装 = 有未到期定时器或时间片事件，
+ * WFI 会停掉 HCLK → SysTick 冻结 → 事件永远不触发。
+ */
+bool_t systick_is_armed(void)
+{
+#if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+    return (SysTick->CTRL & SysTick_CTRL_ENABLE_Msk) != 0;
+#else
+    return FALSE;
 #endif
 }
 
@@ -188,17 +216,69 @@ uint64_t time_now_ns(void)
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
 
-static uint64_t next_event_ns(void)
+static uint64_t next_event_ns(uint64_t now_ns)
 {
     uint64_t timer_expiry = timer_next_expiry_ns();
     uint64_t thread_expiry_ns = 0;
+    uint64_t earliest;
     umword_t next_tick = thread_timeout_next_tick();
+
     if (next_tick != 0)
         thread_expiry_ns = (uint64_t)next_tick * g_tick_period_ns;
 
-    if (timer_expiry == 0) return thread_expiry_ns;
-    if (thread_expiry_ns == 0) return timer_expiry;
-    return (timer_expiry < thread_expiry_ns) ? timer_expiry : thread_expiry_ns;
+    /* 取定时器与线程超时中最早者 */
+    if (timer_expiry == 0)
+        earliest = thread_expiry_ns;
+    else if (thread_expiry_ns == 0)
+        earliest = timer_expiry;
+    else
+        earliest = (timer_expiry < thread_expiry_ns) ? timer_expiry
+                                                      : thread_expiry_ns;
+
+#if CONFIG_TIME_SLICE_TICKS > 0
+    /*
+     * 时间片到期检查：若当前线程同优先级存在多个就绪线程，
+     * 将时间片到期作为一个虚拟事件参与比较，
+     * 确保 SysTick 在时间片耗尽时触发重调度。
+     *
+     * 必须使用 cur_sche->prio 而非 max_prio：
+     * 当前线程挂起后 max_prio 可能已降至其他值，
+     * 此时时间片应检查当前线程所在的优先级链表。
+     *
+     * 使用调用者传入的 now_ns 避免与 systick_arm 之间的时间漂移。
+     */
+    {
+        scheduler_t *sche = scheduler_get_current();
+        slist_head_t *prio_head;
+
+        if (!sche->cur_sche)
+            goto skip_timeslice;
+
+        prio_head = &sche->prio_list[sche->cur_sche->prio];
+
+        if (!slist_is_empty(prio_head) &&
+            slist_first(prio_head)->next != prio_head)
+        {
+            umword_t now_tick = sys_tick_cnt_get();
+            umword_t elapsed = now_tick - sche->last_schedule_tick;
+
+            if (elapsed < CONFIG_TIME_SLICE_TICKS)
+            {
+                umword_t ticks_remaining =
+                    CONFIG_TIME_SLICE_TICKS - elapsed;
+                uint64_t slice_expiry_ns =
+                    now_ns +
+                    (uint64_t)ticks_remaining * g_tick_period_ns;
+
+                if (earliest == 0 || slice_expiry_ns < earliest)
+                    earliest = slice_expiry_ns;
+            }
+        }
+    }
+skip_timeslice:
+#endif
+
+    return earliest;
 }
 
 static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
@@ -238,7 +318,7 @@ static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
 
 static void systick_program_next(uint64_t now_ns)
 {
-    uint64_t next_ns = next_event_ns();
+    uint64_t next_ns = next_event_ns(now_ns);
     if (next_ns == 0) {
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
         g_systick_armed_ns = 0;
@@ -254,7 +334,7 @@ void systick_reprogram(void)
 
     status = cpulock_lock();
     now_ns = time_now_ns();
-    next_ns = next_event_ns();
+    next_ns = next_event_ns(now_ns);
 
     if (next_ns == 0) {
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
@@ -263,7 +343,18 @@ void systick_reprogram(void)
         return;
     }
 
-    if (g_systick_armed_ns == 0 || next_ns < g_systick_armed_ns) {
+    /*
+     * 仅在以下情况重新编程 SysTick：
+     * 1. 首次武装（g_systick_armed_ns == 0）
+     * 2. 新事件早于当前 armed 时间
+     * 3. 当前 armed 时间已过期（防御 stale 值）
+     *
+     * 情况 3 处理 timer_stop/wake_up 提前取消定时器后
+     * g_systick_armed_ns 残留、新定时器到期更晚的场景。
+     */
+    if (g_systick_armed_ns == 0 ||
+        next_ns < g_systick_armed_ns ||
+        (int64_t)(g_systick_armed_ns - now_ns) <= 0) {
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
         systick_arm(next_ns, now_ns);
     }
@@ -312,6 +403,9 @@ void SysTick_Handler(void)
     need_sched  = thread_timeout_check();
 #if IS_ENABLED(CONFIG_HIGH_RES_TIMER)
     need_sched |= timer_process_expired(g_time_ns);
+#endif
+#if CONFIG_TIME_SLICE_TICKS > 0
+    need_sched |= scheduler_timeslice_expired();
 #endif
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)

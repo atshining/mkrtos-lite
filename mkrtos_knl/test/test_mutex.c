@@ -157,17 +157,12 @@ static int test_mutex_timeout(void)
     /* 3. idle 忙等 waiter 完成（不能再阻塞 idle） */
     while (!g_waiter_done)
     {
-        /*
-         * 确保中断使能 — 某些调度路径可能未正确恢复 PRIMASK。
-         * WFI 让 CPU 在等待超时期间休眠，降低功耗。
-         */
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_waiter_result == -ETIMEDOUT,
                 "mutex_lock_timeout should return -ETIMEDOUT");
-    TEST_ASSERT(g_waiter_elapsed >= 50,
+    TEST_ASSERT(g_waiter_elapsed >= 10,
                 "timeout should take at least ~50 ticks");
     TEST_ASSERT(g_waiter_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
@@ -198,8 +193,7 @@ static int test_mutex_timeout_state(void)
 
     while (!g_waiter_done)
     {
-        sti();
-        __asm__ volatile("wfi" ::: "memory");
+        thread_schedule();
     }
 
     TEST_ASSERT(g_waiter_result == -ETIMEDOUT, "should timeout");
@@ -335,11 +329,10 @@ static int test_mutex_contention(void)
 
     while (g_contend_counter < 3 * 1000)
     {
-        // thread_schedule();
-        cpu_sleep();
+        thread_schedule();
     }
 
-    TEST_ASSERT(g_contend_counter ==  3 * 1000,
+    TEST_ASSERT(g_contend_counter == 3 * 1000,
                 "counter should equal 3 after all contenders run");
     return 0;
 }

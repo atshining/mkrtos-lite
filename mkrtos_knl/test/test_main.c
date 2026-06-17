@@ -11,6 +11,7 @@
 #include <test.h>
 #include <auto_call.h>
 #include <wait.h>
+#include <timer.h>
 /**
  * @brief 声明外部测试套件
  */
@@ -85,7 +86,9 @@ static void run_suite(test_suite_t *suite, int *out_passed, int *out_failed)
             printkln("FAIL");
             failed++;
         }
-        schedule_timeout(100);
+        // printkln("++++");
+        schedule_timeout(10);
+        // printkln("----");
     }
 
     printkln("  Result: %d passed, %d failed\n", passed, failed);
@@ -111,6 +114,17 @@ void run_all_tests(void)
     for (int i = 0; i < suite_count; i++)
     {
         run_suite(test_suites[i], &total_passed, &total_failed);
+
+        /*
+         * timer 测试套件使用 time_advance_to 大幅推进 g_time_ns，
+         * 并可能残留周期性定时器。在此之后重置定时器子系统和时间基准，
+         * 确保后续测试的计时精度。
+         */
+        if (test_suites[i] == &timer_test_suite)
+        {
+            timer_subsys_reset();
+            time_reset_ns();
+        }
     }
 
     printkln("========================================");
