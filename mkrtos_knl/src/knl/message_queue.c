@@ -309,7 +309,15 @@ static int mq_send_inner(message_queue_t *mq, const void *data, size_t size,
 
     {
         umword_t ticks = time_ms_to_ticks(timeout_ms);
-        schedule_timeout(ticks);
+        mword_t __ret = schedule_timeout(ticks);
+
+        if (__ret < 0)
+        {
+            slist_del(&cur->wait_node);
+            slist_init(&cur->wait_node);
+            cpulock_set(status);
+            return (int)__ret;
+        }
     }
 
     if (mq->msg_count == (size_t)-1)
@@ -485,7 +493,15 @@ static ssize_t mq_recv_inner(message_queue_t *mq, void *buf, size_t buf_size,
 
     {
         umword_t ticks = time_ms_to_ticks(timeout_ms);
-        schedule_timeout(ticks);
+        mword_t __ret = schedule_timeout(ticks);
+
+        if (__ret < 0)
+        {
+            slist_del(&cur->wait_node);
+            slist_init(&cur->wait_node);
+            cpulock_set(status);
+            return (int)__ret;
+        }
     }
 
     if (!slist_is_empty(&mq->msg_list))

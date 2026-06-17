@@ -28,10 +28,14 @@ static inline void sched_init(sched_t *sche)
 enum thread_state
 {
     THREAD_IDLE = 0x0,    //!< 空闲状态
-    THREAD_SUSPEND = 0x2, //!< 只有接收和发送ipc消息时才能挂起
-    THREAD_READY = 0x4,   //!< 在就绪队列中
+    THREAD_SUSPEND = 0x1, //!< 只有接收和发送ipc消息时才能挂起
+    THREAD_READY = 0x2,   //!< 在就绪队列中
     THREAD_DYING = 0x100, //!< 即将退出
     THREAD_DEAD = 0x200,  //!< 已退出
+
+    /* 异常唤醒原因标志（与 THREAD_READY 组合，调度 bit 检查不受影响） */
+    THREAD_WAKEUP_SIGNAL = 0x10, //!< 信号唤醒
+    THREAD_WAKEUP_FORCE  = 0x20, //!< 强制唤醒
 };
 
 #define THREAD_MAGIC 0xdeadead //!< 用于栈溢出检测

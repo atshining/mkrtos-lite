@@ -19,6 +19,7 @@
 #include <slist.h>
 #include <thread.h>
 #include <cpulock.h>
+#include <err.h>
 
 /**
  * @brief 通用等待队列 (FIFO)
@@ -42,14 +43,16 @@ static inline void wait_queue_init(wait_queue_t *wq)
 /**
  * @brief 阻塞当前线程，最多 @p ticks 个系统 tick
  *
- * @param ticks 等待的 tick 数。0 = 永久等待（仅能被 wake_up/mutex_unlock 唤醒）
- * @return >0 被外部事件提前唤醒时的剩余 tick 数，0 表示超时到期
+ * @param ticks 等待的 tick 数。0 = 永久等待
+ * @return >0  被外部事件提前唤醒时的剩余 tick 数
+ * @return 0   超时到期
+ * @return -EINTR     被 thread_signal_wakeup 信号唤醒
+ * @return -ECANCELED 被 thread_force_wakeup 强制唤醒
  *
  * @note 必须在线程上下文调用，内部持有 cpulock。
  *       调用者若已持有 cpulock 也不影响（嵌套 cli 安全）。
- *       不直接调用 thread_schedule 而是通过 PendSV 完成上下文切换。
  */
-umword_t schedule_timeout(umword_t ticks);
+mword_t schedule_timeout(umword_t ticks);
 
 /**
  * @brief 唤醒等待队列中的第一个等待者 (FIFO)
@@ -80,27 +83,28 @@ bool_t wake_up_all(wait_queue_t *wq);
  *
  * @param wq            等待队列
  * @param timeout_ticks 超时 tick 数，0 = 无超时
- * @return              剩余 tick 数（0 = 超时到期）
+ * @return 同 schedule_timeout
  */
-umword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
+mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
 
 /**
  * @brief 等待条件为真，带超时
  *
  * 用法:
- *   umword_t ret = wait_event_timeout(&wq, data_ready, 100);
+ *   mword_t ret = wait_event_timeout(&wq, data_ready, 100);
  *   if (ret == 0) { ... 超时处理 ... }
+ *   if (ret < 0) { ... 异常唤醒 ... }
  *
  * @param wq            要等待的队列
  * @param condition     可反复求值的布尔表达式
  * @param timeout_ticks 最大等待 tick 数
- * @return              >0 表示条件为真（剩余 tick 数），0 表示超时
+ * @return              >0 条件为真（剩余 tick 数），0 超时，<0 异常唤醒
  */
 #define wait_event_timeout(wq, condition, timeout_ticks)         \
     ({                                                           \
-        umword_t __ret = (timeout_ticks);                        \
+        mword_t __ret = (mword_t)(timeout_ticks);                 \
         while (!(condition) && __ret > 0)                        \
-            __ret = __wait_event_sleep(wq, __ret);               \
+            __ret = __wait_event_sleep(wq, (umword_t)__ret);     \
         __ret;                                                   \
     })
 
@@ -109,6 +113,36 @@ umword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
  */
 #define wait_event(wq, condition) \
     wait_event_timeout(wq, condition, 0)
+
+/**
+ * @brief 向指定线程发送信号唤醒
+ *
+ * 将线程从任意等待状态中唤醒，设置状态为 THREAD_READY | THREAD_WAKEUP_SIGNAL。
+ * schedule_timeout 被唤醒后返回 -EINTR。
+ *
+ * @param th 目标线程
+ * @return TRUE  需上下文切换
+ * @return FALSE 无需切换
+ *
+ * @note 可在线程或 ISR 上下文安全调用。
+ *       调用者根据返回值决定是否需要 thread_schedule()。
+ */
+bool_t thread_signal_wakeup(thread_t *th);
+
+/**
+ * @brief 强制唤醒指定线程
+ *
+ * 将线程从任意等待状态中强制唤醒，设置状态为 THREAD_READY | THREAD_WAKEUP_FORCE。
+ * schedule_timeout 被唤醒后返回 -ECANCELED。
+ * 通常用于线程死亡或对象销毁时，取消所有等待操作。
+ *
+ * @param th 目标线程
+ * @return TRUE  需上下文切换
+ * @return FALSE 无需切换
+ *
+ * @note 可在线程或 ISR 上下文安全调用。
+ */
+bool_t thread_force_wakeup(thread_t *th);
 
 /* ================================================================
  * 优先级排序等待队列 — 供信号量、消息队列等同步原语复用

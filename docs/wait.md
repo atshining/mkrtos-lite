@@ -354,15 +354,118 @@ mutex_lock_timeout(mutex, timeout_ms):
 
 两者互不干扰，因为 `timer_stop` 对已 STOPPED 的定时器是 no-op（符合我们之前的 timer 模块修复）。
 
-## 10. 相关文件索引
+## 10. 异常唤醒
+
+### 10.1 概述
+
+除通过等待队列的正常唤醒外，内核支持两种**异常唤醒**机制，允许直接向线程发送唤醒信号：
+
+| 机制 | 状态标志 | `schedule_timeout` 返回值 | 用途 |
+|------|----------|--------------------------|------|
+| 信号唤醒 | `THREAD_WAKEUP_SIGNAL` | `-EINTR` | 类似 POSIX 信号，打断当前等待 |
+| 强制唤醒 | `THREAD_WAKEUP_FORCE` | `-ECANCELED` | 线程死亡/对象销毁时取消所有等待 |
+
+### 10.2 线程状态编码
+
+异常唤醒原因编码在线程状态中（`thread_t.status`），不增加额外字段：
+
+```c
+// thread.h
+enum thread_state {
+    THREAD_READY        = 0x4,
+    THREAD_WAKEUP_SIGNAL = 0x1,  // 与 THREAD_READY 组合: 0x5
+    THREAD_WAKEUP_FORCE  = 0x8,  // 与 THREAD_READY 组合: 0xC
+};
+```
+
+所有已有的状态位检查（如 `status & THREAD_SUSPEND`、`status & THREAD_READY`）不受新增位影响，调度器不读取状态位，仅通过 `sched_t` 调度。
+
+### 10.3 API 说明
+
+```c
+/* 信号唤醒：向线程发送信号 */
+bool_t thread_signal_wakeup(thread_t *th);
+// 返回: TRUE=需调度, FALSE=线程未处于 SUSPEND 状态
+
+/* 强制唤醒：强制唤醒线程 */
+bool_t thread_force_wakeup(thread_t *th);
+// 返回: TRUE=需调度, FALSE=线程未处于 SUSPEND 状态
+```
+
+- 可在线程或 ISR 上下文中安全调用
+- 调用者根据返回值决定是否需要 `thread_schedule()`
+- `__thread_wakeup_common` 公因子统一处理：摘除等待队列、停定时器、设置状态、加回就绪队列
+
+### 10.4 `schedule_timeout` 返回值
+
+```c
+mword_t schedule_timeout(umword_t ticks);
+// > 0        : 剩余 tick 数（正常唤醒）
+// 0          : 超时到期
+// -EINTR     : 被 thread_signal_wakeup 唤醒
+// -ECANCELED : 被 thread_force_wakeup 唤醒
+```
+
+### 10.5 同步原语行为
+
+信号量/互斥锁/消息队列的阻塞等待操作，在 `schedule_timeout` 返回负值时直接向调用者返回相同错误码，不做超时或成功路径判断：
+
+```
+sem_wait_timeout:
+  wait_add_waiter_prio()
+  ret = schedule_timeout(ticks)
+  if ret < 0:
+    slist_del(自身)
+    return ret          ← -EINTR 或 -ECANCELED
+  if count > 0: return 0
+  ...
+```
+
+### 10.6 典型使用场景
+
+#### 信号唤醒
+
+```c
+/* 线程 B 向线程 A 发送信号 */
+thread_signal_wakeup(thread_a);
+
+/* 线程 A 的 schedule_timeout 返回 -EINTR */
+mword_t ret = schedule_timeout(100);
+if (ret == -EINTR) {
+    /* 被信号唤醒，决定重试或退出 */
+} else if (ret == 0) {
+    /* 超时 */
+} else {
+    /* 条件满足, ret = 剩余 tick */
+}
+```
+
+#### 强制唤醒（线程死亡时取消等待）
+
+```c
+/* 线程 B 死亡前强制唤醒所有等待线程 A 资源的线程 */
+thread_force_wakeup(thread_a);
+/* thread_a 中 sem_wait / mutex_lock 返回 -ECANCELED */
+```
+
+### 10.7 与正常唤醒的对比
+
+| 特性 | `wake_up` / `wake_up_all` | `thread_signal_wakeup` | `thread_force_wakeup` |
+|------|--------------------------|------------------------|----------------------|
+| 操作对象 | 等待队列 | 线程 | 线程 |
+| 唤醒所有？ | `wake_up_all` | 需要逐个调用 | 需要逐个调用 |
+| 返回码 | — | `-EINTR` | `-ECANCELED` |
+| 典型用途 | 条件满足 | 打断等待 | 对象销毁/线程死亡 |
+
+## 11. 相关文件索引
 
 | 文件 | 角色 |
 |------|------|
 | `mkrtos_knl/inc/knl/wait.h` | 公共 API 声明 |
-| `mkrtos_knl/src/knl/wait.c` | 实现 |
-| `mkrtos_knl/inc/knl/thread.h` | `thread_t` 中 sleep_timer/blocking_wq/timeout_node 字段 |
+| `mkrtos_knl/src/knl/wait.c` | 实现（含 `__thread_wakeup_common` 公因子） |
+| `mkrtos_knl/inc/knl/thread.h` | `thread_t` 中 sleep_timer/blocking_wq/timeout_node 字段、异常唤醒状态常量 |
 | `mkrtos_knl/inc/knl/timer.h` | `timer_t` 类型定义 |
 | `mkrtos_knl/src/knl/timer.c` | 定时器实现（timer_start/stop/process_expired） |
 | `mkrtos_knl/src/knl/mutex.c` | 互斥锁实现，依赖 schedule_timeout |
 | `mkrtos_knl/arch/cortex-m/systick.c` | SysTick ISR，收集 bool_t 统一调度 |
-| `mkrtos_knl/test/test_wait.c` | 测试套件（12 个测试用例） |
+| `mkrtos_knl/test/test_wait.c` | 测试套件（15 个测试用例） |

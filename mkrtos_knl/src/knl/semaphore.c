@@ -82,13 +82,18 @@ static int sem_wait_inner(semaphore_t *sem, umword_t timeout_ms)
     /* 慢速路径：资源不足，需要阻塞等待 */
     wait_add_waiter_prio(&sem->wait_list, cur);
 
-    /*
-     * 通过 schedule_timeout 阻塞当前线程。
-     * timeout_ms == 0 时永久等待，仅能被 sem_post 唤醒。
-     */
     {
         umword_t ticks = time_ms_to_ticks(timeout_ms);
-        schedule_timeout(ticks);
+        mword_t __ret = schedule_timeout(ticks);
+
+        /* 异常唤醒：从等待队列移除，直接返回错误 */
+        if (__ret < 0)
+        {
+            slist_del(&cur->wait_node);
+            slist_init(&cur->wait_node);
+            cpulock_set(status);
+            return (int)__ret;
+        }
     }
 
     /*

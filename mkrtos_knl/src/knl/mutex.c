@@ -69,6 +69,33 @@ static void mutex_restore_priority(thread_t *holder)
     thread_change_prio(holder, holder->original_prio);
 }
 
+/**
+ * @brief 等待者退出后降级持有者优先级
+ *
+ * 扫描剩余等待者，将 holder 优先级设为 max(holder->original_prio, 最高剩余等待者优先级)。
+ * 若等待队列为空，等同于 mutex_restore_priority。
+ *
+ * 必须在 cpulock 保护下调用。
+ */
+static void mutex_demote_priority(mutex_t *mutex, thread_t *holder)
+{
+    thread_t *entry;
+    int max_prio = holder->original_prio;
+
+    slist_foreach(entry, &mutex->wait_list, wait_node)
+    {
+        if (thread_get_prio(entry) > max_prio)
+        {
+            max_prio = thread_get_prio(entry);
+        }
+    }
+
+    if (max_prio != thread_get_prio(holder))
+    {
+        thread_change_prio(holder, max_prio);
+    }
+}
+
 /* ================================================================
  * 公共 API
  * ================================================================ */
@@ -144,13 +171,19 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
     /* 优先级继承：提升持有者优先级 */
     mutex_boost_priority(mutex->holder, cur);
 
-    /*
-     * 通过 schedule_timeout 阻塞当前线程。
-     * timeout_ms == 0 时永久等待，仅能被 mutex_unlock 唤醒。
-     */
     {
         umword_t ticks = time_ms_to_ticks(timeout_ms);
-        schedule_timeout(ticks);
+        mword_t __ret = schedule_timeout(ticks);
+
+        /* 异常唤醒：从等待队列移除，降级 holder 优先级，直接返回 */
+        if (__ret < 0)
+        {
+            slist_del(&cur->wait_node);
+            slist_init(&cur->wait_node);
+            mutex_demote_priority(mutex, mutex->holder);
+            cpulock_set(status);
+            return (int)__ret;
+        }
     }
 
     /*
@@ -167,9 +200,10 @@ static int mutex_lock_inner(mutex_t *mutex, umword_t timeout_ms)
         return 0;
     }
 
-    /* 超时唤醒：从等待队列中移除自身 */
+    /* 超时唤醒：从等待队列中移除自身，降级 holder 优先级 */
     slist_del(&cur->wait_node);
     slist_init(&cur->wait_node);
+    mutex_demote_priority(mutex, mutex->holder);
 
     cpulock_set(status);
     return -ETIMEDOUT;
@@ -266,12 +300,14 @@ int mutex_unlock(mutex_t *mutex)
     mutex->saved_prio = thread_get_prio(waiter);
 
     /*
-     * 重要：先恢复当前线程的优先级，再将等待者加入就绪队列。
+     * 重要：先恢复/降级当前线程的优先级，再将等待者加入就绪队列。
      * 若先 scheduler_add 再恢复优先级，scheduler_add 时 cur
      * 仍处于 PI 提升状态 (sche.prio > 实际所在链表)，可能导致
      * scheduler_next 跨链表轮转计算出无效对象。
+     *
+     * 降级时扫描剩余等待者：若还有高优先级等待者，holder 优先级保持提升。
      */
-    mutex_restore_priority(cur);
+    mutex_demote_priority(mutex, cur);
 
     thread_set_state(waiter, THREAD_READY);
     /* 将等待者加入就绪队列，scheduler_add 返回 1 表示需要重新调度 */
@@ -325,6 +361,11 @@ void mutex_destroy(mutex_t *mutex)
         }
     }
 
+    /* 销毁后若持有者是当前线程，恢复其原始优先级 */
+    if (mutex->holder == cur)
+    {
+        mutex_restore_priority(cur);
+    }
     mutex->holder = NULL;
     cpulock_set(status);
 
