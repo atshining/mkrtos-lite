@@ -2,16 +2,16 @@
  * @file fs_init.c
  * @author ATShining (1358745329@qq.com)
  * @brief VFS 子系统初始化
- * @version 0.2
+ * @version 0.3
  * @date 2024-01-01
  *
  * @copyright Copyright (c) 2024
  *
- * 挂载方案：
- *   /      → ramfs          (根文件系统)
- *   /dev   → devfs          (设备节点)
- *   /data  → littlefs @ ram0 (RAM 块设备，按需动态扩展)
- *   /mnt   → littlefs @ flash0_littlefs (Flash 分区，若存在)
+ * 挂载方案 (统一通过 vfs_mount_ext)：
+ *   /      → ramfs
+ *   /dev   → devfs
+ *   /data  → littlefs @ ram0
+ *   /mnt   → littlefs @ flash0_littlefs
  */
 #include <vfs.h>
 #include <devfs.h>
@@ -21,10 +21,6 @@
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
 #include <littlefs_vfs.h>
-#endif
-
-#if IS_ENABLED(CONFIG_BLKDEV)
-#include <blkdev.h>
 #endif
 
 #if IS_ENABLED(CONFIG_VFS)
@@ -38,47 +34,26 @@ static void vfs_system_init(void)
     littlefs_init();
 #endif
 
-    vfs_type_t *ramfs_type = vfs_find_fs_type("ramfs");
-    if (ramfs_type)
-        vfs_mount("/", ramfs_type, NULL, 0);
-
-    vfs_type_t *devfs_type = vfs_find_fs_type("devfs");
-    if (devfs_type)
-        vfs_mount("/dev", devfs_type, NULL, 0);
+    vfs_mount_ext("/", "ramfs", NULL, 0);
+    vfs_mount_ext("/dev", "devfs", NULL, 0);
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
 #if IS_ENABLED(CONFIG_DRV_RAMBLK)
-    /* /data: ram0 按需动态扩展，无需预分配 */
     {
-        blkdev_t *ram = blkdev_find("ram0");
-        if (ram)
+        int ret = vfs_mount_ext("/data", "littlefs", "ram0", 0);
+        if (ret < 0)
         {
-            int ret;
-
-            ret = littlefs_mount("/data", "ram0");
-            if (ret < 0)
-            {
-                printk("littlefs_mount ram0 failed: %d\n", ret);
-            }
-            blkdev_put(ram);
+            printk("vfs_mount_ext /data failed: %d\n", ret);
         }
     }
 #endif
 
 #if 1
-    /* /mnt: Flash littlefs 分区 */
     {
-        blkdev_t *flash_part = blkdev_find("flash0_littlefs");
-        if (flash_part)
+        int ret = vfs_mount_ext("/mnt", "littlefs", "flash0_littlefs", 0);
+        if (ret < 0)
         {
-            int ret;
-
-            ret = littlefs_mount("/mnt", "flash0_littlefs");
-            if (ret < 0)
-            {
-                printk("littlefs_mount flash0_littlefs failed: %d\n", ret);
-            }
-            blkdev_put(flash_part);
+            printk("vfs_mount_ext /mnt failed: %d\n", ret);
         }
     }
 #endif

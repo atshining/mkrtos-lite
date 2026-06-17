@@ -15,7 +15,7 @@
  *
  * 使用示例：
  *   blkdev_register(&ram_dev);                // /dev/ram0，初始 block_count=0
- *   littlefs_mount("/data", "ram0");          // LittleFS 自动写触发扩展
+ *   vfs_mount_ext("/data", "littlefs", "ram0", 0);  // LittleFS 自动写触发扩展
  */
 
 #include <util.h>

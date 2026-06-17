@@ -202,6 +202,20 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
     return 0;
 }
 
+int vfs_mount_ext(const char *path, const char *fs_name, const char *drv_name, int flags)
+{
+    vfs_type_t *type = vfs_find_fs_type(fs_name);
+    if (!type) return -ENODEV;
+
+    void *priv = NULL;
+    if (type->ops && type->ops->mount_setup) {
+        priv = type->ops->mount_setup(drv_name, flags);
+        if (!priv) return -EIO;
+    }
+
+    return vfs_mount(path, type, priv, flags);
+}
+
 int vfs_umount(const char *path)
 {
     vfs_mount_t *mount;

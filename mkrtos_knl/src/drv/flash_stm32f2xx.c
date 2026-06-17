@@ -32,7 +32,7 @@
  *
  * 使用方式：
  *   1. 注册设备: blkdev_register(&flash_dev);
- *   2. 挂载: littlefs_mount("/data", "flash0");
+ *   2. 挂载: vfs_mount_ext("/data", "littlefs", "flash0", 0);
  *   3. 查看: ls /dev/flash0
  */
 

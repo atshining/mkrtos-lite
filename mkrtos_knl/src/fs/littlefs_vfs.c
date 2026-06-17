@@ -857,6 +857,8 @@ static vfs_node_t *littlefs_create(void *fs_priv, vfs_node_t *parent,
  * littlefs 文件系统操作接口
  * ================================================================ */
 
+static void *littlefs_mount_setup(const char *drv_name, int flags);
+
 static const vfs_fs_ops_t littlefs_ops = {
     .open         = littlefs_open,
     .close        = littlefs_close,
@@ -874,6 +876,7 @@ static const vfs_fs_ops_t littlefs_ops = {
     .create       = littlefs_create,
     .root_init    = littlefs_root_init,
     .release_node = littlefs_release_node,
+    .mount_setup  = littlefs_mount_setup,
 };
 
 static vfs_type_t littlefs_type = {
@@ -971,89 +974,6 @@ err_unmount:
     lfs_unmount(&fs->lfs);
 err_free_fs:
     if (fs->fs_data_owned) kmem_free(fs);
-    return ret;
-}
-
-/**
- * @brief 创建 RAM 块设备并挂载 littlefs（便捷函数）
- *
- * 分配所有缓冲区、配置 lfs_rambd、调用 littlefs_mount_with_config。
- */
-int littlefs_create_mount(const char *path, lfs_size_t blk_cnt)
-{
-    int ret;
-    littlefs_fs_data_t *fs;
-    lfs_size_t block_size  = CONFIG_VFS_LITTLEFS_BLOCK_SIZE;
-    lfs_size_t block_count = (blk_cnt > 0) ? blk_cnt :
-                             CONFIG_VFS_LITTLEFS_BLOCK_COUNT;
-    lfs_size_t cache_size  = CONFIG_VFS_LITTLEFS_CACHE_SIZE;
-
-    if (!path) return -EINVAL;
-
-    fs = kmem_alloc(sizeof(*fs));
-    if (!fs) return -ENOMEM;
-    memset(fs, 0, sizeof(*fs));
-    fs->fs_data_owned = 1;
-
-    fs->block_buf     = kmem_alloc(block_size * block_count);
-    fs->read_buf      = kmem_alloc(cache_size);
-    fs->prog_buf      = kmem_alloc(cache_size);
-    fs->lookahead_buf = kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
-    if (!fs->block_buf || !fs->read_buf || !fs->prog_buf || !fs->lookahead_buf)
-    {
-        ret = -ENOMEM;
-        goto err_free;
-    }
-    fs->buf_owned_block     = 1;
-    fs->buf_owned_read      = 1;
-    fs->buf_owned_prog      = 1;
-    fs->buf_owned_lookahead = 1;
-
-    struct lfs_config *cfg = &fs->cfg;
-    memset(cfg, 0, sizeof(*cfg));
-
-    cfg->read      = lfs_rambd_read;
-    cfg->prog      = lfs_rambd_prog;
-    cfg->erase     = lfs_rambd_erase;
-    cfg->sync      = lfs_rambd_sync;
-
-    cfg->read_size      = LFS_VFS_READ_SIZE;
-    cfg->prog_size      = LFS_VFS_PROG_SIZE;
-    cfg->block_size     = block_size;
-    cfg->block_count    = block_count;
-    cfg->block_cycles   = LFS_VFS_BLOCK_CYCLES;
-    cfg->cache_size     = cache_size;
-    cfg->lookahead_size = LFS_VFS_LOOKAHEAD_SIZE;
-
-    cfg->read_buffer      = fs->read_buf;
-    cfg->prog_buffer      = fs->prog_buf;
-    cfg->lookahead_buffer = fs->lookahead_buf;
-    cfg->context          = &fs->rambd;
-
-    /* 初始化 RAM 块设备（配置存入 fs 持久化） */
-    fs->rambd_cfg.read_size   = LFS_VFS_READ_SIZE;
-    fs->rambd_cfg.prog_size   = LFS_VFS_PROG_SIZE;
-    fs->rambd_cfg.erase_size  = block_size;
-    fs->rambd_cfg.erase_count = block_count;
-    fs->rambd_cfg.buffer      = fs->block_buf;
-
-    ret = lfs_rambd_create(cfg, &fs->rambd_cfg);
-    if (ret < 0) goto err_free;
-    fs->buf_owned_rambd = 1;
-
-    ret = littlefs_mount_with_config(path, cfg, fs);
-    if (ret < 0) goto err_rambd;
-
-    return 0;
-
-err_rambd:
-    lfs_rambd_destroy(cfg);
-err_free:
-    if (fs->lookahead_buf) kmem_free(fs->lookahead_buf);
-    if (fs->prog_buf)      kmem_free(fs->prog_buf);
-    if (fs->read_buf)      kmem_free(fs->read_buf);
-    if (fs->block_buf)     kmem_free(fs->block_buf);
-    kmem_free(fs);
     return ret;
 }
 
@@ -1191,29 +1111,31 @@ static int blkdev_lfs_sync(const struct lfs_config *c)
 #endif /* CONFIG_VFS_LITTLEFS_THREADSAFE */
 
 /* ================================================================
- * littlefs_mount — 通用 blkdev 挂载入口
+ * littlefs_mount_setup — VFS mount_setup 回调
  *
- * 自动解析设备名 → 构建 lfs_config → 挂载。
- * 调用者无需接触 lfs_config。
+ * 根据 drv_name 查找 blkdev → 构建 lfs_config → lfs_mount。
+ * 返回 fs_data 作为 vfs_mount 的 priv，失败返回 NULL。
  * ================================================================ */
 
-int littlefs_mount(const char *mount_path, const char *blkdev_name)
+static void *littlefs_mount_setup(const char *drv_name, int flags)
 {
     lfs_size_t block_size, block_count, cache_size;
     int ret;
     littlefs_fs_data_t *fs;
     blkdev_t *bdev;
 
-    if (!mount_path || !blkdev_name)
+    (void)flags;
+
+    if (!drv_name)
     {
-        return -EINVAL;
+        return NULL;
     }
 
     /* 1. 查找块设备 */
-    bdev = blkdev_find(blkdev_name);
+    bdev = blkdev_find(drv_name);
     if (!bdev)
     {
-        return -ENODEV;
+        return NULL;
     }
 
     /* 2. 获取设备几何参数 */
@@ -1228,7 +1150,7 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
 
     /* 3. 分配 fs_data */
     fs = kmem_alloc(sizeof(*fs));
-    if (!fs) return -ENOMEM;
+    if (!fs) return NULL;
     memset(fs, 0, sizeof(*fs));
     fs->fs_data_owned = 1;
 
@@ -1239,7 +1161,6 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
 
     if (!fs->read_buf || !fs->prog_buf || !fs->lookahead_buf)
     {
-        ret = -ENOMEM;
         goto err_free;
     }
     fs->buf_owned_read      = 1;
@@ -1256,9 +1177,6 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
     cfg->erase   = blkdev_lfs_erase;
     cfg->sync    = blkdev_lfs_sync;
 
-    /* RAM/Flash 块设备没有对齐限制，用较大粒度提升 littlefs 效率。
-     * bdev->read_size/write_size 是硬件最小单位（通常=1），
-     * 但对 littlefs 来说 16 是推荐的 prog 粒度。 */
     cfg->read_size      = LFS_VFS_READ_SIZE;
     cfg->prog_size      = LFS_VFS_PROG_SIZE;
     cfg->block_size     = block_size;
@@ -1277,21 +1195,25 @@ int littlefs_mount(const char *mount_path, const char *blkdev_name)
     cfg->unlock = blkdev_lfs_unlock;
 #endif
 
-    /* 6. 通过 littlefs_mount_with_config 完成挂载 */
-    ret = littlefs_mount_with_config(mount_path, cfg, fs);
-    if (ret < 0) goto err_free;
+    /* 6. 挂载（设备未格式化则先格式化） */
+    ret = lfs_mount(&fs->lfs, &fs->cfg);
+    if (ret < 0)
+    {
+        ret = lfs_format(&fs->lfs, &fs->cfg);
+        if (ret < 0) goto err_free;
 
-    /* 恢复所有权标记（littlefs_mount_with_config 重置了它） */
-    fs->fs_data_owned = 1;
+        ret = lfs_mount(&fs->lfs, &fs->cfg);
+        if (ret < 0) goto err_free;
+    }
 
-    return 0;
+    return fs;
 
 err_free:
     if (fs->lookahead_buf) kmem_free(fs->lookahead_buf);
     if (fs->prog_buf)      kmem_free(fs->prog_buf);
     if (fs->read_buf)      kmem_free(fs->read_buf);
     kmem_free(fs);
-    return ret;
+    return NULL;
 }
 
 #endif /* CONFIG_VFS_LITTLEFS */

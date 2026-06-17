@@ -108,28 +108,7 @@ static int verify_buf(const uint8_t *buf, size_t len, uint8_t seed)
 }
 
 /* ================================================================
- * 第1组：挂载检查
- * ================================================================ */
-
-/**
- * @brief 验证 /data 挂载点存在且为目录
- */
-static int test_littlefs_mount(void)
-{
-    vfs_node_t *node = NULL;
-    vfs_mount_t *mount = NULL;
-
-    int ret = vfs_lookup("/data", &node, &mount);
-    TEST_ASSERT(ret == 0, "mount point lookup");
-    TEST_ASSERT(node != NULL, "node not null");
-    TEST_ASSERT(node->type == VFS_NODE_DIR, "mount point is dir");
-    vfs_node_ref_dec(node);
-
-    return 0;
-}
-
-/* ================================================================
- * 第2组：基本文件读写
+ * 第1组：基本文件读写
  * ================================================================ */
 
 /**
@@ -1265,8 +1244,6 @@ static int test_root_operations(void)
  * ================================================================ */
 
 static test_case_t littlefs_test_cases[] = {
-    /* 挂载 */
-    { "mount",                test_littlefs_mount },
     /* 文件操作 */
     { "create/read/write",    test_file_create_read_write },
     { "append",               test_file_append },

@@ -51,6 +51,7 @@ typedef struct vfs_fs_ops
     struct vfs_node *(*create)(void *fs_priv, struct vfs_node *parent, const char *name, int type);
     int (*root_init)(void *fs_priv, struct vfs_node *root);
     void (*release_node)(void *fs_priv, struct vfs_node *node);
+    void *(*mount_setup)(const char *drv_name, int flags);
 } vfs_fs_ops_t;
 
 /* ================================================================
@@ -183,6 +184,7 @@ vfs_type_t *vfs_find_fs_type(const char *name);
 
 /* 挂载/卸载 */
 int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags);
+int vfs_mount_ext(const char *path, const char *fs_name, const char *drv_name, int flags);
 int vfs_umount(const char *path);
 
 /* 路径解析 */

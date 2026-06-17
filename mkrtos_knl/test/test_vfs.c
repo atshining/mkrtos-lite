@@ -95,6 +95,31 @@ static int test_vfs_mount(void)
     return 0;
 }
 
+static int test_vfs_mount_ext(void)
+{
+    vfs_node_t *node = NULL;
+    vfs_mount_t *mount = NULL;
+    int ret;
+
+    vfs_umount("/mnt_test");
+
+    ret = vfs_mount_ext("/mnt_test", "ramfs", NULL, 0);
+    TEST_ASSERT(ret == 0, "vfs_mount_ext ramfs");
+
+    ret = vfs_lookup("/mnt_test", &node, &mount);
+    TEST_ASSERT(ret == 0, "mount point lookup");
+    TEST_ASSERT(node->type == VFS_NODE_DIR, "mount point is dir");
+    vfs_node_ref_dec(node);
+
+    ret = vfs_umount("/mnt_test");
+    TEST_ASSERT(ret == 0, "umount");
+
+    ret = vfs_lookup("/mnt_test", &node, &mount);
+    TEST_ASSERT(ret < 0, "lookup after umount fails");
+
+    return 0;
+}
+
 /* ================================================================
  * 第2组：基本文件读写
  * ================================================================ */
@@ -1001,8 +1026,9 @@ static int test_root_cannot_unlink(void)
  * ================================================================ */
 
 static test_case_t vfs_test_cases[] = {
-    /* 第1组：基础和挂载 (1) */
+    /* 第1组：基础和挂载 (2) */
     { "mount",                    test_vfs_mount },
+    { "mount_ext",                test_vfs_mount_ext },
     /* 第2组：基本文件读写 (6) */
     { "file create/read/write",  test_file_create_read_write },
     { "file append",             test_file_append },

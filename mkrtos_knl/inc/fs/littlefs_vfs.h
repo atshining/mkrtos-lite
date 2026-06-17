@@ -8,7 +8,7 @@
  * @copyright Copyright (c) 2026
  *
  * 支持可插拔块设备后端，默认使用 RAM 块设备。
- * 文件系统可自动挂载到 /data，也可手动通过 mount_with_config 挂载。
+ * 文件系统挂载使用 vfs_mount_ext() 统一接口。
  */
 #pragma once
 
@@ -50,33 +50,6 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
  * @return int 0 成功，负值失败
  */
 int littlefs_destroy_mount(const char *path);
-
-/**
- * @brief 创建 RAM 块设备并挂载 littlefs（便捷函数）
- *
- * 内部调用 littlefs_mount_with_config，使用 lfs_rambd 后端。
- *
- * @param path    挂载路径（如 "/data"）
- * @param blk_cnt 块设备块数，0 使用 Kconfig 默认值
- * @return int 0 成功，负值失败
- */
-int littlefs_create_mount(const char *path, lfs_size_t blk_cnt);
-
-/**
- * @brief 挂载 LittleFS 到指定块设备（通用入口）
- *
- * 调用者只需提供挂载路径和块设备名称（如 "flash0"），
- * 底层自动通过 blkdev_find() 解析设备并构建 lfs_config。
- * 若设备未格式化，自动执行 lfs_format 后重试挂载。
- *
- * 使用示例：
- *   littlefs_mount("/data", "flash0");
- *
- * @param mount_path   VFS 挂载路径（如 "/data"）
- * @param blkdev_name  块设备名称（如 "flash0"）
- * @return int 0 成功，负值失败
- */
-int littlefs_mount(const char *mount_path, const char *blkdev_name);
 
 /** 默认块数（Kconfig 未启用时的后备值） */
 #ifndef LFS_VFS_DEFAULT_BLOCK_COUNT
