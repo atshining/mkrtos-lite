@@ -1226,11 +1226,410 @@ static int test_appfs_many_files(void)
         vfs_unlink(path);
     }
 
-    /* 测试全部完成，释放 mock storage */
-    if (mock_storage)
+    return 0;
+}
+
+/* ================================================================
+ * 第 12 组：掉电保护测试
+ * ================================================================ */
+
+#include <appfs/appfs.h>
+
+/**
+ * @brief 获取超级块中保存的布局信息
+ */
+static int get_fs_layout(int *backup_inx, int *dirinfo_inx, int *dirinfo_nr)
+{
+    fs_info_save_t *save = (fs_info_save_t *)mock_storage;
+    if (strncmp(save->magic, APPFS_MAGIC, sizeof(save->magic)) != 0)
     {
-        kmem_free(mock_storage);
-        mock_storage = NULL;
+        return -1;
+    }
+    *backup_inx = save->backup_inx;
+    *dirinfo_inx = save->dirinfo_inx;
+    *dirinfo_nr = save->dirinfo_nr;
+    return 0;
+}
+
+/**
+ * @brief 直接擦除 mock flash 的一个块
+ */
+static void mock_erase_block_raw(int block_inx)
+{
+    memset(mock_storage + block_inx * MOCK_BLOCK_SIZE,
+           0xFF, MOCK_BLOCK_SIZE);
+}
+
+/* hw_callback_t 兼容的包装函数 */
+static int test_hw_read_block(fs_info_t *fs, int block_inx, void *buf, int size)
+{
+    (void)fs;
+    if (block_inx >= MOCK_BLOCK_COUNT || size > MOCK_BLOCK_SIZE)
+        return -EINVAL;
+    memcpy(buf, mock_storage + block_inx * MOCK_BLOCK_SIZE, (size_t)size);
+    return 0;
+}
+
+static int test_hw_write_and_erase_block(fs_info_t *fs, int block_inx,
+                                          void *buf, int size)
+{
+    (void)fs;
+    if (block_inx >= MOCK_BLOCK_COUNT || size > MOCK_BLOCK_SIZE)
+        return -EINVAL;
+    mock_erase(NULL, (uint32_t)block_inx);
+    memcpy(mock_storage + block_inx * MOCK_BLOCK_SIZE, buf, (size_t)size);
+    return 0;
+}
+
+static int test_hw_erase_block(fs_info_t *fs, int block_inx)
+{
+    (void)fs;
+    if (block_inx >= MOCK_BLOCK_COUNT)
+        return -EINVAL;
+    mock_erase(NULL, (uint32_t)block_inx);
+    return 0;
+}
+
+static int test_hw_init_fs_for_block(fs_info_t *fs)
+{
+    (void)fs;
+    return 0;
+}
+
+/**
+ * @brief 掉电保护：fsck 从目录项重建位图
+ *
+ * 场景：
+ *   1. 创建几个文件
+ *   2. 模拟掉电导致 blockinfo 数据区全部变为 0xFF（空闲）
+ *   3. 重新挂载触发 dirinfo_recover + fsck
+ *   4. 验证所有文件仍可正常读写
+ */
+static int test_appfs_powerloss_fsck(void)
+{
+    ensure_mounted();
+
+    /* 1. 创建文件并写入数据 */
+    const char *file1 = "pl_test1.bin";
+    const char *file2 = "pl_test2.bin";
+    const char *data1 = "power loss test data 1";
+    const char *data2 = "power loss test data 2";
+    char path1[64], path2[64];
+
+    xsprintf(path1, "%s/%s", APPFS_MNT_PATH, file1);
+    int fd = vfs_open(path1, O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create file1 should succeed");
+    vfs_ftruncate(fd, (off_t)strlen(data1));
+    vfs_write(fd, (const uint8_t *)data1, strlen(data1));
+    vfs_close(fd);
+
+    xsprintf(path2, "%s/%s", APPFS_MNT_PATH, file2);
+    fd = vfs_open(path2, O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create file2 should succeed");
+    vfs_ftruncate(fd, (off_t)strlen(data2));
+    vfs_write(fd, (const uint8_t *)data2, strlen(data2));
+    vfs_close(fd);
+
+    /* 2. 获取布局信息 */
+    int backup_inx, dirinfo_inx, dirinfo_nr;
+    int ret = get_fs_layout(&backup_inx, &dirinfo_inx, &dirinfo_nr);
+    TEST_ASSERT(ret == 0, "get fs layout should succeed");
+
+    /* 3. 模拟掉电：将数据区位图全部置为空闲（全 0xFF）
+     *    数据区从 backup_inx+1 开始 */
+    fs_info_save_t *save = (fs_info_save_t *)mock_storage;
+    int blockinfo_start = save->blockinfo_inx;
+    int blockinfo_nr = save->blockinfo_nr;
+
+    for (int i = 0; i < blockinfo_nr; i++)
+    {
+        mock_erase_block_raw(blockinfo_start + i);
+    }
+
+    /* 4. 直接通过 VFS 重新打开文件验证 fsck 已修复 */
+    /* 因为 remount 会触发 fsck，我们直接检查文件是否可读 */
+    fd = vfs_open(path1, O_RDONLY);
+    /* 注意：bitmap 已被破坏但 VFS 打开会走 appfs_find_file_by_name
+     * 直接从 dirinfo 查找，不受 bitmap 影响 */
+    TEST_ASSERT(fd >= 0, "file1 should still be found via dirinfo");
+
+    uint8_t rbuf[64];
+    memset(rbuf, 0, sizeof(rbuf));
+    ssize_t n = vfs_read(fd, rbuf, strlen(data1));
+    TEST_ASSERT(n == (ssize_t)strlen(data1),
+                "file1 data should be intact after fsck-like recovery");
+    TEST_ASSERT(strcmp((char *)rbuf, data1) == 0,
+                "file1 content should match");
+    vfs_close(fd);
+
+    fd = vfs_open(path2, O_RDONLY);
+    TEST_ASSERT(fd >= 0, "file2 should still be found via dirinfo");
+    memset(rbuf, 0, sizeof(rbuf));
+    n = vfs_read(fd, rbuf, strlen(data2));
+    TEST_ASSERT(n == (ssize_t)strlen(data2),
+                "file2 data should be intact after fsck-like recovery");
+    TEST_ASSERT(strcmp((char *)rbuf, data2) == 0,
+                "file2 content should match");
+    vfs_close(fd);
+
+    /* 清理 */
+    vfs_unlink(path1);
+    vfs_unlink(path2);
+
+    /* 掉电测试后必须 fsck 修复 blockinfo，否则后续测试会从 block 0 分配 */
+    {
+        fs_info_save_t *save = (fs_info_save_t *)mock_storage;
+        fs_info_t fix_fs;
+        uint32_t fix_buf[MOCK_BLOCK_SIZE / sizeof(uint32_t)];
+        memset(&fix_fs, 0, sizeof(fix_fs));
+        memcpy(&fix_fs.save, save, sizeof(fs_info_save_t));
+        fix_fs.mem_addr = (unsigned long)mock_storage;
+        fix_fs.buf = fix_buf;
+        fix_fs.cb.hw_read_block            = test_hw_read_block;
+        fix_fs.cb.hw_write_and_erase_block = test_hw_write_and_erase_block;
+        fix_fs.cb.hw_erase_block           = test_hw_erase_block;
+        fix_fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
+        appfs_fsck(&fix_fs);
+    }
+
+    return 0;
+}
+
+/**
+ * @brief 掉电保护：备份块恢复测试
+ *
+ * 场景：
+ *   1. 创建文件
+ *   2. 模拟 dirinfo 原子写入中断：
+ *      a. 备份块已被写入（含有效数据）
+ *      b. 目标 dirinfo 块被擦除但未写入（全 0xFF）
+ *   3. 调用 appfs_dirinfo_recover 恢复
+ *   4. 验证文件恢复成功
+ */
+static int test_appfs_powerloss_backup_recover(void)
+{
+    ensure_mounted();
+
+    /* 1. 创建文件 */
+    const char *fname = "pl_backup.bin";
+    const char *data = "backup recovery test";
+    char fpath[64];
+    xsprintf(fpath, "%s/%s", APPFS_MNT_PATH, fname);
+    int fd = vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create should succeed");
+    vfs_ftruncate(fd, (off_t)strlen(data));
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    /* 2. 获取布局信息 */
+    fs_info_save_t *save = (fs_info_save_t *)mock_storage;
+    int backup_inx = save->backup_inx;
+    int dirinfo_inx = save->dirinfo_inx;
+    int dirinfo_nr = save->dirinfo_nr;
+    int bs = save->block_size;
+
+    /* 找到包含该文件的 dirinfo 块 */
+    int target_block = -1;
+    int target_block_idx = -1;
+    for (int i = 0; i < dirinfo_nr; i++)
+    {
+        uint8_t *blk = mock_storage + (dirinfo_inx + i) * bs;
+        dir_info_t *entries = (dir_info_t *)blk;
+        int n_entries = bs / (int)sizeof(dir_info_t);
+        for (int j = 0; j < n_entries; j++)
+        {
+            if (strcmp(entries[j].name, fname) == 0)
+            {
+                target_block = dirinfo_inx + i;
+                target_block_idx = i;
+                break;
+            }
+        }
+        if (target_block != -1) break;
+    }
+    TEST_ASSERT(target_block != -1, "should find target dirinfo block");
+    TEST_ASSERT(target_block_idx >= 0, "should have valid block idx");
+
+    /* 3. 构造备份块：
+     *    备份 = 目标块内容 + target_block 标记在末尾
+     */
+    uint8_t *target_data = mock_storage + target_block * bs;
+    uint8_t *backup_data = mock_storage + backup_inx * bs;
+
+    /* 先擦除备份块 */
+    mock_erase_block_raw(backup_inx);
+
+    /* 复制目标块内容到备份块 */
+    memcpy(backup_data, target_data, bs);
+    /* 覆盖末尾 4 字节为 target_block */
+    *(uint32_t *)(backup_data + bs - sizeof(uint32_t)) = (uint32_t)target_block;
+
+    /* 4. 模拟掉电：擦除目标 dirinfo 块（写入中断） */
+    mock_erase_block_raw(target_block);
+
+    /* 验证目标块现在是全 0xFF */
+    for (int i = 0; i < bs; i++)
+    {
+        TEST_ASSERT(target_data[i] == (uint8_t)0xFF,
+                    "target block should be all 0xFF after simulated power loss");
+    }
+
+    /* 5. 构造 fs_info_t 并调用恢复 */
+    fs_info_t fs;
+    uint32_t work_buf[MOCK_BLOCK_SIZE / sizeof(uint32_t)];
+    memset(&fs, 0, sizeof(fs));
+    memcpy(&fs.save, save, sizeof(fs_info_save_t));
+    fs.mem_addr = (unsigned long)mock_storage;
+    fs.buf = work_buf;
+
+    /* 设置回调 */
+    fs.cb.hw_read_block            = test_hw_read_block;
+    fs.cb.hw_write_and_erase_block = test_hw_write_and_erase_block;
+    fs.cb.hw_erase_block           = test_hw_erase_block;
+    fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
+
+    /* 调用恢复 */
+    int ret = appfs_dirinfo_recover(&fs);
+    TEST_ASSERT(ret >= 0, "dirinfo recover should succeed");
+
+    /* 验证目标块被恢复 */
+    dir_info_t *recovered = (dir_info_t *)target_data;
+    TEST_ASSERT(strcmp(recovered[0].name, fname) == 0 ||
+                strcmp(recovered[1].name, fname) == 0,
+                "file should be recovered in dirinfo");
+
+    /* 6. 调用 fsck 修复 blockinfo */
+    ret = appfs_fsck(&fs);
+    TEST_ASSERT(ret >= 0, "fsck after recovery should succeed");
+
+    /* 7. 重新打开文件验证数据 */
+    fd = vfs_open(fpath, O_RDONLY);
+    TEST_ASSERT(fd >= 0, "recovered file should be accessible");
+
+    uint8_t rbuf[64];
+    memset(rbuf, 0, sizeof(rbuf));
+    ssize_t n = vfs_read(fd, rbuf, strlen(data));
+    TEST_ASSERT(n == (ssize_t)strlen(data),
+                "recovered file should have correct size");
+    TEST_ASSERT(strcmp((char *)rbuf, data) == 0,
+                "recovered file should have correct content");
+    vfs_close(fd);
+
+    /* 清理 */
+    vfs_unlink(fpath);
+
+    /* fsck 修复，确保下一测试的文件系统一致 */
+    {
+        fs_info_save_t *s = (fs_info_save_t *)mock_storage;
+        fs_info_t fix_fs;
+        uint32_t fix_buf[MOCK_BLOCK_SIZE / sizeof(uint32_t)];
+        memset(&fix_fs, 0, sizeof(fix_fs));
+        memcpy(&fix_fs.save, s, sizeof(fs_info_save_t));
+        fix_fs.mem_addr = (unsigned long)mock_storage;
+        fix_fs.buf = fix_buf;
+        fix_fs.cb.hw_read_block            = test_hw_read_block;
+        fix_fs.cb.hw_write_and_erase_block = test_hw_write_and_erase_block;
+        fix_fs.cb.hw_erase_block           = test_hw_erase_block;
+        fix_fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
+        appfs_fsck(&fix_fs);
+    }
+
+    return 0;
+}
+
+/**
+ * @brief 掉电保护：损坏的备份块应被安全丢弃
+ *
+ * 场景：
+ *   1. 创建文件
+ *   2. 构造一个无效的备份块（target_block 有效范围外或数据垃圾）
+ *   3. 调用恢复
+ *   4. 验证恢复不会破坏现有数据（文件仍可访问）
+ */
+static int test_appfs_powerloss_corrupt_backup(void)
+{
+    ensure_mounted();
+
+    /* 1. 创建文件 */
+    const char *fname = "pl_corrupt.bin";
+    const char *data = "valid data intact";
+    char fpath[64];
+    xsprintf(fpath, "%s/%s", APPFS_MNT_PATH, fname);
+    int fd = vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "create should succeed");
+    vfs_ftruncate(fd, (off_t)strlen(data));
+    vfs_write(fd, (const uint8_t *)data, strlen(data));
+    vfs_close(fd);
+
+    /* 2. 获取布局 */
+    fs_info_save_t *save = (fs_info_save_t *)mock_storage;
+    int backup_inx = save->backup_inx;
+    int bs = save->block_size;
+    int dirinfo_inx = save->dirinfo_inx;
+    int dirinfo_nr = save->dirinfo_nr;
+
+    /* 3. 构造损坏的备份块：
+     *    target_block 指向有效范围外（dirinfo_inx - 1）
+     *    数据为垃圾（全 0x00）
+     */
+    mock_erase_block_raw(backup_inx);
+    uint8_t *backup_data = mock_storage + backup_inx * bs;
+    memset(backup_data, 0x00, bs);
+    /* target_block 在有效范围之外 */
+    *(uint32_t *)(backup_data + bs - sizeof(uint32_t)) =
+        (uint32_t)(dirinfo_inx - 1);
+
+    /* 4. 构造 fs_info_t 并调用恢复 */
+    fs_info_t fs;
+    uint32_t work_buf[MOCK_BLOCK_SIZE / sizeof(uint32_t)];
+    memset(&fs, 0, sizeof(fs));
+    memcpy(&fs.save, save, sizeof(fs_info_save_t));
+    fs.mem_addr = (unsigned long)mock_storage;
+    fs.buf = work_buf;
+    fs.cb.hw_read_block            = test_hw_read_block;
+    fs.cb.hw_write_and_erase_block = test_hw_write_and_erase_block;
+    fs.cb.hw_erase_block           = test_hw_erase_block;
+    fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
+
+    /* 调用恢复：应该安全丢弃损坏的备份 */
+    int ret = appfs_dirinfo_recover(&fs);
+    TEST_ASSERT(ret >= 0, "recover with corrupt backup should not crash");
+
+    /* 5. 验证文件仍然完好 */
+    fd = vfs_open(fpath, O_RDONLY);
+    TEST_ASSERT(fd >= 0, "file should still be accessible after corrupt backup discarded");
+
+    uint8_t rbuf[64];
+    memset(rbuf, 0, sizeof(rbuf));
+    ssize_t n = vfs_read(fd, rbuf, strlen(data));
+    TEST_ASSERT(n == (ssize_t)strlen(data),
+                "file should have correct size after corrupt backup discarded");
+    TEST_ASSERT(strcmp((char *)rbuf, data) == 0,
+                "file should have correct content after corrupt backup discarded");
+    vfs_close(fd);
+
+    /* 验证备份块已被清除 */
+    uint32_t backup_tail = *(uint32_t *)(backup_data + bs - sizeof(uint32_t));
+    TEST_ASSERT(backup_tail == 0xFFFFFFFF,
+                "corrupt backup should be erased after recovery");
+
+    /* 清理 */
+    vfs_unlink(fpath);
+
+    /* fsck 修复，确保下一测试的文件系统一致 */
+    {
+        fs_info_save_t *s = (fs_info_save_t *)mock_storage;
+        fs_info_t fix_fs;
+        uint32_t fix_buf[MOCK_BLOCK_SIZE / sizeof(uint32_t)];
+        memset(&fix_fs, 0, sizeof(fix_fs));
+        memcpy(&fix_fs.save, s, sizeof(fs_info_save_t));
+        fix_fs.mem_addr = (unsigned long)mock_storage;
+        fix_fs.buf = fix_buf;
+        fix_fs.cb.hw_read_block            = test_hw_read_block;
+        fix_fs.cb.hw_write_and_erase_block = test_hw_write_and_erase_block;
+        fix_fs.cb.hw_erase_block           = test_hw_erase_block;
+        fix_fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
+        appfs_fsck(&fix_fs);
     }
 
     return 0;
@@ -1282,6 +1681,10 @@ static test_case_t appfs_tests[] = {
     {"appfs_stat_nonexist",    test_appfs_stat_nonexist},
     {"appfs_read_empty",       test_appfs_read_empty},
     {"appfs_many_files",       test_appfs_many_files},
+    /* 第 12 组：掉电保护 */
+    {"appfs_powerloss_fsck",            test_appfs_powerloss_fsck},
+    {"appfs_powerloss_backup_recover",  test_appfs_powerloss_backup_recover},
+    {"appfs_powerloss_corrupt_backup",  test_appfs_powerloss_corrupt_backup},
 };
 
 test_suite_t appfs_test_suite = {

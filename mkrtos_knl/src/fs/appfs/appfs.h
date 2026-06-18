@@ -2,26 +2,15 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <assert.h>
+#include <util.h>
 struct hw_callback;
 typedef struct hw_callback hw_callback_t;
 struct fs_info;
 typedef struct fs_info fs_info_t;
 
-#ifndef ROUND_UP
-#define ROUND(a, b) (((a) / (b)) + (((a) % (b)) ? 1 : 0)) //!< a/b后的值向上取整
-#define ROUND_UP(a, b) ROUND(a, b)                        //!< a除b向上取整数
-#endif
-
-#ifndef MIN
-#define MIN(a, b) ((a) < (b) ? (a) : (b)) //!< 最小值
-#endif
-
-#ifndef ROUND_DOWN
-#define ROUND_DOWN(a, b) ((a) / (b)) //!< a/b向下取整
-#endif
 
 #define APPFS_MAGIC "APPFS"
-#define APPFS_VERSION 1
+#define APPFS_VERSION 2
 
 typedef struct fs_info_save
 {
@@ -32,6 +21,8 @@ typedef struct fs_info_save
 
     int dirinfo_inx; //!< 目录信息起始块号
     int dirinfo_nr;  //!< 目录信息块数量
+
+    int backup_inx; //!< 备份块号（dirinfo 原子写保护）
 
     int block_inx; //!< 块起始块号
     int block_nr;  //!< 块数量
@@ -80,6 +71,53 @@ int appfs_arrange_files(fs_info_t *info);
 int appfs_get_available_size(fs_info_t *info);
 int appfs_fsck(fs_info_t *info);
 int appfs_print_files(fs_info_t *info);
+
+/* ================================================================
+ * 掉电保护 API
+ * ================================================================ */
+
+/**
+ * @brief 原子写入 dirinfo 块（备份→擦写→清除备份）
+ * @param info      文件系统实例
+ * @param block_idx dirinfo 块相对索引（0 ~ dirinfo_nr-1）
+ * @param new_data  新内容（已在 info->buf 中准备就绪）
+ * @return 0 成功，<0 失败
+ */
+int appfs_dirinfo_atomic_write(fs_info_t *info, int block_idx, void *new_data);
+
+/**
+ * @brief 挂载时恢复中断的 dirinfo 操作
+ * @return 0 无恢复或恢复成功，<0 错误
+ */
+int appfs_dirinfo_recover(fs_info_t *info);
+
+/**
+ * @brief 查找连续 count 个空闲块（只读，不修改位图）
+ * @return 0 成功，<0 失败
+ */
+int appfs_find_blocks(fs_info_t *info, int *st, int *end, int count);
+
+/**
+ * @brief 标记块为已使用（位图写 0）
+ */
+int appfs_mark_blocks_used(fs_info_t *info, int st, int end);
+
+/**
+ * @brief 标记块为空闲（位图写 1）
+ */
+int appfs_mark_blocks_free(fs_info_t *info, int st, int end);
+
+/**
+ * @brief 重命名文件（原子操作）
+ * @return 0 成功，-EEXIST 新名已存在，-ENOENT 旧文件不存在
+ */
+int appfs_rename_file(fs_info_t *info, const char *old_name, const char *new_name);
+
+/**
+ * @brief 挂载文件系统（init + dirinfo_recover + fsck）
+ * @return 0 成功，<0 错误
+ */
+int appfs_mount(fs_info_t *info);
 static inline int appfs_get_total_size(fs_info_t *info)
 {
     return info->save.block_nr * info->save.block_size;

@@ -687,10 +687,7 @@ static int appfs_vfs_unlink(void *fs_priv, vfs_node_t *parent,
 }
 
 /**
- * @brief 重命名文件
- *
- * 直接修改 flash 上 dirinfo 条目的 name 字段。
- * appfs 不支持跨目录 rename（无子目录结构）。
+ * @brief 重命名文件 — 委托给 appfs_rename_file
  */
 static int appfs_vfs_rename(void *fs_priv, vfs_node_t *old_parent,
                              const char *old_name,
@@ -701,56 +698,7 @@ static int appfs_vfs_rename(void *fs_priv, vfs_node_t *old_parent,
     (void)new_parent;
 
     appfs_fs_data_t *fs_data = appfs_get_fs_data(fs_priv);
-
-    /* 检查新文件名是否已存在 */
-    if (appfs_find_file_by_name(&fs_data->fs, new_name))
-    {
-        return -EEXIST;
-    }
-
-    /* 查找旧文件 */
-    const dir_info_t *old_dir = appfs_find_file_by_name(&fs_data->fs,
-                                                         old_name);
-    if (!old_dir)
-    {
-        return -ENOENT;
-    }
-
-    /* 通过 appfs_write_dirinfo 更新名称：
-     * 使用 hw_read_block→修改→hw_write_and_erase_block 写回 flash */
-    dir_info_t new_info;
-    memcpy(&new_info, old_dir, sizeof(dir_info_t));
-    strncpy(new_info.name, new_name, APPFS_FILE_NAME_MAX);
-    new_info.name[APPFS_FILE_NAME_MAX - 1] = '\0';
-
-    /* 找到旧条目在 flash 中的位置并写回 */
-    int block_size = fs_data->fs.save.block_size;
-    for (int i = 0; i < fs_data->fs.save.dirinfo_nr; i++)
-    {
-        int block = fs_data->fs.save.dirinfo_inx + i;
-        int ret = fs_data->fs.cb.hw_read_block(&fs_data->fs, block,
-                                                fs_data->work_buf,
-                                                block_size);
-        if (ret < 0)
-        {
-            return ret;
-        }
-
-        int entries = block_size / (int)sizeof(dir_info_t);
-        for (int j = 0; j < entries; j++)
-        {
-            dir_info_t *entry = &((dir_info_t *)fs_data->work_buf)[j];
-            if (strcmp(entry->name, old_name) == 0)
-            {
-                *entry = new_info;
-                ret = fs_data->fs.cb.hw_write_and_erase_block(
-                    &fs_data->fs, block, fs_data->work_buf, block_size);
-                return ret;
-            }
-        }
-    }
-
-    return -ENOENT;
+    return appfs_rename_file(&fs_data->fs, old_name, new_name);
 }
 
 /**
@@ -891,16 +839,29 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
     }
 
     fs_info_save_t *save = (fs_info_save_t *)fs_data->work_buf;
-    if (strncmp(save->magic, APPFS_MAGIC, sizeof(save->magic)) == 0)
+    if (strncmp(save->magic, APPFS_MAGIC, sizeof(save->magic)) == 0 &&
+        save->version == APPFS_VERSION)
     {
-        /* 已格式化：复制超级块，调用 appfs_init */
+        /* 已格式化且版本匹配：挂载（含 init + recover + fsck） */
         memcpy(&fs_data->fs.save, save, sizeof(fs_info_save_t));
-        appfs_init(&fs_data->fs);
+        ret = appfs_mount(&fs_data->fs);
+        if (ret < 0)
+        {
+            printk("appfs: mount failed (ret=%d)\n", ret);
+        }
     }
     else
     {
-        /* 未格式化：自动格式化 */
-        printk("appfs: %s not formatted, auto-formatting...\n", drv_name);
+        /* 未格式化或版本不匹配：自动格式化 */
+        if (strncmp(save->magic, APPFS_MAGIC, sizeof(save->magic)) == 0)
+        {
+            printk("appfs: %s version mismatch (v%d != v%d), reformatting...\n",
+                   drv_name, save->version, APPFS_VERSION);
+        }
+        else
+        {
+            printk("appfs: %s not formatted, auto-formatting...\n", drv_name);
+        }
         int file_nr = CONFIG_VFS_APPFS_MAX_FILES;
         ret = appfs_format(&fs_data->fs, file_nr);
         if (ret < 0)
@@ -911,7 +872,11 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
             blkdev_put(bdev);
             return NULL;
         }
-        appfs_init(&fs_data->fs);
+        ret = appfs_mount(&fs_data->fs);
+        if (ret < 0)
+        {
+            printk("appfs: mount after format failed (ret=%d)\n", ret);
+        }
     }
 
     printk("appfs: mounted %s at 0x%lx, %d blocks x %d bytes\n",
