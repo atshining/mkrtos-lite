@@ -2,29 +2,12 @@
 #include <asm/thread_arch.h>
 #include <err.h>
 #include <util.h>
+#include <sys/syscall_nr.h>
 #if IS_ENABLED(CONFIG_VFS)
 #include <vfs.h>
 #endif
 
 typedef long (syscall_t)(entry_frame_t *entry);
-
-#define SYSCALL_REBOOT 0
-#define SYCALL_OPEN 1
-#define SYSCALL_CLOSE 2
-#define SYSCALL_READ 3
-#define SYSCALL_WRITE 4
-#define SYSCALL_LSEEK 5
-#define SYSCALL_IOCTL 6
-#define SYSCALL_STAT 7
-#define SYSCALL_FSTAT 8
-#define SYSCALL_LSTAT 9
-#define SYSCALL_MKDIR 10
-#define SYSCALL_RMDIR 11
-#define SYSCALL_UNLINK 12
-#define SYSCALL_RENAME 13
-#define SYSCALL_MKFIFO 17
-#define SYSCALL_THREAD_CREATE 18
-#define SYSCALL_THREAD_EXIT 19
 
 /* 从 entry_frame 提取 syscall 参数 */
 #define SYSCALL_ARG0(entry) ((entry)->ef_hard.rg0[0])
@@ -177,7 +160,7 @@ syscall_t *syscall_table[] = {
 void syscall_entry(entry_frame_t *entry)
 {
     /* syscall number is in r7 = entry->regs[3] */
-    umword_t nr = entry->regs[3];
+    umword_t nr = entry->regs[SC_REG7];
     long ret = -ENOSYS;
 
     if (nr < ARRARY_LEN(syscall_table) && syscall_table[nr])

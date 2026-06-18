@@ -1,0 +1,62 @@
+/**
+ * @file syscall.h
+ * @brief 用户态系统调用核心 — syscall 号定义与 SVC 调用原语
+ *
+ * 通过 SVC #128 触发内核系统调用。参数约定：
+ *   r7 = syscall 号
+ *   r0 = 参数 1 (同时作为返回值)
+ *   r1 = 参数 2
+ *   r2 = 参数 3
+ *   r3 = 参数 4 (目前未使用)
+ *
+ * 返回值约定：
+ *   负数 → 错误码 (errno = -ret)
+ *   非负 → 成功返回值
+ */
+
+#pragma once
+
+/* ================================================================
+ * 系统调用号 — 来自内核共享头文件，构建时自动拷贝
+ * ================================================================ */
+
+#include <sys/syscall_nr.h>
+
+/* POSIX 风格别名 */
+#define SYS_open    SYSCALL_OPEN
+#define SYS_close   SYSCALL_CLOSE
+#define SYS_read    SYSCALL_READ
+#define SYS_write   SYSCALL_WRITE
+#define SYS_lseek   SYSCALL_LSEEK
+#define SYS_ioctl   SYSCALL_IOCTL
+#define SYS_stat    SYSCALL_STAT
+#define SYS_fstat   SYSCALL_FSTAT
+#define SYS_lstat   SYSCALL_LSTAT
+#define SYS_mkdir   SYSCALL_MKDIR
+#define SYS_rmdir   SYSCALL_RMDIR
+#define SYS_unlink  SYSCALL_UNLINK
+#define SYS_rename  SYSCALL_RENAME
+
+/* ================================================================
+ * __syscall — 系统调用原语 (内联汇编)
+ *
+ * 将 C 调用约定转换为内核期望的寄存器布局后触发 SVC #128。
+ * 使用 GCC 寄存器变量确保参数精确放入对应寄存器。
+ * ================================================================ */
+
+static inline long __syscall(long nr, long a1, long a2, long a3)
+{
+    register long _nr asm("r7") = nr;
+    register long _r0 asm("r0") = a1;
+    register long _r1 asm("r1") = a2;
+    register long _r2 asm("r2") = a3;
+
+    asm volatile(
+        "svc #128\n"
+        : "+r"(_r0)          /* r0 既是输入也是返回值 */
+        : "r"(_r1), "r"(_r2), "r"(_nr)
+        : "memory", "r3"     /* 内核可能修改内存和 r3 */
+    );
+
+    return _r0;
+}

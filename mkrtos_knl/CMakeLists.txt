@@ -16,6 +16,7 @@ if(${CONFIG_ARCH} MATCHES "cortex-m")
 endif()
 
 include_directories(
+    ${CMAKE_CURRENT_LIST_DIR}/inc/
     ${CMAKE_CURRENT_LIST_DIR}/inc/knl/
     ${CMAKE_CURRENT_LIST_DIR}/inc/lib/
     ${CMAKE_CURRENT_LIST_DIR}/inc/fs/
