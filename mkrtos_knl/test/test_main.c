@@ -37,6 +37,9 @@ extern test_suite_t blkdev_test_suite;
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_LITTLEFS)
 extern test_suite_t mkfs_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_APPFS)
+extern test_suite_t appfs_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -62,6 +65,9 @@ static test_suite_t *test_suites[] = {
     #endif
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_LITTLEFS)
         &mkfs_test_suite,
+    #endif
+#if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_APPFS)
+        &appfs_test_suite,
     #endif
     &mpu_mem_test_suite,
 };

@@ -54,6 +54,7 @@ typedef struct vfs_fs_ops
     void *(*mount_setup)(const char *drv_name, int flags);
     int (*format)(void *fs_priv, const char *drv_name,
                   int argc, char *argv[]);
+    int (*truncate)(void *fs_priv, struct vfs_node *node, off_t size);
 } vfs_fs_ops_t;
 
 /* ================================================================
@@ -218,6 +219,8 @@ int vfs_mkdir(const char *path);
 int vfs_rmdir(const char *path);
 int vfs_unlink(const char *path);
 int vfs_rename(const char *oldpath, const char *newpath);
+int vfs_truncate(const char *path, off_t size);
+int vfs_ftruncate(int fd, off_t size);
 
 /* 初始化 */
 int vfs_init(void);

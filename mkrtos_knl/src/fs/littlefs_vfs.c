@@ -882,6 +882,33 @@ static void *littlefs_mount_setup(const char *drv_name, int flags);
 static int littlefs_format(void *fs_priv, const char *drv_name,
                            int argc, char *argv[]);
 
+/**
+ * @brief 截断文件 — 通过 lfs_file_truncate 实现
+ */
+static int littlefs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+{
+    if (!fs_priv || !node || node->type != VFS_NODE_FILE)
+    {
+        return -EINVAL;
+    }
+
+    lfs_t *lfs = littlefs_get_lfs(fs_priv);
+    littlefs_node_priv_t *np = (littlefs_node_priv_t *)node->priv;
+    lfs_file_t lf;
+    int ret;
+
+    ret = lfs_file_open(lfs, &lf, np->path, LFS_O_RDWR);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    ret = lfs_file_truncate(lfs, &lf, (lfs_size_t)size);
+    lfs_file_close(lfs, &lf);
+
+    return (ret < 0) ? ret : 0;
+}
+
 static const vfs_fs_ops_t littlefs_ops = {
     .open         = littlefs_open,
     .close        = littlefs_close,
@@ -901,6 +928,7 @@ static const vfs_fs_ops_t littlefs_ops = {
     .release_node = littlefs_release_node,
     .mount_setup  = littlefs_mount_setup,
     .format       = littlefs_format,
+    .truncate     = littlefs_truncate,
 };
 
 static vfs_type_t littlefs_type = {

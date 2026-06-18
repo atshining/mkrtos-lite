@@ -1176,6 +1176,66 @@ int vfs_rename(const char *oldpath, const char *newpath)
 }
 
 /* ================================================================
+ * truncate — 预分配文件大小
+ * ================================================================ */
+
+int vfs_ftruncate(int fd, off_t size)
+{
+    vfs_file_t *file = vfs_fd_get(fd);
+    if (!file || !file->node)
+    {
+        return -EBADF;
+    }
+
+    if (file->node->type == VFS_NODE_DIR)
+    {
+        return -EISDIR;
+    }
+
+    if (!file->node->ops || !file->node->ops->truncate)
+    {
+        return -ENOSYS;
+    }
+
+    return file->node->ops->truncate(file->node->fs_priv, file->node, size);
+}
+
+int vfs_truncate(const char *path, off_t size)
+{
+    vfs_node_t *node;
+    vfs_mount_t *mount;
+    int ret;
+
+    if (!path)
+    {
+        return -EINVAL;
+    }
+
+    ret = vfs_lookup(path, &node, &mount);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    if (node->type == VFS_NODE_DIR)
+    {
+        vfs_node_ref_dec(node);
+        return -EISDIR;
+    }
+
+    if (!node->ops || !node->ops->truncate)
+    {
+        vfs_node_ref_dec(node);
+        return -ENOSYS;
+    }
+
+    ret = node->ops->truncate(node->fs_priv, node, (off_t)size);
+    vfs_node_ref_dec(node);
+
+    return ret;
+}
+
+/* ================================================================
  * 初始化
  * ================================================================ */
 

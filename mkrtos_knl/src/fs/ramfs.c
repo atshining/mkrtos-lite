@@ -750,6 +750,55 @@ static vfs_node_t *ramfs_create(void *fs_priv, vfs_node_t *parent, const char *n
  * ramfs 文件系统操作接口
  * ================================================================ */
 
+static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+{
+    (void)fs_priv;
+
+    if (!node || node->type != VFS_NODE_FILE)
+    {
+        return -EINVAL;
+    }
+
+    ramfs_file_data_t *fd = (ramfs_file_data_t *)node->priv;
+    if (!fd)
+    {
+        return -EIO;
+    }
+
+    if ((size_t)size < fd->size)
+    {
+        /* 缩小：仅调整 size，不修改缓冲区 */
+        fd->size = (size_t)size;
+        return 0;
+    }
+
+    if ((size_t)size > (off_t)fd->capacity)
+    {
+        /* 扩容 */
+        uint8_t *new_data = kmem_alloc((size_t)size);
+        if (!new_data)
+        {
+            return -ENOMEM;
+        }
+        memcpy(new_data, fd->data, fd->size);
+        if (fd->data)
+        {
+            kmem_free(fd->data);
+        }
+        fd->data     = new_data;
+        fd->capacity = (size_t)size;
+    }
+
+    /* 扩展区域填零（POSIX 语义） */
+    if ((size_t)size > fd->size)
+    {
+        memset(fd->data + fd->size, 0, (size_t)size - fd->size);
+    }
+    fd->size = (size_t)size;
+
+    return 0;
+}
+
 static const vfs_fs_ops_t ramfs_ops = {
     .open         = ramfs_open,
     .close        = ramfs_close,
@@ -767,6 +816,7 @@ static const vfs_fs_ops_t ramfs_ops = {
     .create       = ramfs_create,
     .root_init    = ramfs_root_init,
     .release_node = ramfs_release_node,
+    .truncate     = ramfs_truncate,
 };
 
 /* ================================================================

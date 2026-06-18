@@ -203,6 +203,26 @@ menu "VFS config"
             with -ENAMETOOLONG. Uses fixed-size buffers to avoid
             heap fragmentation from frequent path allocations.
 
+    config VFS_APPFS
+        bool "Enable appfs (flat flash filesystem for XIP binaries)"
+        depends on VFS
+        depends on BLKDEV
+        default n
+        help
+            Enable the appfs flat filesystem backed by a blkdev device.
+            Designed for NOR flash where files are accessed via
+            memory-mapped addresses (XIP - eXecute In Place).
+
+            Requires a blkdev driver that implements BLKDEV_IOC_GET_BASE_ADDR.
+
+    config VFS_APPFS_MAX_FILES
+        int "Maximum number of files in appfs"
+        depends on VFS_APPFS
+        default 32
+        help
+            Maximum number of file entries (dir_info_t slots).
+            Determines the dirinfo area size.
+
     config VFS_FD_MAX
         int "Maximum open files per task"
         depends on VFS

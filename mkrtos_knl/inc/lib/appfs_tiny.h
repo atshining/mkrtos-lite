@@ -1,7 +1,12 @@
 #pragma once
 
+#include <util.h>
 #include <types.h>
 #include <assert.h>
+
+#if IS_ENABLED(CONFIG_VFS_APPFS)
+/* 启用完整 appfs VFS 适配时，appfs_tiny 被屏蔽，类型见 appfs/appfs.h */
+#else
 
 struct hw_callback;
 typedef struct hw_callback hw_callback_t;
@@ -50,3 +55,5 @@ fs_info_t *appfs_get_form_addr(void *addr);
 const dir_info_t *appfs_find_file_by_name(fs_info_t *info, const char *name);
 umword_t appfs_find_file_addr_by_name(fs_info_t *info, const char *name, size_t *size);
 umword_t appfs_get_used_size(fs_info_t *info);
+
+#endif /* !CONFIG_VFS_APPFS */

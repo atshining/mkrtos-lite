@@ -24,7 +24,8 @@
 #define MOCK_BLOCK_COUNT CONFIG_VFS_LITTLEFS_BLOCK_COUNT
 #define MOCK_TOTAL_SIZE  (MOCK_BLOCK_SIZE * MOCK_BLOCK_COUNT)
 
-static uint8_t mock_storage[MOCK_TOTAL_SIZE];
+/* 动态分配避免占用大量 BSS */
+static uint8_t *mock_storage;
 
 static void mock_reset(void)
 {
@@ -99,6 +100,11 @@ static void ensure_device_registered(void)
     static int registered = 0;
     if (!registered)
     {
+        if (!mock_storage)
+        {
+            mock_storage = kmem_alloc(MOCK_TOTAL_SIZE);
+        }
+        mock_reset();
         blkdev_register(&test_blk);
         registered = 1;
     }
@@ -200,6 +206,13 @@ static int test_format_bad_device(void)
 {
     int ret = do_format("ghost_device", 0, NULL);
     TEST_ASSERT(ret < 0, "format with nonexistent device should fail");
+
+    /* 最后一个测试，释放 mock storage */
+    if (mock_storage)
+    {
+        kmem_free(mock_storage);
+        mock_storage = NULL;
+    }
 
     return 0;
 }

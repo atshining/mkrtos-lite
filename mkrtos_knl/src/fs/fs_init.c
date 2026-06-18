@@ -23,6 +23,10 @@
 #include <littlefs_vfs.h>
 #endif
 
+#if IS_ENABLED(CONFIG_VFS_APPFS)
+#include <appfs_vfs.h>
+#endif
+
 #if IS_ENABLED(CONFIG_VFS)
 static void vfs_system_init(void)
 {
@@ -32,6 +36,10 @@ static void vfs_system_init(void)
     ramfs_init();
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
     littlefs_init();
+#endif
+
+#if IS_ENABLED(CONFIG_VFS_APPFS)
+    appfs_vfs_init();
 #endif
 
     vfs_mount_ext("/", "ramfs", NULL, 0);
@@ -48,7 +56,7 @@ static void vfs_system_init(void)
     }
 #endif
 
-#if 1
+#if 0
     {
         int ret = vfs_mount_ext("/mnt", "littlefs", "flash0_littlefs", 0);
         if (ret < 0)
@@ -58,6 +66,18 @@ static void vfs_system_init(void)
     }
 #endif
 #endif /* CONFIG_VFS_LITTLEFS */
+
+#if IS_ENABLED(CONFIG_VFS_APPFS)
+#if 0
+    {
+        int ret = vfs_mount_ext("/app", "appfs", "flash0_appfs", 0);
+        if (ret < 0)
+        {
+            printk("vfs_mount_ext /app failed: %d\n", ret);
+        }
+    }
+#endif
+#endif
 }
 
 INIT_STAGE2(vfs_system_init);

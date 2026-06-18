@@ -71,7 +71,7 @@
  * 可通过 ioctl BLKDEV_IOC_SET_START 动态调整。
  */
 #ifndef CONFIG_FLASH_START_BLOCK
-#define CONFIG_FLASH_START_BLOCK 4
+#define CONFIG_FLASH_START_BLOCK 0
 #endif
 
 /* ================================================================
@@ -300,16 +300,6 @@ static int flash_sync(void *priv)
  *   BLKDEV_IOC_GET_GEOM — 获取设备几何信息
  *   BLKDEV_IOC_SET_START — 设置起始逻辑块
  */
-#define BLKDEV_IOC_GET_GEOM   0x01
-#define BLKDEV_IOC_SET_START  0x02
-
-typedef struct blkdev_geom {
-    uint32_t block_size;
-    uint32_t block_count;
-    uint32_t read_size;
-    uint32_t write_size;
-} blkdev_geom_t;
-
 static int flash_ioctl(void *priv, int cmd, void *arg)
 {
     flash_dev_priv_t *fp = (flash_dev_priv_t *)priv;
@@ -330,6 +320,11 @@ static int flash_ioctl(void *priv, int cmd, void *arg)
     case BLKDEV_IOC_SET_START:
         if (!arg) return -EINVAL;
         fp->start_block = *(const uint32_t *)arg;
+        return 0;
+
+    case BLKDEV_IOC_GET_BASE_ADDR:
+        if (!arg) return -EINVAL;
+        *(uint32_t *)arg = fp->base_addr + fp->start_block * FLASH_BLOCK_SIZE;
         return 0;
 
     default:

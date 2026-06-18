@@ -25,3 +25,9 @@ if(${CONFIG_VFS_LITTLEFS})
     )
     target_compile_definitions(fs PRIVATE LFS_DEFINES=littlefs_port.h)
 endif()
+
+# appfs 支持 — 仅在 Kconfig 中启用时编译
+if(${CONFIG_VFS_APPFS})
+    target_sources(fs PRIVATE appfs/appfs.c)
+    target_include_directories(fs PUBLIC ${CMAKE_CURRENT_LIST_DIR}/appfs/)
+endif()

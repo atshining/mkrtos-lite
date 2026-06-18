@@ -1,3 +1,6 @@
+#include <util.h>
+
+#if !IS_ENABLED(CONFIG_VFS_APPFS)
 
 #include <string.h>
 #include <assert.h>
@@ -100,3 +103,5 @@ umword_t appfs_get_used_size(fs_info_t *info)
     }
     return used;
 }
+
+#endif /* !CONFIG_VFS_APPFS */

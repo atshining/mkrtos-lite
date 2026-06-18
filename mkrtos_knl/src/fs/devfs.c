@@ -360,6 +360,14 @@ static int devfs_rename(void *fs_priv, vfs_node_t *old_parent, const char *old_n
  * devfs 文件系统操作接口
  * ================================================================ */
 
+static int devfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+{
+    (void)fs_priv;
+    (void)node;
+    (void)size;
+    return -ENOTSUP;
+}
+
 static const vfs_fs_ops_t devfs_ops = {
     .open         = devfs_open,
     .close        = devfs_close,
@@ -377,6 +385,7 @@ static const vfs_fs_ops_t devfs_ops = {
     .create       = devfs_create,
     .root_init    = devfs_root_init,
     .release_node = devfs_release_node,
+    .truncate     = devfs_truncate,
 };
 
 /* ================================================================

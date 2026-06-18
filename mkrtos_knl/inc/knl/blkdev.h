@@ -99,3 +99,19 @@ static inline blkdev_t *blkdev_parent(blkdev_t *dev)
         return ((blkdev_partition_t *)dev)->parent;
     return dev;
 }
+
+/* ================================================================
+ * 标准 IOCTL 命令
+ * ================================================================ */
+
+#define BLKDEV_IOC_GET_GEOM      0x01  /* 获取设备几何信息 */
+#define BLKDEV_IOC_SET_START     0x02  /* 设置起始逻辑块 */
+#define BLKDEV_IOC_GET_BASE_ADDR 0x03  /* 获取设备内存映射基地址 */
+
+/** @brief 块设备几何信息 */
+typedef struct blkdev_geom {
+    uint32_t block_size;
+    uint32_t block_count;
+    uint32_t read_size;
+    uint32_t write_size;
+} blkdev_geom_t;

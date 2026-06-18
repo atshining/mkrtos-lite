@@ -8,10 +8,13 @@
  * @copyright Copyright (c) 2023
  *
  */
+#include <util.h>
 #include <types.h>
 #include <app.h>
 #include <err.h>
+#if !IS_ENABLED(CONFIG_VFS_APPFS)
 #include <appfs_tiny.h>
+#endif
 #include <printk.h>
 #include <task.h>
 #include <kmem.h>
@@ -50,6 +53,7 @@ static int app_mem_init(app_info_t *app, task_t *tk)
     return 0;
 }
 
+#if !IS_ENABLED(CONFIG_VFS_APPFS)
 int app_lunch(const char *name)
 {
     app_info_t *app;
@@ -81,3 +85,4 @@ int app_lunch(const char *name)
     // TODO: Execute the application
     return 0;
 }
+#endif /* !CONFIG_VFS_APPFS */
