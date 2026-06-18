@@ -52,6 +52,8 @@ typedef struct vfs_fs_ops
     int (*root_init)(void *fs_priv, struct vfs_node *root);
     void (*release_node)(void *fs_priv, struct vfs_node *node);
     void *(*mount_setup)(const char *drv_name, int flags);
+    int (*format)(void *fs_priv, const char *drv_name,
+                  int argc, char *argv[]);
 } vfs_fs_ops_t;
 
 /* ================================================================

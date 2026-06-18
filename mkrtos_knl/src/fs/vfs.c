@@ -165,7 +165,17 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
         return -ENOMEM;
     }
 
-    vfs_node_init(mount->root, "/", VFS_NODE_DIR);
+    /* 根节点名称须为堆分配，release_node 回调会释放它 */
+    char *root_name = kmem_alloc(2);
+    if (!root_name)
+    {
+        kmem_free(mount->root);
+        kmem_free(mount);
+        return -ENOMEM;
+    }
+    memcpy(root_name, "/", 2);
+
+    vfs_node_init(mount->root, root_name, VFS_NODE_DIR);
     mount->root->ops = fs_type->ops;
     mount->root->fs_priv = priv;
 
@@ -175,7 +185,8 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
         int init_ret = fs_type->ops->root_init(priv, mount->root);
         if (init_ret < 0)
         {
-            kmem_free(mount->root);
+            /* root_init 可能已分配 priv 数据，走 release_node 清理 */
+            vfs_node_ref_dec(mount->root);
             kmem_free(mount);
             return init_ret;
         }

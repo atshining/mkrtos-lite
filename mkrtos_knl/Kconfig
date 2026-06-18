@@ -275,6 +275,23 @@ menu "Shell config"
 
             Commands included: mkrtos (system info), tick (tick count),
             test (run kernel tests), plus built-in help/cmds/clear.
+
+    config SHELL_MKFS
+        bool "Enable mkfs shell command"
+        depends on SHELL
+        depends on BLKDEV
+        depends on VFS
+        default y
+        help
+            Enable the 'mkfs' shell command to format a block device
+            with a filesystem. The command dispatches to the active
+            filesystem's format callback via VFS, so no filesystem-
+            specific logic exists in the shell layer.
+
+            Usage: mkfs -t <fstype> <device> [options]
+              -t <fstype>   Filesystem type (e.g., littlefs)
+              <device>      Block device path (e.g., /dev/ram0)
+              [options]     FS-specific parameters
 endmenu
 
 endmenu

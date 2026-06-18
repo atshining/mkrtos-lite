@@ -676,3 +676,68 @@ static int cmd_blkdev(int argc, char *argv[])
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  blkdev, cmd_blkdev, show block devices & partitions (blkdev [pt]));
+
+#if IS_ENABLED(CONFIG_SHELL_MKFS)
+/**
+ * @brief mkfs - 格式化块设备
+ *
+ * 用法: mkfs -t <fstype> <device> [options]
+ *   -t <fstype>  文件系统类型（通过 vfs_fs_ops_t.format 回调分发）
+ *   <device>     块设备路径（如 /dev/ram0 或 ram0）
+ *   其余参数由各文件系统的 format 回调自行解析
+ */
+static int cmd_mkfs(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    const char *fstype = NULL;
+    const char *devpath = NULL;
+    vfs_type_t *fs_type;
+    int ret, i, fmt_argc;
+    char **fmt_argv;
+
+    for (i = 1; i < argc;)
+    {
+        if (strcmp(argv[i], "-t") == 0 && i + 1 < argc)
+        {
+            fstype = argv[i + 1];
+            i += 2;
+        }
+        else
+        {
+            devpath = argv[i];
+            i++;
+            break;
+        }
+    }
+
+    if (!fstype || !devpath)
+    {
+        shellWriteString(s, "usage: mkfs -t <fstype> <device> [options]\r\n");
+        return -1;
+    }
+
+    if (strncmp(devpath, "/dev/", 5) == 0)
+        devpath += 5;
+
+    fs_type = vfs_find_fs_type(fstype);
+    if (!fs_type || !fs_type->ops || !fs_type->ops->format)
+    {
+        shellWriteString(s, "mkfs: unsupported or unknown filesystem type\r\n");
+        return -1;
+    }
+
+    fmt_argc = argc - i;
+    fmt_argv = argv + i;
+
+    ret = fs_type->ops->format(NULL, devpath, fmt_argc, fmt_argv);
+
+    if (ret == 0)
+        shellWriteString(s, "mkfs: format complete\r\n");
+    else
+        shellWriteString(s, "mkfs: format failed\r\n");
+
+    return ret;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 mkfs, cmd_mkfs, format a block device (mkfs -t <fstype> <device> [options]));
+#endif /* CONFIG_SHELL_MKFS */
