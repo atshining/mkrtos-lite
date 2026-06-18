@@ -1,16 +1,17 @@
 /**
  * @file test_mq.c
  * @author ATShining (1358745329@qq.com)
- * @brief 消息队列测试套件 — 固定槽位、超时、多线程、静态初始化
- * @version 0.3
+ * @brief 消息队列测试套件 — 环形 FIFO，定长消息，超时、多线程、静态初始化
+ * @version 0.4
  * @date 2024-01-01
  *
  * @copyright Copyright (c) 2024
  *
- * 消息队列 v0.3 基于固定槽位内存池：
- * - 初始化时指定 msg_size，池划分为等大槽位。
- * - O(1) 分配/释放，零碎片。
- * - 发送超过 msg_size 的数据返回 -EMSGSIZE。
+ * 消息队列 v0.4 基于环形 FIFO：
+ * - 创建时指定固定 msg_size，消息传递始终为 msg_size 字节。
+ * - O(1) 收发，零碎片，零消息头开销。
+ * - 不再有 -EMSGSIZE 错误、不再有截断逻辑。
+ * - msg_size 必须 > 0，收发数据必须为 msg_size 字节。
  */
 #include <test.h>
 #include <message_queue.h>
@@ -21,28 +22,28 @@
 #include <scheduler.h>
 #include <asm/thread_arch.h>
 #include <err.h>
+#include <string.h>
 
 /* ================================================================
  * 测试 A: 基本发送与接收
  * ================================================================ */
 static int test_mq_basic_send_recv(void)
 {
-    message_queue_t *mq = mq_create(10, 32);
+    message_queue_t *mq = mq_create(10, 10);
     TEST_ASSERT(mq != NULL, "mq_create should succeed");
     TEST_ASSERT(mq_get_count(mq) == 0, "initial count should be 0");
 
-    const char *data = "Hello MQ!";
-    size_t len = 10;
-    int ret = mq_send(mq, data, len);
+    const char data[10] = "Hello MQ!";
+    int ret = mq_send(mq, data);
     TEST_ASSERT(ret == 0, "mq_send should succeed");
     TEST_ASSERT(mq_get_count(mq) == 1, "count should be 1 after send");
 
-    char buf[32] = {0};
-    ssize_t rlen = mq_recv(mq, buf, sizeof(buf));
-    TEST_ASSERT(rlen == (ssize_t)len, "recv length should match sent length");
+    char buf[10];
+    ssize_t rlen = mq_recv(mq, buf);
+    TEST_ASSERT(rlen == 10, "recv should return msg_size (10)");
     TEST_ASSERT(mq_get_count(mq) == 0, "count should be 0 after recv");
 
-    for (size_t i = 0; i < len; i++)
+    for (size_t i = 0; i < 10; i++)
     {
         TEST_ASSERT(buf[i] == data[i], "received data should match sent data");
     }
@@ -56,28 +57,24 @@ static int test_mq_basic_send_recv(void)
  * ================================================================ */
 static int test_mq_multi_msgs(void)
 {
-    message_queue_t *mq = mq_create(10, 16);
+    message_queue_t *mq = mq_create(10, sizeof(int));
     TEST_ASSERT(mq != NULL, "mq_create should succeed");
 
-    const char *msgs[] = {"msg0", "msg1", "msg2", "msg3", "msg4"};
-    size_t sizes[] = {4, 4, 4, 4, 4};
+    int msgs[] = {100, 200, 300, 400, 500};
 
     for (int i = 0; i < 5; i++)
     {
-        int ret = mq_send(mq, msgs[i], sizes[i]);
+        int ret = mq_send(mq, &msgs[i]);
         TEST_ASSERT(ret == 0, "each send should succeed");
     }
     TEST_ASSERT(mq_get_count(mq) == 5, "count should be 5 after 5 sends");
 
     for (int i = 0; i < 5; i++)
     {
-        char buf[16] = {0};
-        ssize_t rlen = mq_recv(mq, buf, sizeof(buf));
-        TEST_ASSERT(rlen == (ssize_t)sizes[i], "recv length should match");
-        for (size_t j = 0; j < sizes[i]; j++)
-        {
-            TEST_ASSERT(buf[j] == msgs[i][j], "FIFO: data should match");
-        }
+        int val;
+        ssize_t rlen = mq_recv(mq, &val);
+        TEST_ASSERT(rlen == (ssize_t)sizeof(int), "recv should return msg_size");
+        TEST_ASSERT(val == msgs[i], "FIFO: data should match");
     }
     TEST_ASSERT(mq_get_count(mq) == 0, "count should be 0 after all recvs");
 
@@ -92,11 +89,12 @@ static int test_mq_multi_msgs(void)
 static message_queue_t *g_full_mq;
 static volatile int g_sender_result;
 static volatile int g_sender_done;
+static int g_send_data = 0xDEAD;
 
 static void full_sender_entry(void *arg)
 {
     (void)arg;
-    int ret = mq_send_timeout(g_full_mq, "data", 4, 1000);
+    int ret = mq_send_timeout(g_full_mq, &g_send_data, 1000);
     g_sender_result = ret;
     g_sender_done = 1;
 }
@@ -104,12 +102,13 @@ static void full_sender_entry(void *arg)
 static int test_mq_send_block(void)
 {
     thread_t *sender;
+    int v1 = 0xAAA, v2 = 0xBBB;
 
-    g_full_mq = mq_create(2, 16);
+    g_full_mq = mq_create(2, sizeof(int));
     TEST_ASSERT(g_full_mq != NULL, "mq_create should succeed");
 
-    TEST_ASSERT(mq_send(g_full_mq, "msg0", 4) == 0, "first send");
-    TEST_ASSERT(mq_send(g_full_mq, "msg1", 4) == 0, "second send");
+    TEST_ASSERT(mq_send(g_full_mq, &v1) == 0, "first send");
+    TEST_ASSERT(mq_send(g_full_mq, &v2) == 0, "second send");
     TEST_ASSERT(mq_get_count(g_full_mq) == 2, "count should be 2 (full)");
 
     g_sender_result = 999;
@@ -123,9 +122,9 @@ static int test_mq_send_block(void)
     }
     TEST_ASSERT(g_sender_done == 0, "sender should be blocked");
 
-    char buf[16];
-    ssize_t rlen = mq_recv(g_full_mq, buf, sizeof(buf));
-    TEST_ASSERT(rlen == 4, "should receive 4 bytes");
+    int buf;
+    ssize_t rlen = mq_recv(g_full_mq, &buf);
+    TEST_ASSERT(rlen == (ssize_t)sizeof(int), "should receive msg_size bytes");
 
     while (!g_sender_done)
     {
@@ -150,8 +149,8 @@ static void recv_timeout_entry(void *arg)
 {
     message_queue_t *mq = (message_queue_t *)arg;
     umword_t start = sys_tick_cnt_get();
-    char buf[16];
-    ssize_t ret = mq_recv_timeout(mq, buf, sizeof(buf), 100);
+    int buf;
+    ssize_t ret = mq_recv_timeout(mq, &buf, 100);
     umword_t end = sys_tick_cnt_get();
 
     g_recv_timeout_result = ret;
@@ -162,7 +161,7 @@ static void recv_timeout_entry(void *arg)
 static int test_mq_recv_timeout(void)
 {
     thread_t *recver;
-    message_queue_t *mq = mq_create(5, 16);
+    message_queue_t *mq = mq_create(5, sizeof(int));
     TEST_ASSERT(mq != NULL, "mq_create should succeed");
 
     g_recv_timeout_done = 0;
@@ -196,7 +195,8 @@ static volatile int g_send_timeout_result;
 static void send_timeout_entry(void *arg)
 {
     (void)arg;
-    int ret = mq_send_timeout(g_full_mq, "data", 4, 100);
+    int val = 0xBEEF;
+    int ret = mq_send_timeout(g_full_mq, &val, 100);
     g_send_timeout_result = ret;
     g_sender_done = 1;
 }
@@ -204,11 +204,12 @@ static void send_timeout_entry(void *arg)
 static int test_mq_send_timeout(void)
 {
     thread_t *sender;
+    int val = 0xF00D;
 
-    g_full_mq = mq_create(1, 16);
+    g_full_mq = mq_create(1, sizeof(int));
     TEST_ASSERT(g_full_mq != NULL, "mq_create should succeed");
 
-    TEST_ASSERT(mq_send(g_full_mq, "msg0", 4) == 0, "fill queue");
+    TEST_ASSERT(mq_send(g_full_mq, &val) == 0, "fill queue");
 
     g_send_timeout_result = 999;
     g_sender_done = 0;
@@ -235,20 +236,22 @@ static int test_mq_send_timeout(void)
  * ================================================================ */
 static int test_mq_try_send(void)
 {
-    message_queue_t *mq = mq_create(2, 16);
+    message_queue_t *mq = mq_create(2, sizeof(int));
     TEST_ASSERT(mq != NULL, "mq_create should succeed");
 
-    TEST_ASSERT(mq_try_send(mq, "data1", 5) == 0, "first try_send");
-    TEST_ASSERT(mq_try_send(mq, "data2", 5) == 0, "second try_send");
+    int v1 = 1, v2 = 2, v3 = 3;
+
+    TEST_ASSERT(mq_try_send(mq, &v1) == 0, "first try_send");
+    TEST_ASSERT(mq_try_send(mq, &v2) == 0, "second try_send");
 
     /* 队列满 */
-    int ret = mq_try_send(mq, "data3", 5);
+    int ret = mq_try_send(mq, &v3);
     TEST_ASSERT(ret == -EAGAIN, "try_send on full queue should return -EAGAIN");
     TEST_ASSERT(mq_get_count(mq) == 2, "count should still be 2");
 
-    char buf[16];
-    mq_recv(mq, buf, sizeof(buf));
-    ret = mq_try_send(mq, "data3", 5);
+    int buf;
+    mq_recv(mq, &buf);
+    ret = mq_try_send(mq, &v3);
     TEST_ASSERT(ret == 0, "try_send after recv should succeed");
 
     mq_destroy(mq);
@@ -266,8 +269,8 @@ static volatile ssize_t g_recver_size;
 static void recver_entry(void *arg)
 {
     (void)arg;
-    char buf[32];
-    ssize_t ret = mq_recv(g_wake_mq, buf, sizeof(buf));
+    int buf;
+    ssize_t ret = mq_recv(g_wake_mq, &buf);
     if (ret > 0)
     {
         g_recver_got_data = 1;
@@ -280,7 +283,7 @@ static int test_mq_send_wakes_recver(void)
 {
     thread_t *recver;
 
-    g_wake_mq = mq_create(5, 16);
+    g_wake_mq = mq_create(5, sizeof(int));
     TEST_ASSERT(g_wake_mq != NULL, "mq_create should succeed");
 
     g_recver_got_data = 0;
@@ -294,7 +297,8 @@ static int test_mq_send_wakes_recver(void)
         __asm__ volatile("nop");
     }
 
-    int ret = mq_send(g_wake_mq, "wake!", 5);
+    int val = 42;
+    int ret = mq_send(g_wake_mq, &val);
     TEST_ASSERT(ret == 0, "send should succeed");
 
     while (!g_recv_timeout_done)
@@ -303,7 +307,8 @@ static int test_mq_send_wakes_recver(void)
     }
 
     TEST_ASSERT(g_recver_got_data == 1, "recver should have received data");
-    TEST_ASSERT(g_recver_size == 5, "recver should receive 5 bytes");
+    TEST_ASSERT(g_recver_size == (ssize_t)sizeof(int),
+                "recver should receive msg_size bytes");
     TEST_ASSERT(mq_get_count(g_wake_mq) == 0, "queue should be empty");
 
     mq_destroy(g_wake_mq);
@@ -324,46 +329,18 @@ static int test_mq_large_data(void)
         send_buf[i] = (uint8_t)(i & 0xFF);
     }
 
-    int ret = mq_send(mq, send_buf, 256);
+    int ret = mq_send(mq, send_buf);
     TEST_ASSERT(ret == 0, "large send should succeed");
     TEST_ASSERT(mq_get_count(mq) == 1, "count should be 1");
 
     static uint8_t recv_buf[256];
-    ssize_t rlen = mq_recv(mq, recv_buf, sizeof(recv_buf));
+    ssize_t rlen = mq_recv(mq, recv_buf);
     TEST_ASSERT(rlen == 256, "large recv should return 256 bytes");
     TEST_ASSERT(mq_get_count(mq) == 0, "count should be 0");
 
     for (int i = 0; i < 256; i++)
     {
         TEST_ASSERT(recv_buf[i] == send_buf[i], "each byte should match");
-    }
-
-    mq_destroy(mq);
-    return 0;
-}
-
-/* ================================================================
- * 测试 I: 接收缓冲区截断
- * ================================================================ */
-static int test_mq_recv_truncate(void)
-{
-    message_queue_t *mq = mq_create(5, 64);
-    TEST_ASSERT(mq != NULL, "mq_create should succeed");
-
-    uint8_t send_buf[32];
-    for (int i = 0; i < 32; i++)
-    {
-        send_buf[i] = (uint8_t)(i + 1);
-    }
-    mq_send(mq, send_buf, 32);
-
-    uint8_t recv_buf[16];
-    ssize_t rlen = mq_recv(mq, recv_buf, sizeof(recv_buf));
-    TEST_ASSERT(rlen == 32, "recv should return original message size (32)");
-
-    for (int i = 0; i < 16; i++)
-    {
-        TEST_ASSERT(recv_buf[i] == send_buf[i], "truncated data should match");
     }
 
     mq_destroy(mq);
@@ -379,8 +356,8 @@ static volatile int g_destroy_recver_result;
 static void destroy_recver_entry(void *arg)
 {
     (void)arg;
-    char buf[16];
-    ssize_t ret = mq_recv(g_wake_mq, buf, sizeof(buf));
+    int buf;
+    ssize_t ret = mq_recv(g_wake_mq, &buf);
     g_destroy_recver_result = (int)ret;
     g_recv_timeout_done = 1;
 }
@@ -389,7 +366,7 @@ static int test_mq_destroy_wake_recver(void)
 {
     thread_t *recver;
 
-    g_wake_mq = mq_create(5, 16);
+    g_wake_mq = mq_create(5, sizeof(int));
     TEST_ASSERT(g_wake_mq != NULL, "mq_create should succeed");
 
     g_destroy_recver_result = 999;
@@ -425,7 +402,8 @@ static volatile int g_destroy_sender_result;
 static void destroy_sender_entry(void *arg)
 {
     (void)arg;
-    int ret = mq_send(g_full_mq, "data", 4);
+    int val = 0xCAFE;
+    int ret = mq_send(g_full_mq, &val);
     g_destroy_sender_result = ret;
     g_sender_done = 1;
 }
@@ -433,11 +411,12 @@ static void destroy_sender_entry(void *arg)
 static int test_mq_destroy_wake_sender(void)
 {
     thread_t *sender;
+    int val = 0xBABE;
 
-    g_full_mq = mq_create(1, 16);
+    g_full_mq = mq_create(1, sizeof(int));
     TEST_ASSERT(g_full_mq != NULL, "mq_create should succeed");
 
-    mq_send(g_full_mq, "msg0", 4);
+    mq_send(g_full_mq, &val);
     TEST_ASSERT(mq_get_count(g_full_mq) == 1, "queue should be full");
 
     g_destroy_sender_result = 999;
@@ -465,50 +444,6 @@ static int test_mq_destroy_wake_sender(void)
 }
 
 /* ================================================================
- * 测试 L: 发送数据超过 msg_size → -EMSGSIZE
- * ================================================================ */
-static int test_mq_msg_too_large(void)
-{
-    message_queue_t *mq = mq_create(5, 16);
-    TEST_ASSERT(mq != NULL, "mq_create should succeed");
-
-    /* 发送 17 字节数据（超过配置的 16 字节上限） */
-    int ret = mq_send(mq, "0123456789abcdefX", 17);
-    TEST_ASSERT(ret == -EMSGSIZE, "send larger than msg_size should return -EMSGSIZE");
-    TEST_ASSERT(mq_get_count(mq) == 0, "count should still be 0");
-
-    /* 非阻塞发送也一样 */
-    ret = mq_try_send(mq, "0123456789abcdefX", 17);
-    TEST_ASSERT(ret == -EMSGSIZE, "try_send larger than msg_size should return -EMSGSIZE");
-
-    /* 16 字节正好等于 msg_size，应成功 */
-    ret = mq_send(mq, "0123456789abcdef", 16);
-    TEST_ASSERT(ret == 0, "send exactly msg_size should succeed");
-
-    mq_destroy(mq);
-    return 0;
-}
-
-/* ================================================================
- * 测试 M: 空数据块
- * ================================================================ */
-static int test_mq_zero_size(void)
-{
-    message_queue_t *mq = mq_create(5, 16);
-    TEST_ASSERT(mq != NULL, "mq_create should succeed");
-
-    TEST_ASSERT(mq_send(mq, NULL, 0) == 0, "zero-size send should succeed");
-    TEST_ASSERT(mq_get_count(mq) == 1, "count should be 1");
-
-    char buf[16];
-    ssize_t rlen = mq_recv(mq, buf, sizeof(buf));
-    TEST_ASSERT(rlen == 0, "zero-size recv should return 0");
-
-    mq_destroy(mq);
-    return 0;
-}
-
-/* ================================================================
  * 测试 N: 多线程生产-消费
  * ================================================================ */
 
@@ -517,7 +452,7 @@ static volatile int g_pc_sent_count;
 static volatile int g_pc_recv_count;
 static volatile int g_pc_done;
 static volatile int g_pc_error;
-static int g_pc_expected[1000]; /* 静态存储避免栈溢出 (4000 字节) */
+static int g_pc_expected[1000]; /* 静态存储避免栈溢出 */
 
 static void producer_entry(void *arg)
 {
@@ -527,7 +462,7 @@ static void producer_entry(void *arg)
     for (int i = 0; i < 500; i++)
     {
         int seq = base + i;
-        while (mq_try_send(g_pc_mq, &seq, sizeof(seq)) != 0)
+        while (mq_try_send(g_pc_mq, &seq) != 0)
         {
             thread_schedule();
         }
@@ -548,8 +483,8 @@ static void consumer_entry(void *arg)
     for (i = 0; i < 1000; i++)
     {
         int seq;
-        ssize_t rlen = mq_recv(g_pc_mq, &seq, sizeof(seq));
-        if (rlen == (ssize_t)sizeof(seq))
+        ssize_t rlen = mq_recv(g_pc_mq, &seq);
+        if (rlen == (ssize_t)sizeof(int))
         {
             if (seq < 0 || seq >= 1000)
             {
@@ -616,7 +551,9 @@ static int test_mq_producer_consumer(void)
     mq_destroy(g_pc_mq);
     return 0;
 }
-static uint8_t g_static_pool[5 * MQ_SLOT_SIZE(16)];
+
+/* 静态内存池：5 个槽位，每槽位 16 字节 */
+static uint8_t g_static_pool[5 * 16];
 
 /* ================================================================
  * 测试 O: 静态初始化 (mq_init / mq_deinit)
@@ -624,17 +561,20 @@ static uint8_t g_static_pool[5 * MQ_SLOT_SIZE(16)];
 static int test_mq_static_init(void)
 {
     message_queue_t mq;
+    uint8_t data[16] = "hello";
 
-    mq_init(&mq, g_static_pool, sizeof(g_static_pool), 5, 16);
+    TEST_ASSERT(mq_init(&mq, g_static_pool, sizeof(g_static_pool), 5, 16),
+                "mq_init should succeed");
 
     TEST_ASSERT(mq_get_count(&mq) == 0, "initial count should be 0");
 
-    TEST_ASSERT(mq_send(&mq, "hello", 5) == 0, "send on static mq");
+    TEST_ASSERT(mq_send(&mq, data) == 0, "send on static mq");
     TEST_ASSERT(mq_get_count(&mq) == 1, "count should be 1");
 
-    char buf[16];
-    ssize_t rlen = mq_recv(&mq, buf, sizeof(buf));
-    TEST_ASSERT(rlen == 5, "recv should return 5");
+    uint8_t buf[16];
+    ssize_t rlen = mq_recv(&mq, buf);
+    TEST_ASSERT(rlen == 16, "recv should return msg_size (16)");
+    TEST_ASSERT(memcmp(buf, data, 16) == 0, "received data should match sent data");
     TEST_ASSERT(mq_get_count(&mq) == 0, "count should be 0");
 
     mq_deinit(&mq);
@@ -651,8 +591,8 @@ static volatile int g_static_recver_result;
 static void static_recver_entry(void *arg)
 {
     (void)arg;
-    char buf[16];
-    ssize_t ret = mq_recv(&g_static_mq, buf, sizeof(buf));
+    int buf;
+    ssize_t ret = mq_recv(&g_static_mq, &buf);
     g_static_recver_result = (int)ret;
     g_recv_timeout_done = 1;
 }
@@ -661,7 +601,8 @@ static int test_mq_static_deinit_wake(void)
 {
     thread_t *recver;
 
-    mq_init(&g_static_mq, g_static_pool, sizeof(g_static_pool), 3, 16);
+    TEST_ASSERT(mq_init(&g_static_mq, g_static_pool, sizeof(g_static_pool), 3,
+                        sizeof(int)), "mq_init should succeed");
 
     g_static_recver_result = 999;
     g_recv_timeout_done = 0;
@@ -692,22 +633,24 @@ static int test_mq_static_deinit_wake(void)
  * ================================================================ */
 static int test_mq_free_slots(void)
 {
-    message_queue_t *mq = mq_create(5, 16);
+    message_queue_t *mq = mq_create(5, sizeof(int));
     TEST_ASSERT(mq != NULL, "mq_create should succeed");
 
     TEST_ASSERT(mq_get_free_slots(mq) == 5, "all 5 slots should be free initially");
 
-    mq_send(mq, "a", 1);
+    int v1 = 1;
+    mq_send(mq, &v1);
     TEST_ASSERT(mq_get_free_slots(mq) == 4, "4 slots after 1 send");
 
-    mq_send(mq, "b", 1);
+    int v2 = 2;
+    mq_send(mq, &v2);
     TEST_ASSERT(mq_get_free_slots(mq) == 3, "3 slots after 2 sends");
 
-    char buf[16];
-    mq_recv(mq, buf, sizeof(buf));
+    int buf;
+    mq_recv(mq, &buf);
     TEST_ASSERT(mq_get_free_slots(mq) == 4, "4 slots after 1 recv");
 
-    mq_recv(mq, buf, sizeof(buf));
+    mq_recv(mq, &buf);
     TEST_ASSERT(mq_get_free_slots(mq) == 5, "all 5 slots free after all recvs");
 
     mq_destroy(mq);
@@ -728,11 +671,8 @@ static test_case_t mq_tests[] = {
     {"try_send", test_mq_try_send},
     {"send_wakes_recver", test_mq_send_wakes_recver},
     {"large_data", test_mq_large_data},
-    {"recv_truncate", test_mq_recv_truncate},
     {"destroy_wake_recver", test_mq_destroy_wake_recver},
     {"destroy_wake_sender", test_mq_destroy_wake_sender},
-    {"msg_too_large", test_mq_msg_too_large},
-    {"zero_size_msg", test_mq_zero_size},
     {"producer_consumer", test_mq_producer_consumer},
     {"free_slots", test_mq_free_slots},
     {"static_deinit_wake", test_mq_static_deinit_wake},

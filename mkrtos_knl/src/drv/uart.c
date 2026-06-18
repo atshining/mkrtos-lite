@@ -32,13 +32,12 @@
 /**
  * @brief 接收消息队列配置
  *
- * 每个消息为 1 字节，最大 128 条（约 2KB 槽位池）。
- * 槽位大小通过 MQ_SLOT_SIZE 宏计算（含链表头 + size + 数据，4 字节对齐）。
+ * 每个消息为 1 字节，最大 128 条（128 字节环形缓冲区）。
+ * 无消息头开销，槽位大小即为 msg_size。
  */
 #define UART_RX_MSG_SIZE  1
 #define UART_RX_MAX_MSGS  128
-#define UART_RX_SLOT_SIZE MQ_SLOT_SIZE(UART_RX_MSG_SIZE)
-#define UART_RX_POOL_SIZE (UART_RX_MAX_MSGS * UART_RX_SLOT_SIZE)
+#define UART_RX_POOL_SIZE (UART_RX_MAX_MSGS * UART_RX_MSG_SIZE)
 
 /**
  * @brief UART 设备私有数据
@@ -82,8 +81,8 @@ static void uart_irq_handler(irq_entry_t *irq)
         uint8_t ch = (uint8_t)USART_ReceiveData(usart);
 
         /* 通过消息队列发送字节到读侧。
-         * mq 满时返回 -EAGAIN，静默丢弃数据（槽位池已耗尽）。 */
-        mq_send_from_isr(&uart_rx_mq, &ch, 1);
+         * mq 满时返回 -EAGAIN，静默丢弃数据（环形缓冲区已满）。 */
+        mq_send_from_isr(&uart_rx_mq, &ch);
 
         /* 检查并清除溢出错误 */
         if (USART_GetFlagStatus(usart, USART_FLAG_ORE) != RESET)
@@ -194,7 +193,7 @@ static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
         while (count < len)
         {
             ssize_t ret = mq_recv_timeout_ns(&uart_rx_mq,
-                                              buf + count, 1, (uint64_t)1);
+                                              buf + count, (uint64_t)1);
             if (ret <= 0)
             {
                 break;
@@ -206,7 +205,7 @@ static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
 
     /* 阻塞路径：先等待至少 1 字节到达 */
     {
-        ssize_t ret = mq_recv(&uart_rx_mq, buf, 1);
+        ssize_t ret = mq_recv(&uart_rx_mq, buf);
         if (ret < 0)
         {
             /* 可能被信号中断（-EINTR）或队列被销毁（-EIDRM） */
@@ -217,7 +216,7 @@ static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
         /* 批量读取后续已有数据（非阻塞） */
         while (count < len)
         {
-            ret = mq_recv_timeout_ns(&uart_rx_mq, buf + count, 1, (uint64_t)1);
+            ret = mq_recv_timeout_ns(&uart_rx_mq, buf + count, (uint64_t)1);
             if (ret <= 0)
             {
                 break;
@@ -314,7 +313,7 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     {
         uint8_t dummy;
         /* 非阻塞排空消息队列 */
-        while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 1, (uint64_t)1) > 0)
+        while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, (uint64_t)1) > 0)
         {
         }
         return 0;
@@ -351,7 +350,7 @@ static int uart_close(void *priv)
     (void)priv;
 
     /* 非阻塞排空消息队列中残留的未读数据 */
-    while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 1, (uint64_t)1) > 0)
+    while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, (uint64_t)1) > 0)
     {
     }
 
@@ -392,9 +391,9 @@ static void uart_init(void)
     uart0_priv.usart = USART1;
     uart0_priv.flags = 0;
 
-    /* 初始化接收消息队列（每消息 1 字节，最多 128 条，ISR 安全） */
-    mq_init(&uart_rx_mq, uart_rx_mq_pool, UART_RX_POOL_SIZE,
-            UART_RX_MAX_MSGS, UART_RX_MSG_SIZE);
+    /* 初始化接收消息队列（每消息 1 字节，最多 128 条，环形 FIFO，ISR 安全） */
+    (void)mq_init(&uart_rx_mq, uart_rx_mq_pool, UART_RX_POOL_SIZE,
+                  UART_RX_MAX_MSGS, UART_RX_MSG_SIZE);
 
     /* 初始化默认配置 */
     uart_cur_config.baudrate = 115200;
