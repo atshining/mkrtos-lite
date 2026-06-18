@@ -48,3 +48,25 @@ add_subdirectory(mkrtos_boot)
 add_subdirectory(mkrtos_knl)
 #     add_subdirectory(mkrtos_img)
 add_subdirectory(mkrtos_user)
+
+# ================================================================
+# 宿主机工具（使用系统编译器，非交叉编译器）
+# 使用 ExternalProject 隔离编译环境，避免继承交叉编译器设置
+# 构建产物输出到: ${CMAKE_BINARY_DIR}/tools/bin/appfs_pack
+# ================================================================
+include(ExternalProject)
+
+ExternalProject_Add(appfs_pack_tool
+    SOURCE_DIR  ${CMAKE_SOURCE_DIR}/mkrtos_tool/appfs_pack
+    BINARY_DIR  ${CMAKE_BINARY_DIR}/tools/appfs_pack
+    INSTALL_DIR ${CMAKE_BINARY_DIR}/tools
+    CMAKE_ARGS
+        -DCMAKE_C_COMPILER=/usr/bin/cc
+        -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+    BUILD_ALWAYS OFF
+    INSTALL_COMMAND
+        ${CMAKE_COMMAND} --install <BINARY_DIR> --config Release
+)
+
+# 将宿主机工具加入默认构建（make all 时一并编译）
+add_custom_target(host_tools ALL DEPENDS appfs_pack_tool)
