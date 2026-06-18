@@ -78,6 +78,7 @@ int appfs_file_truncate(fs_info_t *info, const dir_info_t *dir_info, int size);
 int appfs_file_resize(fs_info_t *info, const char *name, int size);
 int appfs_arrange_files(fs_info_t *info);
 int appfs_get_available_size(fs_info_t *info);
+int appfs_fsck(fs_info_t *info);
 int appfs_print_files(fs_info_t *info);
 static inline int appfs_get_total_size(fs_info_t *info)
 {
@@ -106,7 +107,7 @@ static inline fs_info_t *appfs_get_form_addr(void *addr)
 
     for (int i = 0; magic_str[i]; i++)
     {
-        if (fs->save.magic[0] != magic_str[0])
+        if (fs->save.magic[i] != magic_str[i])
         {
             return NULL;
         }

@@ -5,7 +5,7 @@
 #include <string.h>
 #include "appfs.h"
 
-#define BYPTE_PER_PTR (sizeof(uint32_t)) //!< 先统一4字节处理方式
+#define BYTE_PER_PTR (sizeof(uint32_t)) //!< 先统一4字节处理方式
 #define BITS_PER_BYTE (8)
 #define BITS_PER_PTR (sizeof(uint32_t) * BITS_PER_BYTE)
 
@@ -73,7 +73,7 @@ static int appfs_get_available_block_nr(fs_info_t *info)
             return ret;
         }
         uint32_t *buf_ptr = (uint32_t *)info->buf;
-        for (int a = 0; a < info->save.block_size / BYPTE_PER_PTR; a++)
+        for (int a = 0; a < info->save.block_size / BYTE_PER_PTR; a++)
         {
             for (int m = 0; m < BITS_PER_PTR; m++)
             {
@@ -109,7 +109,7 @@ static int appfs_blockinfo_bits_set(fs_info_t *info, int st, int end, int is_set
     int ret = 0;
     for (int i = st; i <= end; i++)
     {
-        block_inx = i / (info->save.block_size / BYPTE_PER_PTR) / BITS_PER_PTR;
+        block_inx = i / (info->save.block_size * BITS_PER_BYTE);
 
         if (block_last_inx != -1 && block_last_inx != block_inx)
         {
@@ -243,7 +243,7 @@ int appfs_find_set_blocks(fs_info_t *info, int *st, int *end, int count)
         {
             return ret;
         }
-        for (int j = 0; j < info->save.block_size / BYPTE_PER_PTR; j++)
+        for (int j = 0; j < info->save.block_size / BYTE_PER_PTR; j++)
         {
             for (int m = 0; m < BITS_PER_PTR; m++)
             {
@@ -292,31 +292,69 @@ __next:
 #endif
     return ret;
 }
-static int appfs_check_file_exist(fs_info_t *info, const char *name)
-{
-    assert(info);
-    assert(name);
+/* ================================================================
+ * 目录遍历辅助
+ * ================================================================ */
 
-    int ret = 0;
+/**
+ * @brief 目录遍历回调函数类型
+ * @param info   文件系统信息
+ * @param entry  当前目录项（位于 info->buf 内）
+ * @param block_idx 目录块索引（相对于 dirinfo_inx，即外层循环的 i）
+ * @param entry_idx 块内条目索引（内层循环的 j）
+ * @param user   用户数据
+ * @return 0 继续遍历，>0 提前停止，<0 错误
+ */
+typedef int (*dirinfo_iter_cb_t)(fs_info_t *info, dir_info_t *entry,
+                                  int block_idx, int entry_idx, void *user);
+
+/**
+ * @brief 遍历所有目录项
+ * @return 0 遍历完成无匹配，>0 回调提前停止（匹配成功），<0 IO 错误
+ */
+static int appfs_foreach_dirinfo(fs_info_t *info, dirinfo_iter_cb_t cb, void *user)
+{
+    int ret;
 
     for (int i = 0; i < info->save.dirinfo_nr; i++)
     {
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
+        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i,
+                                      info->buf, info->save.block_size);
         if (ret < 0)
         {
             return ret;
         }
-        for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
+        int entries = info->save.block_size / (int)sizeof(dir_info_t);
+        for (int j = 0; j < entries; j++)
         {
-            dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            if (strcmp(dir_info->name, name) == 0)
+            dir_info_t *dir = &((dir_info_t *)info->buf)[j];
+            int cb_ret = cb(info, dir, i, j, user);
+            if (cb_ret != 0)
             {
-                return -1;
+                return cb_ret;
             }
         }
     }
 
     return 0;
+}
+
+/* 回调：检查文件是否存在 */
+static int check_exist_cb(fs_info_t *info, dir_info_t *entry,
+                           int blk, int idx, void *user)
+{
+    (void)info; (void)blk; (void)idx;
+    if (strcmp(entry->name, (const char *)user) == 0)
+        return 1;
+    return 0;
+}
+
+static int appfs_check_file_exist(fs_info_t *info, const char *name)
+{
+    assert(info);
+    assert(name);
+    int ret = appfs_foreach_dirinfo(info, check_exist_cb, (void *)name);
+    return ret > 0 ? -1 : ret;
 }
 /**
  * @brief 创建文件
@@ -352,11 +390,7 @@ int appfs_create_file(fs_info_t *info, const char *path, int size)
         for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
         {
             dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            if (strcmp(dir_info->name, path) == 0)
-            {
-                return -1;
-            }
-            if (dir_info->block_inx == 0)
+            if (dir_info->name[0] == '\0')
             {
                 int st = 0;
                 int end = 0;
@@ -377,7 +411,7 @@ int appfs_create_file(fs_info_t *info, const char *path, int size)
                     return ret;
                 }
                 // 设置文件信息
-                dir_info->block_inx = st == 0 ? -1 : st;
+                dir_info->block_inx = st;
                 dir_info->size = size;
                 strncpy(dir_info->name, path, APPFS_FILE_NAME_MAX);
                 dir_info->name[APPFS_FILE_NAME_MAX - 1] = '\0';
@@ -510,82 +544,57 @@ int appfs_read_file(fs_info_t *info, const char *name, void *data, int size, int
     }
     return read_len;
 }
+/* 回调：按名称覆写目录项 */
+struct write_dirinfo_user {
+    dir_info_t *new_info;
+};
+
+static int write_dirinfo_cb(fs_info_t *info, dir_info_t *entry,
+                             int blk, int idx, void *user)
+{
+    (void)idx;
+    struct write_dirinfo_user *u = (struct write_dirinfo_user *)user;
+    if (strcmp(entry->name, u->new_info->name) != 0)
+        return 0;
+
+    *entry = *u->new_info;
+    int ret = info->cb.hw_write_and_erase_block(info,
+        info->save.dirinfo_inx + blk, info->buf, info->save.block_size);
+    return ret < 0 ? ret : 1; /* 1 = 成功停止 */
+}
+
 static int appfs_write_dirinfo(fs_info_t *info, dir_info_t *in_dir_info)
 {
     assert(info);
     assert(in_dir_info);
-    int ret = -1;
-
-    for (int i = 0; i < info->save.dirinfo_nr; i++)
-    {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
-        if (ret < 0)
-        {
-            return ret;
-        }
-        // 遍历目录信息
-        for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
-        {
-            dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            if (strcmp(dir_info->name, in_dir_info->name) == 0)
-            {
-
-                *dir_info = *in_dir_info;
-                ret = info->cb.hw_write_and_erase_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
-                if (ret < 0)
-                {
-                    return ret;
-                }
-                ret = 0;
-                goto end;
-            }
-        }
-    }
-end:
-    return ret;
+    struct write_dirinfo_user u = { .new_info = in_dir_info };
+    int ret = appfs_foreach_dirinfo(info, write_dirinfo_cb, &u);
+    /* ret > 0 表示找到并写入成功，<0 错误，0 表示未找到 */
+    return ret > 0 ? 0 : (ret < 0 ? ret : -1);
 }
+/* 回调：按名称清零目录项 */
+static int delete_dirinfo_cb(fs_info_t *info, dir_info_t *entry,
+                              int blk, int idx, void *user)
+{
+    (void)idx;
+    if (strcmp(entry->name, (const char *)user) != 0)
+        return 0;
+    memset(entry, 0, sizeof(dir_info_t));
+    int ret = info->cb.hw_write_and_erase_block(info,
+        info->save.dirinfo_inx + blk, info->buf, info->save.block_size);
+    return ret < 0 ? ret : 1;
+}
+
 /**
  * @brief 删除目录信息
- * 1. 通过文件名查找文件
- * 2. 删除目录信息
- * @param info
- * @param name
- * @return int 0:成功 -1:失败
+ * @return int 0:成功 -ENOENT:文件不存在
  */
 static int appfs_delete_dirinfo_by_name(fs_info_t *info, const char *name)
 {
     assert(info);
     assert(name);
-
-    int ret = 0;
-
-    for (int i = 0; i < info->save.dirinfo_nr; i++)
-    {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
-        if (ret < 0)
-        {
-            return ret;
-        }
-        // 遍历目录信息
-        for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
-        {
-            dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            if (strcmp(dir_info->name, name) == 0)
-            {
-                memset(dir_info, 0, sizeof(dir_info_t));
-                ret = info->cb.hw_write_and_erase_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
-                if (ret < 0)
-                {
-                    return ret;
-                }
-                return 0;
-            }
-        }
-    }
-
-    return 0;
+    int ret = appfs_foreach_dirinfo(info, delete_dirinfo_cb, (void *)name);
+    return ret > 0 ? 0 : (ret < 0 ? ret : -ENOENT);
 }
 const dir_info_t *appfs_dir_info_get_next(fs_info_t *info, const dir_info_t *cur)
 {
@@ -596,7 +605,7 @@ const dir_info_t *appfs_dir_info_get_next(fs_info_t *info, const dir_info_t *cur
          (unsigned long)cur_dir < info->mem_addr + (info->save.dirinfo_inx + info->save.dirinfo_nr) * info->save.block_size;
          cur_dir++)
     {
-        if (cur_dir->block_inx == 0)
+        if (cur_dir->name[0] == '\0')
         {
             continue;
         }
@@ -611,7 +620,7 @@ const dir_info_t *appfs_dir_info_get_first(fs_info_t *info)
          (unsigned long)cur_dir < info->mem_addr + (info->save.dirinfo_inx + info->save.dirinfo_nr) * info->save.block_size;
          cur_dir++)
     {
-        if (cur_dir->block_inx == 0)
+        if (cur_dir->name[0] == '\0')
         {
             continue;
         }
@@ -627,7 +636,7 @@ const dir_info_t *appfs_dir_info_get_index(fs_info_t *info, int index)
          (unsigned long)cur_dir < info->mem_addr + (info->save.dirinfo_inx + info->save.dirinfo_nr) * info->save.block_size;
          cur_dir++)
     {
-        if (cur_dir->block_inx == 0)
+        if (cur_dir->name[0] == '\0')
         {
             continue;
         }
@@ -647,7 +656,7 @@ const int appfs_get_dir_info_size(fs_info_t *info)
          (unsigned long)cur_dir < info->mem_addr + (info->save.dirinfo_inx + info->save.dirinfo_nr) * info->save.block_size;
          cur_dir++)
     {
-        if (cur_dir->block_inx == 0)
+        if (cur_dir->name[0] == '\0')
         {
             continue;
         }
@@ -663,24 +672,16 @@ const dir_info_t *appfs_find_file_by_name(fs_info_t *info, const char *name)
     assert(info);
     assert(name);
 
-    int ret = 0;
-
     for (int i = 0; i < info->save.dirinfo_nr; i++)
     {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
+        int ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
         if (ret < 0)
-        {
             return NULL;
-        }
-        // 遍历目录信息
         for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
         {
             const dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
             if (strcmp(dir_info->name, name) == 0)
-            {
                 return (const dir_info_t *)(info->mem_addr + (info->save.dirinfo_inx + i) * info->save.block_size + j * sizeof(dir_info_t));
-            }
         }
     }
 
@@ -688,35 +689,21 @@ const dir_info_t *appfs_find_file_by_name(fs_info_t *info, const char *name)
 }
 /**
  * 通过尾块查找文件
- * 1. 遍历目录信息
- * 2. 通过尾块查找文件
- * 3. 返回文件信息
- * @param info
- * @param tail_block_inx
  */
 static const dir_info_t *appfs_find_file_by_tail_block(fs_info_t *info, int tail_block_inx)
 {
     assert(info);
 
-    int ret = 0;
-
     for (int i = 0; i < info->save.dirinfo_nr; i++)
     {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
+        int ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
         if (ret < 0)
-        {
             return NULL;
-        }
-        // 遍历目录信息
         for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
         {
             dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            int file_tail_block_inx = dir_info->block_inx + ROUND_UP(dir_info->size, info->save.block_size);
-            if (file_tail_block_inx == tail_block_inx)
-            {
+            if (dir_info->block_inx + ROUND_UP(dir_info->size, info->save.block_size) == tail_block_inx)
                 return (const dir_info_t *)(info->mem_addr + (info->save.dirinfo_inx + i) * info->save.block_size + j * sizeof(dir_info_t));
-            }
         }
     }
 
@@ -729,24 +716,16 @@ static const dir_info_t *appfs_find_file_by_head_block(fs_info_t *info, int head
 {
     assert(info);
 
-    int ret = 0;
-
     for (int i = 0; i < info->save.dirinfo_nr; i++)
     {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
+        int ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
         if (ret < 0)
-        {
             return NULL;
-        }
-        // 遍历目录信息
         for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
         {
             const dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
             if (dir_info->block_inx == head_block_inx)
-            {
                 return (const dir_info_t *)(info->mem_addr + (info->save.dirinfo_inx + i) * info->save.block_size + j * sizeof(dir_info_t));
-            }
         }
     }
 
@@ -771,11 +750,12 @@ static const dir_info_t *appfs_move_file_to_block(fs_info_t *info, int file_bloc
         printk("file is not found!\n");
         return NULL;
     }
-    for (int i = move_to_block_inx;
-         i < move_to_block_inx + ROUND_UP(dir_info->size, info->save.block_size); i++)
+    /* 逆序拷贝：避免源/目标区域重叠时数据被覆盖 */
+    int num_blocks = ROUND_UP(dir_info->size, info->save.block_size);
+    for (int k = num_blocks - 1; k >= 0; k--)
     {
         // 读取块
-        ret = info->cb.hw_read_block(info, dir_info->block_inx + i - move_to_block_inx,
+        ret = info->cb.hw_read_block(info, dir_info->block_inx + k,
                                      info->buf, info->save.block_size);
         if (ret < 0)
         {
@@ -783,7 +763,8 @@ static const dir_info_t *appfs_move_file_to_block(fs_info_t *info, int file_bloc
             return NULL;
         }
         // 写入块
-        ret = info->cb.hw_write_and_erase_block(info, i, info->buf, info->save.block_size);
+        ret = info->cb.hw_write_and_erase_block(info, move_to_block_inx + k,
+                                                 info->buf, info->save.block_size);
         if (ret < 0)
         {
             /*TODO:错误处理*/
@@ -1012,7 +993,7 @@ int appfs_arrange_files(fs_info_t *info)
             return ret;
         }
         // 遍历每个块
-        for (int j = 0; j < info->save.block_size / BYPTE_PER_PTR; j++)
+        for (int j = 0; j < info->save.block_size / BYTE_PER_PTR; j++)
         {
             // 遍历每个bit
             for (int m = 0; m < BITS_PER_PTR; m++)
@@ -1040,7 +1021,7 @@ int appfs_arrange_files(fs_info_t *info)
                 {
                     if (last_idle_block_inx == -1)
                     {
-                        last_idle_block_inx = i * (info->save.block_size / BYPTE_PER_PTR) * BITS_PER_PTR + j * BITS_PER_PTR + m;
+                        last_idle_block_inx = i * (info->save.block_size * BITS_PER_BYTE) + j * BITS_PER_PTR + m;
                     }
                 }
             }
@@ -1050,30 +1031,87 @@ int appfs_arrange_files(fs_info_t *info)
     return 0;
 }
 /**
+ * @brief 文件系统一致性检查与修复
+ *
+ * 从目录项反推重建块分配位图，用于恢复位图与目录信息不一致的情况。
+ * 1. 复位所有数据区位图 bit = 1（全部空闲）
+ * 2. 标记元数据区域（block 0 ~ 数据区起始）为已用
+ * 3. 遍历所有目录项，标记每个文件占用的块为已用
+ *
+ * @param info 文件系统信息
+ * @return >=0 重建成功（返回数据区位图管理的总块数），<0 错误
+ */
+int appfs_fsck(fs_info_t *info)
+{
+    assert(info);
+
+    int ret;
+    int data_start = info->save.dirinfo_inx + info->save.dirinfo_nr;
+
+    /* 1. 复位所有数据区位图为空闲 */
+    ret = appfs_blockinfo_bits_set(info, data_start, info->save.block_nr - 1, 1);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 2. 标记元数据区域为已用 */
+    ret = appfs_blockinfo_bits_set(info, 0, data_start - 1, 0);
+    if (ret < 0)
+    {
+        return ret;
+    }
+
+    /* 3. 遍历目录项，标记文件占用块 */
+    for (int i = 0; i < info->save.dirinfo_nr; i++)
+    {
+        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i,
+                                      info->buf, info->save.block_size);
+        if (ret < 0)
+        {
+            return ret;
+        }
+        for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
+        {
+            dir_info_t *dir = &((dir_info_t *)info->buf)[j];
+            if (dir->name[0] == '\0')
+            {
+                continue;
+            }
+            if (dir->size == 0)
+            {
+                continue;
+            }
+
+            int start = dir->block_inx;
+            int end = start + ROUND_UP(dir->size, info->save.block_size) - 1;
+            ret = appfs_blockinfo_bits_set(info, start, end, 0);
+            if (ret < 0)
+            {
+                return ret;
+            }
+        }
+    }
+
+    return data_start;
+}
+/* 回调：打印文件信息 */
+static int print_files_cb(fs_info_t *info, dir_info_t *entry,
+                           int blk, int idx, void *user)
+{
+    (void)info; (void)blk; (void)idx; (void)user;
+    if (entry->name[0] == '\0')
+        return 0;
+    printk("name:%s, block_inx:%d, size:%d\n", entry->name, entry->block_inx, entry->size);
+    return 0;
+}
+
+/**
  * @brief 打印文件信息
  */
 int appfs_print_files(fs_info_t *info)
 {
     assert(info);
-    int ret = 0;
-    for (int i = 0; i < info->save.dirinfo_nr; i++)
-    {
-        // 读取目录信息
-        ret = info->cb.hw_read_block(info, info->save.dirinfo_inx + i, info->buf, info->save.block_size);
-        if (ret < 0)
-        {
-            return ret;
-        }
-        // 遍历目录信息
-        for (int j = 0; j < info->save.block_size / sizeof(dir_info_t); j++)
-        {
-            dir_info_t *dir_info = &((dir_info_t *)info->buf)[j];
-            if (dir_info->block_inx == 0)
-            {
-                continue;
-            }
-            printk("name:%s, block_inx:%d, size:%d\n", dir_info->name, dir_info->block_inx, dir_info->size);
-        }
-    }
-    return 0;
+    int ret = appfs_foreach_dirinfo(info, print_files_cb, NULL);
+    return ret < 0 ? ret : 0;
 }
