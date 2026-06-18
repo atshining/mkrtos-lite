@@ -44,6 +44,8 @@ static signed short userShellWrite(char *data, unsigned short len)
 
 /**
  * @brief 用户 shell 读回调 - 阻塞读取一个字符
+ *
+ * 依赖 chardev_open 已设置阻塞模式，chardev_read 在无数据时自动挂起线程。
  */
 static signed short userShellRead(char *data, unsigned short len)
 {
@@ -51,12 +53,13 @@ static signed short userShellRead(char *data, unsigned short len)
 
     (void)len;
 
-    do
+    ret = chardev_read(shell_uart, (uint8_t *)data, 1, 0);
+    if (ret <= 0)
     {
-        ret = chardev_read(shell_uart, (uint8_t *)data, 1);
-    } while (ret <= 0);
+        return 0;
+    }
 
-    return 1;
+    return (signed short)ret;
 }
 
 /* ================================================================
@@ -216,9 +219,11 @@ void shell_thread(void *arg)
 {
     (void)arg;
 
-    /* 查找 UART 设备 */
+    /* 查找 UART 设备并设置为阻塞模式 */
     shell_uart = chardev_find("uart0");
     if (!shell_uart) return;
+
+    chardev_open(shell_uart, 0);
 
     shell.write = userShellWrite;
     shell.read = userShellRead;

@@ -20,9 +20,11 @@
  */
 typedef struct chardev_ops
 {
-    int (*write)(void *priv, const uint8_t *buf, size_t len); //!< 写数据
-    int (*read)(void *priv, uint8_t *buf, size_t len);        //!< 读数据
-    int (*ioctl)(void *priv, int cmd, void *arg);             //!< 控制命令
+    int (*open)(void *priv, int flags);                                   //!< 打开设备
+    int (*close)(void *priv);                                             //!< 关闭设备
+    int (*write)(void *priv, const uint8_t *buf, size_t len, int flags);  //!< 写数据
+    int (*read)(void *priv, uint8_t *buf, size_t len, int flags);         //!< 读数据
+    int (*ioctl)(void *priv, int cmd, void *arg);                         //!< 控制命令
 } chardev_ops_t;
 
 /**
@@ -30,11 +32,12 @@ typedef struct chardev_ops
  */
 typedef struct chardev
 {
-    slist_head_t node;     //!< 全局设备链表节点
-    const char *name;      //!< 设备名称
-    void *priv;            //!< 私有数据（如 USART_TypeDef*）
-    const chardev_ops_t *ops; //!< 操作接口
-    spinlock_t lock;       //!< 设备锁
+    slist_head_t node;          //!< 全局设备链表节点
+    const char *name;           //!< 设备名称
+    void *priv;                 //!< 私有数据（如 USART_TypeDef*）
+    const chardev_ops_t *ops;   //!< 操作接口
+    spinlock_t lock;            //!< 设备锁
+    int flags;                  //!< 打开标志（O_NONBLOCK 等）
 } chardev_t;
 
 /**
@@ -54,24 +57,56 @@ int chardev_register(chardev_t *dev);
 chardev_t *chardev_find(const char *name);
 
 /**
+ * @brief 打开字符设备
+ *
+ * 将 flags 存入设备，并调用驱动的 open 回调（若存在）。
+ * 对于直接使用 chardev API（不通过 VFS）的场景，必须先调用此函数设置模式。
+ *
+ * @param dev 设备指针
+ * @param flags 打开标志（O_NONBLOCK 等）
+ * @return int 0成功，负值失败
+ */
+int chardev_open(chardev_t *dev, int flags);
+
+/**
+ * @brief 关闭字符设备
+ *
+ * 重置 flags，并调用驱动的 close 回调（若存在）以释放资源。
+ *
+ * @param dev 设备指针
+ * @return int 0成功，负值失败
+ */
+int chardev_close(chardev_t *dev);
+
+/**
  * @brief 向字符设备写数据
+ *
+ * 根据 flags 参数决定行为：
+ * - flags=0（阻塞）：不忙等，等待硬件就绪后写入
+ * - flags & O_NONBLOCK：立即返回，若无法写入则返回 -EAGAIN
  *
  * @param dev 设备指针
  * @param buf 数据缓冲区
  * @param len 数据长度
+ * @param flags 模式标志
  * @return int 实际写入字节数，负值表示错误
  */
-int chardev_write(chardev_t *dev, const uint8_t *buf, size_t len);
+int chardev_write(chardev_t *dev, const uint8_t *buf, size_t len, int flags);
 
 /**
  * @brief 从字符设备读数据
  *
+ * 根据 flags 参数决定行为：
+ * - flags=0（阻塞）：无数据时阻塞等待
+ * - flags & O_NONBLOCK：立即返回，无数据时返回 0
+ *
  * @param dev 设备指针
  * @param buf 数据缓冲区
  * @param len 期望读取长度
+ * @param flags 模式标志
  * @return int 实际读取字节数，负值表示错误
  */
-int chardev_read(chardev_t *dev, uint8_t *buf, size_t len);
+int chardev_read(chardev_t *dev, uint8_t *buf, size_t len, int flags);
 
 /**
  * @brief 字符设备 IO 控制

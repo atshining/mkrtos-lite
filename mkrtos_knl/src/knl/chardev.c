@@ -62,38 +62,68 @@ chardev_t *chardev_find(const char *name)
     return NULL;
 }
 
-int chardev_write(chardev_t *dev, const uint8_t *buf, size_t len)
+int chardev_open(chardev_t *dev, int flags)
 {
-    int ret;
-    umword_t state;
+    if (!dev)
+    {
+        return -EINVAL;
+    }
 
+    dev->flags = flags;
+
+    if (dev->ops && dev->ops->open)
+    {
+        return dev->ops->open(dev->priv, flags);
+    }
+
+    return 0;
+}
+
+int chardev_close(chardev_t *dev)
+{
+    if (!dev)
+    {
+        return -EINVAL;
+    }
+
+    dev->flags = 0;
+
+    if (dev->ops && dev->ops->close)
+    {
+        return dev->ops->close(dev->priv);
+    }
+
+    return 0;
+}
+
+int chardev_write(chardev_t *dev, const uint8_t *buf, size_t len, int flags)
+{
     if (!dev || !dev->ops || !dev->ops->write)
     {
         return -EINVAL;
     }
 
-    state = spinlock_lock(&dev->lock);
-    ret = dev->ops->write(dev->priv, buf, len);
-    spinlock_set(&dev->lock, state);
-
-    return ret;
+    /*
+     * 注意：框架层不使用 spinlock 保护 write。
+     * 原因：若驱动内部实现阻塞写（如 sem_wait 等待 TX 完成），
+     * spinlock 会关闭中断导致永远死锁。并发保护由驱动自行处理。
+     */
+    return dev->ops->write(dev->priv, buf, len, flags);
 }
 
-int chardev_read(chardev_t *dev, uint8_t *buf, size_t len)
+int chardev_read(chardev_t *dev, uint8_t *buf, size_t len, int flags)
 {
-    int ret;
-    umword_t state;
-
     if (!dev || !dev->ops || !dev->ops->read)
     {
         return -EINVAL;
     }
 
-    state = spinlock_lock(&dev->lock);
-    ret = dev->ops->read(dev->priv, buf, len);
-    spinlock_set(&dev->lock, state);
-
-    return ret;
+    /*
+     * 注意：框架层不使用 spinlock 保护 read。
+     * 原因：若驱动内部实现阻塞读（如 sem_wait 等待数据到达），
+     * spinlock 会关闭中断导致永远死锁。并发保护由驱动自行处理。
+     */
+    return dev->ops->read(dev->priv, buf, len, flags);
 }
 
 int chardev_ioctl(chardev_t *dev, int cmd, void *arg)

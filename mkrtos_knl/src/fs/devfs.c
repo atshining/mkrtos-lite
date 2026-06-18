@@ -37,15 +37,24 @@ static int devfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int fla
     /* node->priv 在 lookup 时已设置为 chardev_t* 或 blkdev_t* */
     file->priv = node->priv;
 
+    /* 对字符设备调用 chardev_open，将 flags 传递给驱动 */
+    if (node->type == VFS_NODE_CHARDEV)
+    {
+        return chardev_open((chardev_t *)node->priv, flags);
+    }
+
     return 0;
 }
 
 static int devfs_close(void *fs_priv, vfs_file_t *file)
 {
     (void)fs_priv;
-    (void)file;
 
-    /* 无需额外清理 */
+    if (file && file->node && file->node->type == VFS_NODE_CHARDEV)
+    {
+        chardev_close((chardev_t *)file->priv);
+    }
+
     return 0;
 }
 
@@ -59,7 +68,7 @@ static ssize_t devfs_read(void *fs_priv, vfs_file_t *file, uint8_t *buf, size_t 
         return -EINVAL;
     }
 
-    return chardev_read(cdev, buf, len);
+    return chardev_read(cdev, buf, len, file->flags);
 }
 
 static ssize_t devfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, size_t len)
@@ -72,7 +81,7 @@ static ssize_t devfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, 
         return -EINVAL;
     }
 
-    return chardev_write(cdev, buf, len);
+    return chardev_write(cdev, buf, len, file->flags);
 }
 
 static int devfs_ioctl(void *fs_priv, vfs_file_t *file, int cmd, void *arg)

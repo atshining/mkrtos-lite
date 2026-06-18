@@ -10,20 +10,16 @@
  */
 #include <chardev.h>
 #include <irq.h>
-#include <queue.h>
+#include <message_queue.h>
 #include <uart.h>
 #include <auto_call.h>
+#include <fcntl.h>
 #include <err.h>
 
 #include <stm32f2xx_usart.h>
 #include <stm32f2xx_gpio.h>
 #include <stm32f2xx_rcc.h>
 #include <misc.h>
-
-/**
- * @brief 接收环形缓冲区大小
- */
-#define UART_RX_BUF_SIZE 256
 
 /**
  * @brief USART1 在 IRQ 表中的索引
@@ -34,10 +30,35 @@
 #define UART1_IRQ_INX 37
 
 /**
- * @brief 接收环形缓冲区
+ * @brief 接收消息队列配置
+ *
+ * 每个消息为 1 字节，最大 128 条（约 2KB 槽位池）。
+ * 槽位大小通过 MQ_SLOT_SIZE 宏计算（含链表头 + size + 数据，4 字节对齐）。
  */
-static uint8_t uart_rx_buf[UART_RX_BUF_SIZE];
-static queue_t uart_rx_queue;
+#define UART_RX_MSG_SIZE  1
+#define UART_RX_MAX_MSGS  128
+#define UART_RX_SLOT_SIZE MQ_SLOT_SIZE(UART_RX_MSG_SIZE)
+#define UART_RX_POOL_SIZE (UART_RX_MAX_MSGS * UART_RX_SLOT_SIZE)
+
+/**
+ * @brief UART 设备私有数据
+ */
+typedef struct uart_priv
+{
+    USART_TypeDef *usart;    //!< 硬件基址
+    int flags;               //!< 打开标志（O_NONBLOCK 等）
+} uart_priv_t;
+
+/**
+ * @brief 接收消息队列及其内存池（静态分配）
+ */
+static message_queue_t uart_rx_mq;
+static uint8_t uart_rx_mq_pool[UART_RX_POOL_SIZE];
+
+/**
+ * @brief UART 设备私有数据
+ */
+static uart_priv_t uart0_priv;
 
 /**
  * @brief 当前 UART 配置（与硬件保持同步）
@@ -47,7 +68,7 @@ static uart_config_t uart_cur_config;
 /**
  * @brief UART 中断处理函数
  *
- * 在中断上下文中被调用，读取 USART1 接收到的数据并放入环形缓冲区
+ * 在中断上下文中被调用，读取 USART1 接收到的数据并通过消息队列传递给读侧
  */
 static void uart_irq_handler(irq_entry_t *irq)
 {
@@ -59,7 +80,10 @@ static void uart_irq_handler(irq_entry_t *irq)
     if (USART_GetFlagStatus(usart, USART_FLAG_RXNE) != RESET)
     {
         uint8_t ch = (uint8_t)USART_ReceiveData(usart);
-        q_enqueue(&uart_rx_queue, ch);
+
+        /* 通过消息队列发送字节到读侧。
+         * mq 满时返回 -EAGAIN，静默丢弃数据（槽位池已耗尽）。 */
+        mq_send_from_isr(&uart_rx_mq, &ch, 1);
 
         /* 检查并清除溢出错误 */
         if (USART_GetFlagStatus(usart, USART_FLAG_ORE) != RESET)
@@ -96,18 +120,40 @@ static void uart_apply_config(USART_TypeDef *usart, const uart_config_t *cfg)
 }
 
 /**
- * @brief UART 写操作 - 通过 USART1 轮询发送数据
+ * @brief UART 写操作 - 支持阻塞/非阻塞模式
+ *
+ * 阻塞模式：逐字节轮询发送，等待 TXE 和 TC 标志
+ * 非阻塞模式：检查 TXE，若忙返回 -EAGAIN，否则发送 1 字节
  */
-static int uart_write(void *priv, const uint8_t *buf, size_t len)
+static int uart_write(void *priv, const uint8_t *buf, size_t len, int flags)
 {
-    USART_TypeDef *usart = (USART_TypeDef *)priv;
+    uart_priv_t *uart_priv = (uart_priv_t *)priv;
+    USART_TypeDef *usart;
     size_t i;
 
-    if (!usart || !buf)
+    if (!uart_priv || !buf)
     {
         return -EINVAL;
     }
 
+    usart = uart_priv->usart;
+    if (!usart)
+    {
+        return -EINVAL;
+    }
+
+    if (flags & O_NONBLOCK)
+    {
+        /* 非阻塞写：仅尝试发送 1 字节，TX 忙时立即返回 -EAGAIN */
+        if (USART_GetFlagStatus(usart, USART_FLAG_TXE) == RESET)
+        {
+            return -EAGAIN;
+        }
+        USART_SendData(usart, buf[0]);
+        return 1;
+    }
+
+    /* 阻塞写：逐字节轮询发送（保持原有行为） */
     for (i = 0; i < len; i++)
     {
         while (USART_GetFlagStatus(usart, USART_FLAG_TXE) == RESET)
@@ -124,9 +170,14 @@ static int uart_write(void *priv, const uint8_t *buf, size_t len)
 }
 
 /**
- * @brief UART 读操作 - 从环形缓冲区非阻塞读取
+ * @brief UART 读操作 - 支持阻塞/非阻塞模式
+ *
+ * 阻塞模式：mq_recv 阻塞等待首字节，然后非阻塞批量读取后续字节。
+ * 非阻塞模式：mq_recv_timeout_ns(1ns) 非阻塞尝试读取，无数据立即返回。
+ *
+ * 并发保护由消息队列内部 cpulock 提供，无需额外 spinlock。
  */
-static int uart_read(void *priv, uint8_t *buf, size_t len)
+static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
 {
     size_t count = 0;
 
@@ -137,14 +188,42 @@ static int uart_read(void *priv, uint8_t *buf, size_t len)
         return -EINVAL;
     }
 
-    while (count < len)
+    if (flags & O_NONBLOCK)
     {
-        uint8_t ch;
-        if (q_dequeue(&uart_rx_queue, &ch) != 0)
+        /* 非阻塞路径：循环尝试接收，无数据时立即返回 */
+        while (count < len)
         {
-            break;
+            ssize_t ret = mq_recv_timeout_ns(&uart_rx_mq,
+                                              buf + count, 1, (uint64_t)1);
+            if (ret <= 0)
+            {
+                break;
+            }
+            count++;
         }
-        buf[count++] = ch;
+        return (int)count;
+    }
+
+    /* 阻塞路径：先等待至少 1 字节到达 */
+    {
+        ssize_t ret = mq_recv(&uart_rx_mq, buf, 1);
+        if (ret < 0)
+        {
+            /* 可能被信号中断（-EINTR）或队列被销毁（-EIDRM） */
+            return (int)ret;
+        }
+        count = 1;
+
+        /* 批量读取后续已有数据（非阻塞） */
+        while (count < len)
+        {
+            ret = mq_recv_timeout_ns(&uart_rx_mq, buf + count, 1, (uint64_t)1);
+            if (ret <= 0)
+            {
+                break;
+            }
+            count++;
+        }
     }
 
     return (int)count;
@@ -163,9 +242,16 @@ static int uart_read(void *priv, uint8_t *buf, size_t len)
  */
 static int uart_ioctl(void *priv, int cmd, void *arg)
 {
-    USART_TypeDef *usart = (USART_TypeDef *)priv;
+    uart_priv_t *uart_priv = (uart_priv_t *)priv;
+    USART_TypeDef *usart;
     uart_config_t new_cfg;
 
+    if (!uart_priv)
+    {
+        return -EINVAL;
+    }
+
+    usart = uart_priv->usart;
     if (!usart)
     {
         return -EINVAL;
@@ -219,15 +305,18 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
             return -EINVAL;
         }
         info = (uart_buf_info_t *)arg;
-        info->rx_count = q_queue_len(&uart_rx_queue);
-        info->rx_size = UART_RX_BUF_SIZE;
+        info->rx_count = (int)mq_get_count(&uart_rx_mq);
+        info->rx_size = UART_RX_MAX_MSGS;
         return 0;
     }
 
     case UART_IOC_FLUSH_RX:
     {
-        /* 重新初始化环形缓冲区以清空 */
-        q_init(&uart_rx_queue, uart_rx_buf, UART_RX_BUF_SIZE);
+        uint8_t dummy;
+        /* 非阻塞排空消息队列 */
+        while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 1, (uint64_t)1) > 0)
+        {
+        }
         return 0;
     }
 
@@ -237,11 +326,46 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
 }
 
 /**
+ * @brief UART 打开操作 - 记录打开标志
+ */
+static int uart_open(void *priv, int flags)
+{
+    uart_priv_t *uart_priv = (uart_priv_t *)priv;
+
+    if (!uart_priv)
+    {
+        return -EINVAL;
+    }
+
+    uart_priv->flags = flags;
+    return 0;
+}
+
+/**
+ * @brief UART 关闭操作 - 清空接收缓冲
+ */
+static int uart_close(void *priv)
+{
+    uint8_t dummy;
+
+    (void)priv;
+
+    /* 非阻塞排空消息队列中残留的未读数据 */
+    while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 1, (uint64_t)1) > 0)
+    {
+    }
+
+    return 0;
+}
+
+/**
  * @brief UART 操作接口
  */
 static const chardev_ops_t uart_ops = {
+    .open  = uart_open,
+    .close = uart_close,
     .write = uart_write,
-    .read = uart_read,
+    .read  = uart_read,
     .ioctl = uart_ioctl,
 };
 
@@ -250,7 +374,7 @@ static const chardev_ops_t uart_ops = {
  */
 static chardev_t uart0_dev = {
     .name = "uart0",
-    .priv = USART1,
+    .priv = &uart0_priv,
     .ops = &uart_ops,
 };
 
@@ -264,8 +388,13 @@ static void uart_init(void)
 {
     GPIO_InitTypeDef gpio_init;
 
-    /* 初始化接收环形缓冲区 */
-    q_init(&uart_rx_queue, uart_rx_buf, UART_RX_BUF_SIZE);
+    /* 初始化私有数据 */
+    uart0_priv.usart = USART1;
+    uart0_priv.flags = 0;
+
+    /* 初始化接收消息队列（每消息 1 字节，最多 128 条，ISR 安全） */
+    mq_init(&uart_rx_mq, uart_rx_mq_pool, UART_RX_POOL_SIZE,
+            UART_RX_MAX_MSGS, UART_RX_MSG_SIZE);
 
     /* 初始化默认配置 */
     uart_cur_config.baudrate = 115200;

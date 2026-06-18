@@ -46,7 +46,7 @@ void console_putc(int c)
     }
 
     state = spinlock_lock(&console_lock);
-    chardev_write(console_uart, &ch, 1);
+    chardev_write(console_uart, &ch, 1, 0);
     spinlock_set(&console_lock, state);
 }
 
@@ -69,10 +69,10 @@ void console_write(const uint8_t *data, size_t len)
     xsprintf(ts_cache, "[%8d] ",
              pre_cpu_is_init() ? sys_tick_cnt_get() : 0);
     ts_len = strlen(ts_cache);
-    chardev_write(console_uart, (const uint8_t *)ts_cache, (size_t)ts_len);
+    chardev_write(console_uart, (const uint8_t *)ts_cache, (size_t)ts_len, 0);
 
     /* 输出数据 */
-    chardev_write(console_uart, data, len);
+    chardev_write(console_uart, data, len, 0);
 
     spinlock_set(&console_lock, state);
 }
@@ -92,7 +92,7 @@ int console_getc(void)
         return -1;
     }
 
-    ret = chardev_read(console_uart, &ch, 1);
+    ret = chardev_read(console_uart, &ch, 1, 0);
     if (ret <= 0)
     {
         return -1;
@@ -108,8 +108,12 @@ static void console_init(void)
 {
     spinlock_init(&console_lock);
 
-    /* 查找 UART 设备 */
+    /* 查找 UART 设备并设置为阻塞模式 */
     console_uart = chardev_find("uart0");
+    if (console_uart)
+    {
+        chardev_open(console_uart, 0);
+    }
 }
 
 INIT_ONBOOT(console_init);

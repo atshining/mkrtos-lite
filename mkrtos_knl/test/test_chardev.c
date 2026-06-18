@@ -22,9 +22,23 @@ static uint8_t mock_rx_buf[64];
 static uint8_t mock_tx_buf[64];
 static int mock_tx_len;
 
-static int mock_write(void *priv, const uint8_t *buf, size_t len)
+static int mock_open(void *priv, int flags)
 {
     (void)priv;
+    (void)flags;
+    return 0;
+}
+
+static int mock_close(void *priv)
+{
+    (void)priv;
+    return 0;
+}
+
+static int mock_write(void *priv, const uint8_t *buf, size_t len, int flags)
+{
+    (void)priv;
+    (void)flags;
     if (len > sizeof(mock_tx_buf))
     {
         len = sizeof(mock_tx_buf);
@@ -34,9 +48,10 @@ static int mock_write(void *priv, const uint8_t *buf, size_t len)
     return (int)len;
 }
 
-static int mock_read(void *priv, uint8_t *buf, size_t len)
+static int mock_read(void *priv, uint8_t *buf, size_t len, int flags)
 {
     (void)priv;
+    (void)flags;
     if (len > sizeof(mock_rx_buf))
     {
         len = sizeof(mock_rx_buf);
@@ -54,8 +69,10 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
 }
 
 static const chardev_ops_t mock_ops = {
+    .open  = mock_open,
+    .close = mock_close,
     .write = mock_write,
-    .read = mock_read,
+    .read  = mock_read,
     .ioctl = mock_ioctl,
 };
 
@@ -110,7 +127,7 @@ static int test_chardev_write_read(void)
     int ret;
 
     /* 写入数据 */
-    ret = chardev_write(&mock_dev, (const uint8_t *)test_str, strlen(test_str));
+    ret = chardev_write(&mock_dev, (const uint8_t *)test_str, strlen(test_str), 0);
     TEST_ASSERT(ret == (int)strlen(test_str), "chardev_write should write all bytes");
 
     /* 验证写入的数据 */
@@ -124,7 +141,7 @@ static int test_chardev_write_read(void)
 
     /* 读取数据 */
     memset(rx_buf, 0, sizeof(rx_buf));
-    ret = chardev_read(&mock_dev, rx_buf, 8);
+    ret = chardev_read(&mock_dev, rx_buf, 8, 0);
     TEST_ASSERT(ret == 8, "chardev_read should read requested bytes");
     TEST_ASSERT(memcmp(rx_buf, "response", 8) == 0,
                 "chardev_read should return correct data");
@@ -158,11 +175,11 @@ static int test_chardev_param_validation(void)
     TEST_ASSERT(ret != 0, "chardev_register(no name) should fail");
 
     /* 向NULL设备写入 */
-    ret = chardev_write(NULL, (const uint8_t *)"test", 4);
+    ret = chardev_write(NULL, (const uint8_t *)"test", 4, 0);
     TEST_ASSERT(ret < 0, "chardev_write(NULL) should fail");
 
     /* 从NULL设备读取 */
-    ret = chardev_read(NULL, (uint8_t *)"test", 4);
+    ret = chardev_read(NULL, (uint8_t *)"test", 4, 0);
     TEST_ASSERT(ret < 0, "chardev_read(NULL) should fail");
 
     /* 查找NULL名称 */
