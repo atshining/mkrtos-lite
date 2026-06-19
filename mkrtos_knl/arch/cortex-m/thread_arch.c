@@ -140,7 +140,7 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
      * entry_frame_t 实际占用 0x40 bytes。
      * entry_frame_t 之后紧接 argc (4 bytes) + argv (4 bytes)。
      */
-    entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top - 0x48);
+    entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top) - 1;
 
     /* 清零整个 entry_frame */
     for (int i = 0; i < 8; i++)
@@ -158,8 +158,8 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
     ef->regs[5] = ram_base;
 
     /* argc / argv 放在 entry_frame_t 之后 (ef + 1 即 ef 之后 0x40 bytes) */
-    *(int *)(ef + 1) = argc;
-    *(char ***)((char *)(ef + 1) + 4) = argv;
+    // *(int *)(ef + 1) = argc;
+    // *(char ***)((char *)(ef + 1) + 4) = argv;
 
     /* 设置 sp_info_t */
     th->sp.user_sp  = ef;                           /* 指向 R4 */

@@ -83,7 +83,8 @@ static int shell_normalize_path(char *dst, const char *src, size_t size)
     char *p = temp;
     size_t cap = sizeof(temp);
 
-    if (!src || !dst || size == 0) return -1;
+    if (!src || !dst || size == 0)
+        return -1;
 
     /* 绝对路径或相对路径 */
     if (src[0] == '/')
@@ -96,7 +97,8 @@ static int shell_normalize_path(char *dst, const char *src, size_t size)
     {
         /* 相对路径：从 cwd 开始 */
         size_t cwd_len = strlen(cwd);
-        if (cwd_len >= cap) return -1;
+        if (cwd_len >= cap)
+            return -1;
         memcpy(p, cwd, cwd_len);
         p += cwd_len;
         cap -= cwd_len;
@@ -111,11 +113,14 @@ static int shell_normalize_path(char *dst, const char *src, size_t size)
 
         while (*s)
         {
-            while (*s == '/') s++;
-            if (*s == '\0') break;
+            while (*s == '/')
+                s++;
+            if (*s == '\0')
+                break;
 
             tok_start = s;
-            while (*s && *s != '/') s++;
+            while (*s && *s != '/')
+                s++;
             tok_len = (size_t)(s - tok_start);
 
             if (tok_len == 1 && tok_start[0] == '.')
@@ -128,27 +133,33 @@ static int shell_normalize_path(char *dst, const char *src, size_t size)
                 if (p > temp + 1)
                 {
                     p--;
-                    while (p > temp && *p != '/') p--;
-                    if (p == temp) p++;
+                    while (p > temp && *p != '/')
+                        p--;
+                    if (p == temp)
+                        p++;
                 }
             }
             else
             {
                 remain = (size_t)(temp + sizeof(temp) - p);
-                if (remain < tok_len + 2) return -1;
-                if (p > temp && *(p - 1) != '/') *p++ = '/';
+                if (remain < tok_len + 2)
+                    return -1;
+                if (p > temp && *(p - 1) != '/')
+                    *p++ = '/';
                 memcpy(p, tok_start, tok_len);
                 p += tok_len;
             }
         }
     }
 
-    if (p == temp) *p++ = '/';
+    if (p == temp)
+        *p++ = '/';
     *p = '\0';
 
     {
         size_t len = (size_t)(p - temp);
-        if (len >= size) return -1;
+        if (len >= size)
+            return -1;
         memcpy(dst, temp, len + 1);
     }
 
@@ -190,7 +201,8 @@ static size_t shell_listdir(char *dir, char *buffer, size_t maxLen)
     size_t len;
 
     fd = vfs_open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd < 0) return 0;
+    if (fd < 0)
+        return 0;
 
     while (vfs_readdir(fd, &dirent) == 0)
     {
@@ -205,7 +217,8 @@ static size_t shell_listdir(char *dir, char *buffer, size_t maxLen)
 
     vfs_close(fd);
 
-    if (pos > 0) pos--; /* 去掉末尾的 tab */
+    if (pos > 0)
+        pos--; /* 去掉末尾的 tab */
     buffer[pos] = '\0';
 
     return pos;
@@ -221,7 +234,8 @@ void shell_thread(void *arg)
 
     /* 查找 UART 设备并设置为阻塞模式 */
     shell_uart = chardev_find("uart0");
-    if (!shell_uart) return;
+    if (!shell_uart)
+        return;
 
     chardev_open(shell_uart, 0);
 
@@ -268,7 +282,7 @@ static int cmd_cd(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 cd, cmd_cd, change directory (cd [dir]));
+                 cd, cmd_cd, change directory(cd[dir]));
 
 /**
  * @brief ls - 列出目录内容
@@ -310,7 +324,7 @@ static int cmd_ls(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 ls, cmd_ls, list directory (ls [dir]));
+                 ls, cmd_ls, list directory(ls[dir]));
 
 /**
  * @brief mkrtos - 显示 MKRTOS 系统信息
@@ -391,7 +405,7 @@ static int cmd_cat(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 cat, cmd_cat, print file content (cat <file>));
+                 cat, cmd_cat, print file content(cat<file>));
 
 /**
  * @brief cp - 复制文件
@@ -404,9 +418,7 @@ static int cmd_cp(int argc, char *argv[])
     uint8_t buf[128];
     ssize_t n;
 
-    if (argc < 3
-        || !shell_resolve(src, argv[1])
-        || !shell_resolve(dst, argv[2]))
+    if (argc < 3 || !shell_resolve(src, argv[1]) || !shell_resolve(dst, argv[2]))
     {
         shellWriteString(s, "usage: cp <src> <dst>\r\n");
         return -1;
@@ -444,7 +456,7 @@ static int cmd_cp(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 cp, cmd_cp, copy file (cp <src> <dst>));
+                 cp, cmd_cp, copy file(cp<src><dst>));
 
 /**
  * @brief mv - 移动/重命名文件
@@ -454,9 +466,7 @@ static int cmd_mv(int argc, char *argv[])
     Shell *s = shellGetCurrent();
     char old[CWD_MAX], new[CWD_MAX];
 
-    if (argc < 3
-        || !shell_resolve(old, argv[1])
-        || !shell_resolve(new, argv[2]))
+    if (argc < 3 || !shell_resolve(old, argv[1]) || !shell_resolve(new, argv[2]))
     {
         shellWriteString(s, "usage: mv <old> <new>\r\n");
         return -1;
@@ -471,7 +481,7 @@ static int cmd_mv(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 mv, cmd_mv, move/rename file (mv <old> <new>));
+                 mv, cmd_mv, move / rename file(mv<old><new>));
 
 /**
  * @brief mkdir - 创建目录
@@ -496,7 +506,7 @@ static int cmd_mkdir(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 mkdir, cmd_mkdir, create directory (mkdir <dir>));
+                 mkdir, cmd_mkdir, create directory(mkdir<dir>));
 
 /**
  * @brief rm - 删除文件
@@ -521,7 +531,7 @@ static int cmd_rm(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 rm, cmd_rm, remove file (rm <file>));
+                 rm, cmd_rm, remove file(rm<file>));
 
 /**
  * @brief rmdir - 删除目录
@@ -546,7 +556,7 @@ static int cmd_rmdir(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 rmdir, cmd_rmdir, remove directory (rmdir <dir>));
+                 rmdir, cmd_rmdir, remove directory(rmdir<dir>));
 
 /**
  * @brief echo - 输出文本
@@ -558,14 +568,15 @@ static int cmd_echo(int argc, char *argv[])
     for (int i = 1; i < argc; i++)
     {
         shellWriteString(s, argv[i]);
-        if (i < argc - 1) shellWriteString(s, " ");
+        if (i < argc - 1)
+            shellWriteString(s, " ");
     }
     shellWriteString(s, "\r\n");
 
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 echo, cmd_echo, print text (echo [text...]));
+                 echo, cmd_echo, print text(echo[text...]));
 
 /**
  * @brief test - 运行内核测试
@@ -591,7 +602,8 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
  *
  * 不带参数：列出所有 /dev 下的块设备及几何信息
  */
-struct blkdev_shell_ctx {
+struct blkdev_shell_ctx
+{
     Shell *s;
     char *line;
     int line_size;
@@ -602,10 +614,11 @@ static int blkdev_shell_cb(blkdev_t *dev, void *arg)
 {
     struct blkdev_shell_ctx *c = (struct blkdev_shell_ctx *)arg;
     xsnprintf(c->line, c->line_size,
-             "  /dev/%-16s blocks=%-4d bsize=%-5d\r\n",
-             dev->name, (int)dev->block_count, (int)dev->block_size);
+              "  /dev/%-16s blocks=%-4d bsize=%-5d\r\n",
+              dev->name, (int)dev->block_count, (int)dev->block_size);
     shellWriteString(c->s, c->line);
-    if (dev->is_partition) {
+    if (dev->is_partition)
+    {
         xsnprintf(c->line, c->line_size, "  (partition)");
         shellWriteString(c->s, c->line);
     }
@@ -631,29 +644,32 @@ static int cmd_blkdev(int argc, char *argv[])
     {
 #if IS_ENABLED(CONFIG_BLKDEV)
         flash_part_table_t *pt;
-        if (!info) {
+        if (!info)
+        {
             shellWriteString(s, "no boot info\r\n");
             return 0;
         }
         pt = &info->part_table;
         xsnprintf(line, sizeof(line), "Partition Table: %d device(s), %d partition(s)\r\n",
-                 pt->dev_num, pt->part_num);
+                  pt->dev_num, pt->part_num);
         shellWriteString(s, line);
 
-        for (int i = 0; i < pt->dev_num; i++) {
+        for (int i = 0; i < pt->dev_num; i++)
+        {
             xsnprintf(line, sizeof(line),
-                     "  dev[%d]: %s  block=%d count=%d rw=(%d,%d)\r\n",
-                     i, pt->devs[i].name,
-                     (int)pt->devs[i].block_size, (int)pt->devs[i].block_count,
-                     (int)pt->devs[i].read_size, (int)pt->devs[i].write_size);
+                      "  dev[%d]: %s  block=%d count=%d rw=(%d,%d)\r\n",
+                      i, pt->devs[i].name,
+                      (int)pt->devs[i].block_size, (int)pt->devs[i].block_count,
+                      (int)pt->devs[i].read_size, (int)pt->devs[i].write_size);
             shellWriteString(s, line);
         }
-        for (int i = 0; i < pt->part_num; i++) {
+        for (int i = 0; i < pt->part_num; i++)
+        {
             xsnprintf(line, sizeof(line),
-                     "  part[%d]: %s  dev=%d start=%d count=%d\r\n",
-                     i, pt->entries[i].name ? pt->entries[i].name : "?",
-                     (int)pt->entries[i].dev_idx,
-                     (int)pt->entries[i].start_block, (int)pt->entries[i].block_count);
+                      "  part[%d]: %s  dev=%d start=%d count=%d\r\n",
+                      i, pt->entries[i].name ? pt->entries[i].name : "?",
+                      (int)pt->entries[i].dev_idx,
+                      (int)pt->entries[i].start_block, (int)pt->entries[i].block_count);
             shellWriteString(s, line);
         }
         if (pt->dev_num == 0)
@@ -680,7 +696,7 @@ static int cmd_blkdev(int argc, char *argv[])
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 blkdev, cmd_blkdev, show block devices & partitions (blkdev [pt]));
+                 blkdev, cmd_blkdev, show block devices &partitions(blkdev[pt]));
 
 #if IS_ENABLED(CONFIG_SHELL_MKFS)
 /**
@@ -744,5 +760,23 @@ static int cmd_mkfs(int argc, char *argv[])
     return ret;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
-                 mkfs, cmd_mkfs, format a block device (mkfs -t <fstype> <device> [options]));
+                 mkfs, cmd_mkfs, format a block device(mkfs - t<fstype><device>[options]));
 #endif /* CONFIG_SHELL_MKFS */
+#include <app.h>
+/**
+ * @brief test - 运行内核测试
+ */
+static int cmd_exec(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    (void)argc;
+    (void)argv;
+    if (argc < 2) {
+        shellWriteString(s, "usage: exec <app_name>\r\n");
+        return -1;
+    }
+    return app_lunch(argv[1], 0, NULL);
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 exec, cmd_exec, run app.);

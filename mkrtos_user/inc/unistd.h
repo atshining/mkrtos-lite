@@ -77,30 +77,30 @@ static inline int close(int fd)
     return (int)r;
 }
 
-static inline ssize_t read(int fd, void *buf, size_t len)
+static inline int read(int fd, void *buf, size_t len)
 {
-    long r = __syscall(SYS_read, fd, (long)buf, (long)len, 0);
+    long r = __syscall(SYS_read, fd, (long)buf, (long)len);
     if (r < 0) { errno = (int)(-r); return -1; }
-    return (ssize_t)r;
+    return (int)r;
 }
 
-static inline ssize_t write(int fd, const void *buf, size_t len)
+static inline int write(int fd, const void *buf, size_t len)
 {
-    long r = __syscall(SYS_write, fd, (long)buf, (long)len, 0);
+    long r = __syscall(SYS_write, fd, (long)buf, (long)len);
     if (r < 0) { errno = (int)(-r); return -1; }
-    return (ssize_t)r;
+    return (int)r;
 }
 
 static inline off_t lseek(int fd, off_t offset, int whence)
 {
-    long r = __syscall(SYS_lseek, fd, offset, whence, 0);
+    long r = __syscall(SYS_lseek, fd, offset, whence);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (off_t)r;
 }
 
 static inline int ioctl(int fd, int cmd, void *arg)
 {
-    long r = __syscall(SYS_ioctl, fd, cmd, (long)arg, 0);
+    long r = __syscall(SYS_ioctl, fd, cmd, (long)arg);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }

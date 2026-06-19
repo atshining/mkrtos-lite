@@ -46,7 +46,7 @@
 
 static inline long __syscall(long nr, long a1, long a2, long a3)
 {
-    register long _nr asm("r7") = nr;
+    register long _nr asm("r5") = nr;
     register long _r0 asm("r0") = a1;
     register long _r1 asm("r1") = a2;
     register long _r2 asm("r2") = a3;

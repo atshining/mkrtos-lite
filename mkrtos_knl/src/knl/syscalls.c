@@ -160,7 +160,7 @@ syscall_t *syscall_table[] = {
 void syscall_entry(entry_frame_t *entry)
 {
     /* syscall number is in r7 = entry->regs[3] */
-    umword_t nr = entry->regs[SC_REG7];
+    umword_t nr = entry->regs[SC_REG5];
     long ret = -ENOSYS;
 
     if (nr < ARRARY_LEN(syscall_table) && syscall_table[nr])

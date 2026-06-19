@@ -85,14 +85,7 @@ add_custom_target(
     COMMAND
     ${CMAKE_SIZE} mkrtos.elf
 )
-if ((DEFINED CONFIG_ELF_LAUNCH) AND (CONFIG_ELF_LAUNCH STREQUAL "y"))
-    add_custom_target(
-        mkrtos_dump_elf ALL
-        COMMAND
-        ${CMAKE_COMMAND} -E copy  mkrtos.elf ${CMAKE_SOURCE_DIR}/build/output/cpio/mkrtos.elf
-    )
-    add_dependencies(mkrtos_dump_elf mkrtos_dump)
-endif()
+
 add_dependencies(mkrtos.elf link_file_dump)
 add_dependencies(mkrtos_dump mkrtos.elf)
 add_dependencies(mkrtos_dump knl)

@@ -7,7 +7,7 @@
 #define KERNEL_IMG_START_ADDR (CONFIG_SYS_TEXT_ADDR + CONFIG_BOOTSTRAP_TEXT_SIZE)
 
 /*
- * Flash 分区表示例 (STM32F205RFT6, 768KB Flash, block_size=16KB)
+ * Flash 分区表 (STM32F205RFT6, 768KB Flash, block_size=16KB, 共48块)
  *
  * Flash 物理布局:
  *   Sector 0-3: 4x16KB =  64KB  (0x0800_0000 ~ 0x0800_FFFF)
@@ -15,18 +15,18 @@
  *   Sector 5-9: 5x128KB= 640KB  (0x0802_0000 ~ 0x080B_FFFF)
  *
  * 逻辑块 (16KB):
- *   block 0-3:   sector 0-3  (bootstrap + kernel)
- *   block 4-7:   sector 4    (kernel 尾部 + bootfs 起始)
- *   block 8-15:  sector 5    (bootfs)
- *   block 16-23: sector 6    (app)
- *   block 24-31: sector 7    (littlefs)
- *   block 32-39: sector 8    (littlefs 续)
- *   block 40-44: sector 9    (config)
+ *   block 0:      sector 0     (bootstrap)
+ *   block 1-32:   sector 0-4   (kernel, 512KB)
+ *   block 33-40:  sector 5-6   (appfs, 128KB)
+ *   block 41-47:  sector 7-9   (littlefs, 112KB)
  *
  * 分区定义:
- *   bootstrap:  blocks 1
- *   kernel:     blocks 2
- *   littlefs:   blocks 20
+ *   boot:      1 block   (16KB)
+ *   kernel:    32 blocks (512KB, CONFIG_KNL_TEXT_SIZE)
+ *   appfs:     8 blocks  (128KB, CONFIG_APPFS_TEXT_SIZE)
+ *   littlefs:  7 blocks  (112KB, 剩余空间)
+ *
+ * 总计: 1 + 32 + 8 + 7 = 48 blocks = 768KB
  */
 
 static boot_info_t boot_info = {
@@ -81,17 +81,23 @@ static boot_info_t boot_info = {
             {
                 .name        = "kernel",
                 .dev_idx     = 0,
-                .start_block = 1,
+                .start_block = CONFIG_BOOTSTRAP_TEXT_SIZE / 16384,
                 .block_count = CONFIG_KNL_TEXT_SIZE / 16384,
+            },
+            {
+                .name        = "appfs",
+                .dev_idx     = 0,
+                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE) / 16384,
+                .block_count = CONFIG_APPFS_TEXT_SIZE / 16384,
             },
             {
                 .name        = "littlefs",
                 .dev_idx     = 0,
-                .start_block = (CONFIG_KNL_TEXT_SIZE / 16384) + (CONFIG_BOOTSTRAP_TEXT_SIZE / 16384),
-                .block_count = 20,
+                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 16384,
+                .block_count = 48 - (CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_KNL_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 16384,
             }
         },
-        .part_num = 3,
+        .part_num = 4,
     },
 };
 

@@ -251,9 +251,51 @@ static int partition_sync(void *priv)
 static int partition_ioctl(void *priv, int cmd, void *arg)
 {
     blkdev_partition_t *part = (blkdev_partition_t *)priv;
-    if (part->parent->ops && part->parent->ops->ioctl)
-        return blkdev_ioctl(part->parent, cmd, arg);
-    return -ENOSYS;
+
+    switch (cmd)
+    {
+    case BLKDEV_IOC_GET_BASE_ADDR:
+    {
+        int ret;
+        uint32_t parent_addr;
+
+        if (!arg)
+            return -EINVAL;
+        if (!part->parent->ops || !part->parent->ops->ioctl)
+            return -ENOSYS;
+
+        ret = blkdev_ioctl(part->parent, cmd, &parent_addr);
+        if (ret < 0)
+            return ret;
+
+        *(uint32_t *)arg = parent_addr + part->start_block * part->blkdev.block_size;
+        return 0;
+    }
+
+    case BLKDEV_IOC_GET_GEOM:
+    {
+        blkdev_geom_t *geom = (blkdev_geom_t *)arg;
+
+        if (!arg)
+            return -EINVAL;
+
+        geom->block_size = part->blkdev.block_size;
+        geom->block_count = part->blkdev.block_count;
+        geom->read_size  = part->blkdev.read_size;
+        geom->write_size = part->blkdev.write_size;
+        return 0;
+    }
+
+    case BLKDEV_IOC_SET_START:
+        /* 分区不支持 SET_START，避免意外修改父设备 */
+        return -ENOTSUP;
+
+    default:
+        /* 其他命令转发给父设备 */
+        if (part->parent->ops && part->parent->ops->ioctl)
+            return blkdev_ioctl(part->parent, cmd, arg);
+        return -ENOSYS;
+    }
 }
 
 static const blkdev_ops_t partition_ops = {

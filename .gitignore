@@ -8,4 +8,5 @@ benos
 mkrtos_tool/kconfig/__pycache__
 mkrtos_img/bin/*
 mkrtos_img/out/*
+mkrtos_img/app/*
 mkrtos_tool/appfs_pack/build

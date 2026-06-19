@@ -27,6 +27,15 @@ config KNL_TEXT_SIZE
     hex "knl text size."
     default 0x10000
 
+config APPFS_TEXT_SIZE
+    hex "AppFS partition size in Flash"
+    default 0x20000
+    help
+        Size reserved for the AppFS partition in on-chip Flash (bytes).
+        Must be a multiple of Flash logic block size (16 KB = 0x4000).
+        This value is used by both the bootloader partition table and the
+        image packaging script.
+
 endmenu
 
 config MUTEX

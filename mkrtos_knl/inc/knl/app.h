@@ -1,5 +1,5 @@
-#pragma once
 
+#pragma once
 #include "types.h"
 
 typedef struct app_info
@@ -30,3 +30,4 @@ typedef struct app_info
 } app_info_t;
 
 app_info_t *app_info_get(void *addr);
+int app_lunch(const char *name, int argc, char *argv[]);

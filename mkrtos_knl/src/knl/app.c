@@ -128,7 +128,7 @@ int app_lunch(const char *name, int argc, char *argv[])
         return -EINVAL;
     }
 
-    printk("Launching app: %s, text=%p size=%lu ram=%lu\n",
+    printk("Launching app: %s, text=0x%lx size=%lu ram=%lu\n",
            name, (void *)text_addr, (unsigned long)text_size,
            (unsigned long)app->i.ram_size);
 
@@ -232,23 +232,24 @@ int app_lunch(const char *name, int argc, char *argv[])
                     + (app->i.stack_offset - app->i.data_offset)
                     + app->i.stack_size;
 
-        /* 在 entry_frame 下方分配 args 区域 */
-        args_area = (char *)stack_top - frame_total - args_total;
-        str_ptr   = args_area;
-        argv_user = (char **)(args_area + ROUND_UP(args_str_total, 4));
+        // /* 在 entry_frame 下方分配 args 区域 */
+        // args_area = (char *)stack_top - frame_total - args_total;
+        // str_ptr   = args_area;
+        // argv_user = (char **)(args_area + ROUND_UP(args_str_total, 4));
 
-        /* 拷贝字符串并填充 argv[] */
-        for (a = 0; a < argc; a++)
-        {
-            size_t len = strlen(argv[a]) + 1;
-            memcpy(str_ptr, argv[a], len);
-            argv_user[a] = str_ptr;
-            str_ptr += ROUND_UP(len, 4);
-        }
-        argv_user[argc] = NULL; /* POSIX 约定: argv 以 NULL 结尾 */
+        // /* 拷贝字符串并填充 argv[] */
+        // for (a = 0; a < argc; a++)
+        // {
+        //     size_t len = strlen(argv[a]) + 1;
+        //     memcpy(str_ptr, argv[a], len);
+        //     argv_user[a] = str_ptr;
+        //     str_ptr += ROUND_UP(len, 4);
+        // }
+        // argv_user[argc] = NULL; /* POSIX 约定: argv 以 NULL 结尾 */
 
-        /* user_sp_top 指向栈真正顶端 (entry_frame 之上) */
-        user_sp_top = (umword_t)args_area;
+        // /* user_sp_top 指向栈真正顶端 (entry_frame 之上) */
+        // user_sp_top = (umword_t)args_area;
+        user_sp_top = (umword_t)stack_top;
     }
 
     /* ================================================================
@@ -270,13 +271,13 @@ int app_lunch(const char *name, int argc, char *argv[])
     th->usp_bottom = ram;
     th->usp_size   = app->i.ram_size;
 
+    printk("Launched app: %s text=0x%lx ram=0x%lx\n",
+           name, (void *)text_addr, ram);
     /* ================================================================
      * Step 8 -- 启动线程
      * ================================================================ */
     thread_run(th);
 
-    printk("Launched app: %s text=%p ram=%p\n",
-           name, (void *)text_addr, ram);
     return 0;
 
     /* ================================================================

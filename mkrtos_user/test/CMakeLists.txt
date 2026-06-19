@@ -31,7 +31,23 @@ set_target_properties(
 )
 add_custom_target(
     test_dump ALL
+    COMMAND
+    ${CMAKE_OBJCOPY} -O binary -S test.elf test.bin
+    COMMAND
+    ${CMAKE_COMMAND} -E copy  test.bin ${CMAKE_SOURCE_DIR}/build/output/test
+    COMMAND
+    ${CMAKE_COMMAND} -E copy  test.elf ${CMAKE_SOURCE_DIR}/build/output/test.elf
+    COMMAND
+    ${CMAKE_SIZE} test.elf
 )
 
 add_dependencies(test_dump test.elf)
+
+# install: 将 elf 和 bin 安装到 mkrtos_img/bin 目录
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/test.bin PROPERTIES GENERATED TRUE)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/test.bin
+  DESTINATION ${CMAKE_SOURCE_DIR}/mkrtos_img/app
+)
+
  

@@ -68,7 +68,7 @@ static void vfs_system_init(void)
 #endif /* CONFIG_VFS_LITTLEFS */
 
 #if IS_ENABLED(CONFIG_VFS_APPFS)
-#if 0
+#if 1
     {
         int ret = vfs_mount_ext("/app", "appfs", "flash0_appfs", 0);
         if (ret < 0)
