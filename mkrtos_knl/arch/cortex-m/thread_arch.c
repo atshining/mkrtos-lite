@@ -98,3 +98,72 @@ void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
     cur_th->sp.ctrl_reg = 0xfffffff9; // 特权模式
     cur_th->sp.primask = 0;           // 新线程中断使能
 }
+
+/**
+ * @brief 设置用户态线程的初始上下文
+ *
+ * 在用户栈顶部构建 entry_frame_t (0x40 bytes) 以及 argc/argv (0x08 bytes)。
+ * 总占用 0x48 bytes, user_sp 指向 entry_frame_t 中的 R4 (regs[0])。
+ *
+ * PendSV 恢复此线程时: LDM user_sp, {R4-R11} → PSP = user_sp + 0x20 →
+ * 硬件弹栈 8 words → PSP = user_sp + 0x40 = user_sp_top - 0x08,
+ * 即 argc 所在位置。_start_c_init 从 sp[0]/sp[1] 读取。
+ *
+ * @param th           线程对象 (k_stack 必须已分配)
+ * @param entry_pc     用户态入口地址 (_start_ flash 地址)
+ * @param ram_base     用户 RAM 基址 → 存入 R9 (regs[5])
+ * @param user_sp_top  用户栈顶地址 (最高地址)
+ * @param argc         参数个数
+ * @param argv         参数向量 (须指向用户可访问的 RAM)
+ */
+void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
+                        void *user_sp_top, int argc, char **argv)
+{
+    /*
+     * 栈布局 (高地址在上):
+     *   user_sp_top     → argv (char **)
+     *   user_sp_top - 4 → argc (int)
+     *   user_sp_top - 8 → [xPSR] ┐
+     *                     [PC]   │ entry_frame_hard_t (0x20)
+     *                     [LR]   │ 硬件异常返回时弹栈
+     *                     [R12]  │
+     *                     [R3-R0]┘
+     *   user_sp_top-0x28→ [R11]  ┐
+     *                     [R10]  │
+     *                     [R9]   │ = ram_base
+     *                     [R8]   │ regs[8] (0x20)
+     *                     [R7]   │ PendSV LDM 手动恢复
+     *                     [R6]   │
+     *                     [R5]   │
+     *   user_sp_top-0x48→ [R4]   ┘ ← th->sp.user_sp
+     *
+     * entry_frame_t 实际占用 0x40 bytes。
+     * entry_frame_t 之后紧接 argc (4 bytes) + argv (4 bytes)。
+     */
+    entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top - 0x48);
+
+    /* 清零整个 entry_frame */
+    for (int i = 0; i < 8; i++)
+        ef->regs[i] = 0;
+    ef->ef_hard.rg0[0] = 0;
+    ef->ef_hard.rg0[1] = 0;
+    ef->ef_hard.rg0[2] = 0;
+    ef->ef_hard.rg0[3] = 0;
+    ef->ef_hard.r12 = 0;
+    ef->ef_hard.lr  = (umword_t)thread_exit_arch;
+    ef->ef_hard.pc  = (umword_t)entry_pc | 1;  /* Thumb bit */
+    ef->ef_hard.xpsr = 0x01000000L;
+
+    /* R9 = ram_base (regs[5] 对应 r9) */
+    ef->regs[5] = ram_base;
+
+    /* argc / argv 放在 entry_frame_t 之后 (ef + 1 即 ef 之后 0x40 bytes) */
+    *(int *)(ef + 1) = argc;
+    *(char ***)((char *)(ef + 1) + 4) = argv;
+
+    /* 设置 sp_info_t */
+    th->sp.user_sp  = ef;                           /* 指向 R4 */
+    th->sp.knl_sp   = (char *)th->k_stack + th->k_stack_size; /* 内核栈顶 */
+    th->sp.ctrl_reg = 0xFFFFFFFD;                   /* 非特权 PSP */
+    th->sp.primask  = 0;
+}

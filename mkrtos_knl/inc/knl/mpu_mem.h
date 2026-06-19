@@ -80,6 +80,22 @@ void mpu_mem_free(struct task *task, void *ptr,
                   region_info_t *regions, uint8_t count);
 
 /**
+ * @brief 对已有地址范围设置 MPU 保护（不分配内存）
+ *
+ * @param[in]  task         所属任务
+ * @param[in]  addr         受保护地址范围起始地址
+ * @param[in]  size         受保护范围大小（字节）
+ * @param[in]  attrs        MPU 访问权限（REGION_RO 等）
+ * @param[out] regions_out  成功时填入占用的 region_info_t
+ * @param[out] count_out    成功时返回实际使用的 region 数
+ * @param[in]  max_regions  允许消耗的最大 region 数
+ * @return 0 成功，-1 失败
+ */
+int mpu_region_protect(struct task *task, umword_t addr, size_t size,
+                        uint8_t attrs, region_info_t *regions_out,
+                        uint8_t *count_out, uint8_t max_regions);
+
+/**
  * @brief 纯函数：将地址范围分解为 MPU region 集合
  *
  * 不做内存分配或硬件操作，仅做算法计算。适用于测试和离线分析。

@@ -772,6 +772,80 @@ void mpu_mem_free(struct task *task, void *ptr,
 }
 
 /**
+ * @brief 对已有地址范围设置 MPU 保护（不分配内存）
+ *
+ * 用于保护 flash 上的 text/rodata 等只读区域。
+ * 调用 mpu_decompose 分解地址范围 → 分配 region slot →
+ * 计算寄存器值 → 批量写入硬件。
+ *
+ * 与 mpu_mem_alloc 的区别：不调用 kmem_alloc_align，
+ * 仅对传入的已有地址范围建立 MPU region。
+ */
+int mpu_region_protect(struct task *task, umword_t addr, size_t size,
+                        uint8_t attrs, region_info_t *regions_out,
+                        uint8_t *count_out, uint8_t max_regions)
+{
+    mpu_cover_t cover;
+    int ret;
+    uint8_t i;
+    int free_slots;
+
+    if (!task || size == 0 || max_regions == 0 || !regions_out || !count_out)
+        return -1;
+
+    free_slots = mpu_count_free_slots(&task->mem);
+    if (free_slots <= 0)
+        return -1;
+    if (max_regions > (uint8_t)free_slots)
+        max_regions = (uint8_t)free_slots;
+
+    ret = mpu_decompose(addr, (umword_t)size, max_regions, &cover);
+    if (ret <= 0 || (uint8_t)ret > max_regions)
+        return -1;
+
+    for (i = 0; i < cover.count; i++)
+    {
+        int slot;
+        region_info_t *ri;
+
+        slot = mpu_alloc_region_slot(&task->mem);
+        if (slot < 0)
+        {
+            uint8_t j;
+            for (j = 0; j < i; j++)
+            {
+                int prev_slot = (int)regions_out[j].slot;
+                mpu_free_region_slot(&task->mem, prev_slot);
+            }
+            return -1;
+        }
+
+        ri = &task->mem.pt_regions[slot];
+
+        mpu_calc_regs(ri,
+                      cover.regions[i].base,
+                      cover.regions[i].size,
+                      attrs,
+                      (uint8_t)slot,
+                      cover.regions[i].srd);
+
+        ri->start_addr       = addr;
+        ri->size             = (umword_t)size;
+        ri->block_start_addr = cover.regions[i].base;
+        ri->block_size       = cover.regions[i].size;
+        ri->region           = cover.regions[i].srd;
+        ri->slot             = (uint8_t)slot;
+
+        regions_out[i] = *ri;
+    }
+
+    mpu_region_set_batch(regions_out, cover.count);
+
+    *count_out = cover.count;
+    return 0;
+}
+
+/**
  * @brief 纯函数：将地址范围分解为 MPU region 集合
  *
  * 不做内存分配或硬件操作，仅做算法计算。适用于测试和离线分析。

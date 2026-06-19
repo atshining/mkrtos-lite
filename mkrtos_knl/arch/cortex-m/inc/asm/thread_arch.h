@@ -68,3 +68,28 @@ typedef struct thread thread_t;
 void thread_sche_arch(void);
 void thread_sche_arch_direct(void);
 void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0);
+
+/**
+ * @brief 设置用户态线程的初始上下文
+ *
+ * 在用户栈顶部构建 entry_frame_t 和 argc/argv。
+ * R9 设为 ram_base 供 start.S 使用。
+ * ctrl_reg = 0xFFFFFFFD（非特权 PSP），PC 直接指向入口（不经过 trampoline）。
+ *
+ * 栈布局（从高地址到低地址）:
+ *   user_sp_top        → argv (char **)
+ *   user_sp_top - 4    → argc (int)
+ *   user_sp_top - 8    → xPSR (硬件帧开始, 0x20 bytes)
+ *   ...                → PC, LR, R12, R3-R0
+ *   user_sp_top - 0x28 → R11-R4 (手动保存区开始, 0x20 bytes, R9=ram_base)
+ *                       ^── th->sp.user_sp 指向此处 (R4)
+ *
+ * @param th           线程对象
+ * @param entry_pc     用户态入口地址
+ * @param ram_base     用户 RAM 基地址 → R9
+ * @param user_sp_top  用户栈顶地址（栈的最顶端）
+ * @param argc         参数个数
+ * @param argv         参数向量（必须指向用户可访问的 RAM 区域）
+ */
+void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
+                        void *user_sp_top, int argc, char **argv);

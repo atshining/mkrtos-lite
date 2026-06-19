@@ -1,8 +1,8 @@
 /**
  * @file app.c
  * @author ATShining (1358745329@qq.com)
- * @brief
- * @version 0.1
+ * @brief 用户态应用加载与启动
+ * @version 0.2
  * @date 2023-09-29
  *
  * @copyright Copyright (c) 2023
@@ -12,14 +12,22 @@
 #include <types.h>
 #include <app.h>
 #include <err.h>
-#if !IS_ENABLED(CONFIG_VFS_APPFS)
-#include <appfs_tiny.h>
-#endif
 #include <printk.h>
 #include <task.h>
-#include <kmem.h>
+#include <vfs.h>
+#include <appfs_vfs.h>
+#include <mpu_mem.h>
+#include <fcntl.h>
+#include <xprintf.h>
+#include <string.h>
+#include <thread.h>
+#include <asm/thread_arch.h>
+#include <asm/mpu.h>
+#include <kobject.h>
 
-#define APP_MAGIC "MKRTOS."
+#define APP_MAGIC     "MKRTOS."
+#define APP_TEXT_MAX_REGIONS 2
+#define APP_DEFAULT_PRIO     3
 
 /**
  * @brief 通过地址获得app的信息
@@ -41,48 +49,249 @@ app_info_t *app_info_get(void *addr)
     }
     return app;
 }
-#define INIT_APP_NAME "init"
-static int app_mem_init(app_info_t *app, task_t *tk)
-{
-    void *ram = kmem_alloc_align(app->i.ram_size, 0 /*TODO:*/);
-    if (!ram)
-    {
-        printk("Failed to request process memory.\n");
-        return -ENOMEM;
-    }
-    return 0;
-}
 
-#if !IS_ENABLED(CONFIG_VFS_APPFS)
-int app_lunch(const char *name)
+/**
+ * @brief 从 AppFS 加载用户态应用并启动执行
+ *
+ * 流程:
+ *   1. 通过 VFS open/ioctl 获取 app 在 flash 中的地址和大小
+ *   2. 解析 app_info_t 头部
+ *   3. 用 mpu_mem_alloc 分配 RAM 并设 MPU 保护 (REGION_RWX)
+ *   4. 用 mpu_region_protect 保护 text (REGION_RO, 最佳努力, 允许超范围)
+ *   5. 将 argc/argv 拷贝到用户栈
+ *   6. 创建 task、主线程, 设置用户态初始上下文
+ *   7. 启动线程执行
+ *
+ * @param name  应用名称 (对应 /app/<name> 路径)
+ * @param argc  参数个数
+ * @param argv  参数向量 (内核空间, 会被拷贝到用户栈)
+ * @return 0 成功, 负值错误码
+ */
+int app_lunch(const char *name, int argc, char *argv[])
 {
     app_info_t *app;
-    umword_t ret_addr;
-    umword_t size;
-    task_t *tk;
+    task_t *tk = NULL;
+    thread_t *th = NULL;
+    void *ram = NULL;
+    region_info_t ram_regions[MPU_COVER_MAX_REGIONS];
+    uint8_t ram_count = 0;
+    region_info_t text_regions[APP_TEXT_MAX_REGIONS];
+    uint8_t text_count = 0;
+    appfs_file_addr_t file_addr;
+    char path[64];
+    umword_t text_addr, ram_base;
+    size_t text_size;
+    umword_t stack_top, user_sp_top;
+    char **argv_user = NULL;
+    int fd, ret;
+    uint8_t i;
 
-    ret_addr = appfs_find_file_addr_by_name(0 /*TODO:*/, name, &size);
-    if (!ret_addr)
+    /* ---- 默认 argv ---- */
+    if (argc <= 0 || !argv)
     {
-        printk("app %s not found\n", name);
-        return -ENOENT;
+        static char *default_name_ptr;
+        static char *default_argv[2];
+        default_name_ptr = (char *)name;
+        default_argv[0] = default_name_ptr;
+        default_argv[1] = NULL;
+        argc = 1;
+        argv = default_argv;
     }
-    app = app_info_get((void *)ret_addr);
+
+    /* ================================================================
+     * Step 1 -- 通过 VFS ioctl 获取 app 在 flash 中的地址
+     * ================================================================ */
+    xsnprintf(path, sizeof(path), "/app/%s", name);
+    fd = vfs_open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        printk("app %s: open failed %d\n", name, fd);
+        return fd;
+    }
+    ret = vfs_ioctl(fd, APPFS_IOC_GET_FILE_ADDR, &file_addr);
+    vfs_close(fd);
+    if (ret < 0)
+    {
+        printk("app %s: ioctl failed %d\n", name, ret);
+        return ret;
+    }
+    text_addr = file_addr.addr;
+    text_size = file_addr.size;
+
+    /* ================================================================
+     * Step 2 -- 解析 app_info_t 头部
+     * ================================================================ */
+    app = app_info_get((void *)text_addr);
     if (!app)
     {
-        printk("app %s is not valid\n", name);
+        printk("app %s: invalid magic\n", name);
         return -EINVAL;
     }
-    printk("Launching app: %s, text: %p\n", name, (void *)ret_addr);
 
+    printk("Launching app: %s, text=%p size=%lu ram=%lu\n",
+           name, (void *)text_addr, (unsigned long)text_size,
+           (unsigned long)app->i.ram_size);
+
+    /* ================================================================
+     * Step 3 -- 创建任务
+     * ================================================================ */
     tk = task_create();
     if (!tk)
     {
-        printk("failed to create task for app %s\n", name);
+        printk("app %s: task_create failed\n", name);
         return -ENOMEM;
     }
 
-    // TODO: Execute the application
+    /* ================================================================
+     * Step 4 -- MPU 保护 RAM (致命)
+     *
+     * 分配连续的 RAM 区域 (data + bss + heap + stack),
+     * 设置 REGION_RWX 供用户态读写执行。
+     * ================================================================ */
+    ram = mpu_mem_alloc(tk, app->i.ram_size, REGION_RWX,
+                        ram_regions, &ram_count, MPU_COVER_MAX_REGIONS);
+    if (!ram)
+    {
+        printk("app %s: RAM alloc failed (size=%lu)\n",
+               name, (unsigned long)app->i.ram_size);
+        ret = -ENOMEM;
+        goto fail_task;
+    }
+    ram_base = (umword_t)ram;
+
+    /* ================================================================
+     * Step 5 -- MPU 保护 text (最佳努力, 非致命)
+     *
+     * 将地址向下对齐到 32B、size 向上取 power-of-2,
+     * 允许保护范围超过实际 text 大小。
+     * 用最多 APP_TEXT_MAX_REGIONS (2) 个 region 保护 flash 上的代码。
+     * ================================================================ */
+    {
+        umword_t protect_addr = text_addr & ~(MPU_ALIGN_SIZE - 1);
+        size_t protect_size = text_size + (text_addr - protect_addr);
+
+        /* 向上取 power-of-2 */
+        if (protect_size < (size_t)MPU_ALIGN_SIZE)
+            protect_size = MPU_ALIGN_SIZE;
+        else
+        {
+            size_t p = MPU_ALIGN_SIZE;
+            while (p < protect_size)
+                p <<= 1;
+            protect_size = p;
+        }
+
+        ret = mpu_region_protect(tk, protect_addr, protect_size,
+                                 REGION_RO, text_regions, &text_count,
+                                 APP_TEXT_MAX_REGIONS);
+        if (ret < 0)
+        {
+            printk("app %s: text MPU protect warning (continuing)\n", name);
+            text_count = 0;
+        }
+    }
+
+    /* ================================================================
+     * Step 6 -- 准备 argc/argv 到用户栈
+     *
+     * 栈顶 = ram_base + (stack_offset - data_offset) + stack_size
+     *
+     * 布局 (从高地址):
+     *   stack_top      → 栈顶
+     *   stack_top-0x08 → argc/argv (2 words, 由 thread_user_ef_set 写入)
+     *   stack_top-0x48 → entry_frame_t (0x40 bytes)
+     *   args_area      → argv 字符串 + argv[] 数组
+     *
+     * 注意: argc/argv 紧接在 entry_frame_t 之后, 由
+     * thread_user_ef_set 负责写入, 此处只需准备字符串区。
+     * ================================================================ */
+    {
+        size_t args_str_total = 0;
+        size_t args_total;
+        size_t frame_total = sizeof(entry_frame_t) + 2 * sizeof(umword_t);
+        char *args_area, *str_ptr;
+        int a;
+
+        /* 计算所有参数字符串总大小 */
+        for (a = 0; a < argc; a++)
+            args_str_total += strlen(argv[a]) + 1;
+
+        /* argv[] 数组 + 字符串 (分别对齐) */
+        args_total = ROUND_UP(args_str_total, 4)
+                     + (argc + 1) * sizeof(char *);
+
+        /* 校验栈空间 */
+        if (args_total + frame_total > app->i.stack_size)
+        {
+            printk("app %s: args too large for stack\n", name);
+            ret = -E2BIG;
+            goto fail_ram;
+        }
+
+        stack_top = ram_base
+                    + (app->i.stack_offset - app->i.data_offset)
+                    + app->i.stack_size;
+
+        /* 在 entry_frame 下方分配 args 区域 */
+        args_area = (char *)stack_top - frame_total - args_total;
+        str_ptr   = args_area;
+        argv_user = (char **)(args_area + ROUND_UP(args_str_total, 4));
+
+        /* 拷贝字符串并填充 argv[] */
+        for (a = 0; a < argc; a++)
+        {
+            size_t len = strlen(argv[a]) + 1;
+            memcpy(str_ptr, argv[a], len);
+            argv_user[a] = str_ptr;
+            str_ptr += ROUND_UP(len, 4);
+        }
+        argv_user[argc] = NULL; /* POSIX 约定: argv 以 NULL 结尾 */
+
+        /* user_sp_top 指向栈真正顶端 (entry_frame 之上) */
+        user_sp_top = (umword_t)args_area;
+    }
+
+    /* ================================================================
+     * Step 7 -- 创建主线程并设置用户态初始上下文
+     * ================================================================ */
+    th = thread_create(THREAD_KNL_STACK_SIZE, APP_DEFAULT_PRIO);
+    if (!th)
+    {
+        printk("app %s: thread_create failed\n", name);
+        ret = -ENOMEM;
+        goto fail_ram;
+    }
+
+    task_attach_thread(tk, th);
+
+    thread_user_ef_set(th, (void *)text_addr, ram_base,
+                       (void *)user_sp_top, argc, argv_user);
+
+    th->usp_bottom = ram;
+    th->usp_size   = app->i.ram_size;
+
+    /* ================================================================
+     * Step 8 -- 启动线程
+     * ================================================================ */
+    thread_run(th);
+
+    printk("Launched app: %s text=%p ram=%p\n",
+           name, (void *)text_addr, ram);
     return 0;
+
+    /* ================================================================
+     * 错误回滚
+     * ================================================================ */
+fail_ram:
+    /* 释放 text MPU region slots */
+    for (i = 0; i < text_count; i++)
+        mpu_free_region_slot(&tk->mem, (int)text_regions[i].slot);
+
+    /* 释放 RAM (含 MPU region) */
+    mpu_mem_free(tk, ram, ram_regions, ram_count);
+
+fail_task:
+    /* 释放 task */
+    kobject_release_dec_and_check(&tk->kobj);
+    return ret;
 }
-#endif /* !CONFIG_VFS_APPFS */
