@@ -33,25 +33,63 @@ add_custom_command(
 add_custom_target(copy_kernel_headers DEPENDS ${SYSCALL_NR_H})
 
 # ================================================================
-# 用户态 syscall 框架 — 静态库
+# 收集各模块源文件
+# ================================================================
+
+# CRT 运行时启动 (从 lib/ 迁移)
+set(CRT_SRCS
+    ${CMAKE_CURRENT_LIST_DIR}/src/crt/start.S
+    ${CMAKE_CURRENT_LIST_DIR}/src/crt/start.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/crt/reloc.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/crt/errno.c
+)
+
+# 内部支持文件
+set(INTERNAL_SRCS
+    ${CMAKE_CURRENT_LIST_DIR}/src/internal/libc.c
+)
+
+# musl 移植模块
+file(GLOB STRING_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/string/*.c)
+file(GLOB CTYPE_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/ctype/*.c)
+file(GLOB STDLIB_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/stdlib/*.c)
+file(GLOB MATH_SRCS    ${CMAKE_CURRENT_LIST_DIR}/src/math/*.c)
+file(GLOB MALLOC_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/malloc/*.c)
+
+# ================================================================
+# 用户态 libc 静态库
 # ================================================================
 
 add_library(c STATIC
-    ${CMAKE_CURRENT_LIST_DIR}/lib/errno.c
-    ${CMAKE_CURRENT_LIST_DIR}/lib/reloc.c
-    ${CMAKE_CURRENT_LIST_DIR}/lib/start.c
-    ${CMAKE_CURRENT_LIST_DIR}/lib/start.S
+    ${CRT_SRCS}
+    ${INTERNAL_SRCS}
+    ${STRING_SRCS}
+    ${CTYPE_SRCS}
+    ${STDLIB_SRCS}
+    ${MATH_SRCS}
+    ${MALLOC_SRCS}
 )
 
 # 编译前先拷贝头文件
 add_dependencies(c copy_kernel_headers)
 
-# 目标级编译选项 (不影响其他 target)
-target_compile_options(c PRIVATE -Os -ffreestanding)
+# 目标级编译选项
+target_compile_options(c PRIVATE
+    -Os -ffreestanding -fno-math-errno
+    -Wno-sign-compare -Wno-unused-parameter
+    -Wno-maybe-uninitialized -Wno-unused-but-set-variable
+    -Wno-unknown-pragmas
+)
 
-# 公共头文件路径 (使用者自动继承)
+# 公共头文件路径 (使用 libc.a 的 target 自动继承)
 target_include_directories(c PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/inc
+)
+
+# 内部头文件路径 (仅编译 libc 时可见)
+target_include_directories(c PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/src/internal
+    ${CMAKE_CURRENT_LIST_DIR}/src/malloc
 )
 
 add_subdirectory(test)
