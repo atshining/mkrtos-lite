@@ -18,6 +18,15 @@
 #include <auto_call.h>
 #include <util.h>
 
+/*
+ * 编译期强制验证 timer_t 的对齐要求大于等于 8 字节，
+ * 确保在 timer_insert_sorted 等函数中对 expiry_ns / period_ns
+ * 的 64 位访问（编译器可能生成 LDRD 指令）不会因未对齐而触发 UsageFault。
+ * 若此行编译失败，请检查 timer_t 的 __attribute__((aligned(8))) 是否被误移除。
+ */
+_Static_assert(_Alignof(timer_t) >= 8,
+               "timer_t requires 8-byte alignment for LDRD safety");
+
 /* ================================================================
  * 全局定时器链表（按 expiry_ns 升序排列）
  * ================================================================ */

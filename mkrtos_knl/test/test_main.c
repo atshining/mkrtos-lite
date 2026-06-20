@@ -94,6 +94,24 @@ static void run_suite(const test_suite_t *suite, int *out_passed, int *out_faile
         test_case_t *tc = &suite->tests[i];
         printk("  %s ... \n", tc->name);
 
+        /*
+         * 定时器测试套件隔离：每个测试用例可能使用栈上分配的 timer_t，
+         * 若 TEST_ASSERT 失败提前返回或测试自身未正确清理，定时器的
+         * slist_head_t node 将残留在全局 timer_list 中成为悬垂指针。
+         * 后续 schedule_timeout / timer_insert_sorted 遍历链表时，
+         * 跟随已释放栈内存中的指针可能触发非 8 字节对齐的 LDRD 指令
+         * → UsageFault。
+         *
+         * 在每次测试前强制清空整个定时器链表，确保各用例互不干扰。
+         * schedule_timeout(10) 已在上次循环末尾完成并唤醒当前线程，
+         * 此处重置不会影响正常调度。
+         */
+        if (suite == &timer_test_suite)
+        {
+            timer_subsys_reset();
+            time_reset_ns();
+        }
+
         int ret = tc->func();
         if (ret == 0)
         {

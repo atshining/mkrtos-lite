@@ -50,7 +50,7 @@ enum timer_state {
 };
 
 /** 软件定时器结构体（嵌入用户结构体使用） */
-typedef struct timer {
+typedef struct __attribute__((aligned(8))) timer {
     slist_head_t      node;       /**< 定时器链表节点（按 expiry_ns 升序） */
     uint64_t          expiry_ns;  /**< 绝对到期时间（ns） */
     uint64_t          period_ns;  /**< 周期（0 = 单次，>0 = 周期） */
