@@ -16,6 +16,7 @@
 #include <task.h>
 #include <err.h>
 #include <string.h>
+#include <kmem.h>
 
 /**
  * @brief 初始化文件描述符表
@@ -47,13 +48,26 @@ void vfs_fdtable_destroy(vfs_fdtable_t *table)
     {
         if (table->fds[i])
         {
-            /* 关闭文件: 调用文件系统的 close */
             vfs_file_t *file = table->fds[i];
+            table->fds[i] = NULL;
+
+            /* 调用文件系统的 close */
             if (file->node && file->node->ops && file->node->ops->close)
             {
                 file->node->ops->close(file->node->fs_priv, file);
             }
-            table->fds[i] = NULL;
+
+            /* 回退 fd 表引用（对称 vfs_fd_alloc_inner 中的 ref_counter_inc） */
+            ref_counter_dec(&file->ref);
+
+            /* 释放节点引用（对称 vfs_open 中的 vfs_node_ref_inc） */
+            if (file->node)
+            {
+                vfs_node_ref_dec(file->node);
+            }
+
+            /* 释放文件对象（对称 vfs_open_internal 中的 kmem_alloc） */
+            kmem_free(file);
         }
     }
 }

@@ -24,6 +24,8 @@
 #include <asm/thread_arch.h>
 #include <asm/mpu.h>
 #include <kobject.h>
+#include <kmem.h>
+#include <cpulock.h>
 
 #define APP_MAGIC     "MKRTOS."
 #define APP_TEXT_MAX_REGIONS 2
@@ -266,9 +268,23 @@ int app_lunch(const char *name, int argc, char *argv[])
     task_attach_thread(tk, th);
 
     /* 为用户任务预打开标准输入/输出/错误 */
-    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 0 = stdin  */
-    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 1 = stdout */
-    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 2 = stderr */
+    {
+        int fd0 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 0 = stdin  */
+        int fd1 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 1 = stdout */
+        int fd2 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 2 = stderr */
+
+        if (fd0 < 0 || fd1 < 0 || fd2 < 0)
+        {
+            printk("app %s: stdio open failed (stdin=%d stdout=%d stderr=%d)\n",
+                   name, fd0, fd1, fd2);
+            /*
+             * 已成功打开的 fd 无需手动关闭 — task_release 中的
+             * vfs_fdtable_destroy 会统一释放所有 fd 及其关联资源。
+             */
+            ret = -ENODEV;
+            goto fail_thread;
+        }
+    }
 
     thread_user_ef_set(th, (void *)text_addr, ram_base,
                        (void *)user_sp_top, argc, argv_user);
@@ -288,6 +304,30 @@ int app_lunch(const char *name, int argc, char *argv[])
     /* ================================================================
      * 错误回滚
      * ================================================================ */
+fail_thread:
+    /*
+     * 线程已创建并 attach 到 task，但尚未 thread_run。
+     * 回退 task_attach_thread + 释放线程资源，随后走 fail_ram。
+     */
+    if (th)
+    {
+        /* 回退 task_attach_thread: 摘除 task_node，递减 task 引用 */
+        {
+            mword_t status = cpulock_lock();
+            slist_del(&th->kobj.task_node);
+            slist_init(&th->kobj.task_node);
+            cpulock_set(status);
+        }
+        th->tk = NULL;
+        kobject_release_dec_and_check(&tk->kobj);
+
+        /* 释放内核栈和线程对象（尚未运行，无僵尸队列） */
+        if (th->k_stack)
+            kmem_free_align(th->k_stack);
+        kmem_free_align(th);
+        th = NULL;
+    }
+
 fail_ram:
     /* 释放 text MPU region slots */
     for (i = 0; i < text_count; i++)

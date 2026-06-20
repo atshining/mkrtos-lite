@@ -56,3 +56,4 @@ typedef struct task_mem
 } task_mem_t;
 
 void task_mem_init(task_mem_t *mem);
+void task_mem_deinit(task_mem_t *mem);

@@ -39,6 +39,18 @@ static void thread_release(kobject_t *kobj)
     {
         kmem_free_align(th->k_stack);
     }
+
+    /*
+     * 释放用户态 RAM（由 mpu_mem_alloc 通过 kmem_alloc_align 分配）。
+     * 对应的 MPU region slot 由 task_release 统一清理。
+     */
+    if (th->usp_bottom)
+    {
+        kmem_free_align(th->usp_bottom);
+        th->usp_bottom = NULL;
+        th->usp_size = 0;
+    }
+
     kmem_free_align(th);
 
     /*

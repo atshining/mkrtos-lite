@@ -68,6 +68,12 @@ static void task_release(kobject_t *kobj)
     vfs_fdtable_destroy(&task->fdtable);
 #endif
 
+    /*
+     * 释放所有 MPU region slots（含 text 保护和 RAM 保护）。
+     * 注意：受保护的 RAM 本身由 thread_release 通过 kmem_free_align 释放。
+     */
+    task_mem_deinit(&task->mem);
+
     if (task->pid >= 0)
     {
         pid_m_free(&pid_manager, task->pid);
