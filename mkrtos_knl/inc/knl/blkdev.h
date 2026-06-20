@@ -92,6 +92,8 @@ int blkdev_ioctl(blkdev_t *dev, int cmd, void *arg);
 int blkdev_partition_create(blkdev_t *parent, const char *name,
                              uint32_t start_block, uint32_t block_count,
                              blkdev_partition_t *part);
+void blkdev_unregister(blkdev_t *dev);
+void blkdev_partition_destroy(blkdev_partition_t *part);
 
 static inline blkdev_t *blkdev_parent(blkdev_t *dev)
 {

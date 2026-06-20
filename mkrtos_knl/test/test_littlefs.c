@@ -55,6 +55,7 @@ static void littlefs_test_cleanup(void)
     vfs_rmdir("/data/test_dir");
     vfs_rmdir("/data/emptydir");
     vfs_rmdir("/data/rename_dir");
+    vfs_unlink("/data/rename_dir_new/sub.txt");
     vfs_rmdir("/data/rename_dir_new");
     /* many_files 清理 */
     vfs_unlink("/data/many_files/file_00.txt");  vfs_unlink("/data/many_files/file_01.txt");
@@ -68,12 +69,13 @@ static void littlefs_test_cleanup(void)
     vfs_unlink("/data/many_files/file_16.txt");  vfs_unlink("/data/many_files/file_17.txt");
     vfs_unlink("/data/many_files/file_18.txt");  vfs_unlink("/data/many_files/file_19.txt");
     vfs_rmdir("/data/many_files");
-    vfs_rmdir("/data/notempty_dir/sub.txt");
+    vfs_unlink("/data/notempty_dir/sub.txt");
     vfs_rmdir("/data/notempty_dir");
-    vfs_rmdir("/data/readdir_test/file_a.txt");
-    vfs_rmdir("/data/readdir_test/file_b.txt");
-    vfs_rmdir("/data/readdir_test/file_c.txt");
+    vfs_unlink("/data/readdir_test/file_a.txt");
+    vfs_unlink("/data/readdir_test/file_b.txt");
+    vfs_unlink("/data/readdir_test/file_c.txt");
     vfs_rmdir("/data/readdir_test");
+    vfs_unlink("/data/deep/dir1/dir2/dir3/dir4/deep_file.txt");
     vfs_rmdir("/data/deep/dir1/dir2/dir3/dir4");
     vfs_rmdir("/data/deep/dir1/dir2/dir3");
     vfs_rmdir("/data/deep/dir1/dir2");
@@ -146,6 +148,7 @@ static int test_file_create_read_write(void)
     TEST_ASSERT(st.st_size == strlen(data), "file size");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -181,6 +184,7 @@ static int test_file_append(void)
                "line2");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -231,6 +235,7 @@ static int test_file_truncate(void)
     TEST_ASSERT(strcmp((char *)buf, new_data) == 0, "content after trunc");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -252,6 +257,7 @@ static int test_file_excl(void)
     fd = vfs_open("/data/excl_test.txt", O_RDWR | O_CREAT | O_EXCL);
     TEST_ASSERT(fd < 0, "excl should fail");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -279,6 +285,7 @@ static int test_empty_file(void)
     TEST_ASSERT(st.st_size == 0, "empty file size 0");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -313,6 +320,7 @@ static int test_mkdir_rmdir(void)
     ret = vfs_lookup("/data/test_dir", &node, &mount);
     TEST_ASSERT(ret < 0, "lookup after rmdir fails");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -336,6 +344,7 @@ static int test_dir_notempty(void)
     ret = vfs_rmdir("/data/notempty_dir");
     TEST_ASSERT(ret < 0, "rmdir non-empty fails");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -380,6 +389,7 @@ static int test_readdir(void)
     TEST_ASSERT(found_a && found_b && found_c, "all files found");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -401,6 +411,7 @@ static int test_readdir_empty(void)
     TEST_ASSERT(ret == -ENOENT, "empty dir readdir");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -456,6 +467,7 @@ static int test_readdir_many(void)
     TEST_ASSERT(found_count == num_files, "all 20 files found");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -484,6 +496,7 @@ static int test_unlink(void)
     ret = vfs_lookup("/data/unlink_test.txt", &node, &mount);
     TEST_ASSERT(ret < 0, "lookup after unlink fails");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -522,6 +535,7 @@ static int test_rename_file(void)
     TEST_ASSERT(strcmp((char *)buf, data) == 0, "content preserved");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -554,6 +568,7 @@ static int test_rename_dir(void)
     TEST_ASSERT(fd >= 0, "sub file in new dir");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -603,6 +618,7 @@ static int test_rename_overwrite(void)
     TEST_ASSERT(strcmp((char *)buf, old_data) == 0, "old content preserved");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -623,6 +639,7 @@ static int test_rename_cross_mount(void)
     ret = vfs_rename("/data/rename_old.txt", "/rename_to_ramfs.txt");
     TEST_ASSERT(ret == -EXDEV, "cross-mount rename fails");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -666,6 +683,7 @@ static int test_large_write_read(void)
     TEST_ASSERT(verify_buf(rbuf, sizeof(rbuf), 0x5A) == 0, "content verify");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -712,6 +730,7 @@ static int test_lseek_all_whence(void)
     TEST_ASSERT(verify_buf(buf, 10, 0x10 + 90) == 0, "last 10 content");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -750,6 +769,7 @@ static int test_stat_file_dir(void)
     ret = vfs_stat("/data/nonexistent", &st);
     TEST_ASSERT(ret < 0, "stat nonexistent fails");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -795,6 +815,7 @@ static int test_deep_nesting(void)
     TEST_ASSERT(strcmp((char *)buf, data) == 0, "deep content");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -828,6 +849,7 @@ static int test_persistence(void)
     TEST_ASSERT(strcmp((char *)buf, data) == 0, "persistence ok");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -866,6 +888,7 @@ static int test_write_expand(void)
     }
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -895,6 +918,7 @@ static int test_single_byte(void)
     TEST_ASSERT(buf[0] == 'X', "content");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -917,6 +941,7 @@ static int test_zero_bytes_write(void)
     (void)ret;
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -944,6 +969,7 @@ static int test_read_past_eof(void)
     TEST_ASSERT(ret == 0, "read past EOF returns 0");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -973,6 +999,7 @@ static int test_lseek_negative(void)
     TEST_ASSERT(pos < 0, "past-begin SEEK_END rejected");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -998,6 +1025,7 @@ static int test_write_readonly(void)
     TEST_ASSERT(ret < 0, "write to readonly fails");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1018,6 +1046,7 @@ static int test_mkdir_existing(void)
     TEST_ASSERT(ret < 0, "dup mkdir fails");
     TEST_ASSERT(ret == -EEXIST, "dup mkdir returns EEXIST");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1056,6 +1085,7 @@ static int test_many_open_files(void)
         vfs_close(fd[i]);
     }
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1086,6 +1116,7 @@ static int test_concurrent_open(void)
 
     vfs_close(fd1);
     vfs_close(fd2);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1117,6 +1148,7 @@ static int test_rename_self(void)
     TEST_ASSERT(memcmp(buf, "self", 4) == 0, "content preserved");
     vfs_close(fd);
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1151,6 +1183,7 @@ static int test_unlink_while_open(void)
     ret = vfs_lookup("/data/unlink_open.txt", &node, &mount);
     TEST_ASSERT(ret < 0, "gone after close");
 
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1197,6 +1230,7 @@ static int test_write_hole(void)
     TEST_ASSERT(memcmp(end_buf, "END", 3) == 0, "end content");
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 
@@ -1236,6 +1270,7 @@ static int test_root_operations(void)
     (void)count;
 
     vfs_close(fd);
+    littlefs_test_cleanup();
     return 0;
 }
 

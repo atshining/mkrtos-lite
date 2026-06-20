@@ -98,13 +98,16 @@ static blkdev_t test_blk = {
 static void ensure_device_registered(void)
 {
     static int registered = 0;
+
+    /* mock_storage 可能已被上轮测试释放，需重新分配 */
+    if (!mock_storage)
+    {
+        mock_storage = kmem_alloc(MOCK_TOTAL_SIZE);
+    }
+    mock_reset();
+
     if (!registered)
     {
-        if (!mock_storage)
-        {
-            mock_storage = kmem_alloc(MOCK_TOTAL_SIZE);
-        }
-        mock_reset();
         blkdev_register(&test_blk);
         registered = 1;
     }
@@ -207,7 +210,11 @@ static int test_format_bad_device(void)
     int ret = do_format("ghost_device", 0, NULL);
     TEST_ASSERT(ret < 0, "format with nonexistent device should fail");
 
-    /* 最后一个测试，释放 mock storage */
+    /*
+     * 最后一个测试，释放 mock storage。
+     * 设备本身（test_blk）保留在全局链表中，下次运行 ensure_device_registered
+     * 会重新分配 mock_storage 并仅做 reset，不重复注册设备。
+     */
     if (mock_storage)
     {
         kmem_free(mock_storage);

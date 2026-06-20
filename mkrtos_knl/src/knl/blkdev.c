@@ -17,6 +17,7 @@
 #include <string.h>
 #include <err.h>
 #include <mutex.h>
+#include <kmem.h>
 #include <auto_call.h>
 
 /* ================================================================
@@ -329,4 +330,32 @@ int blkdev_partition_create(blkdev_t *parent, const char *name,
     part->start_block = start_block;
 
     return blkdev_register(&part->blkdev);
+}
+
+/**
+ * @brief 从全局链表注销块设备
+ *
+ * 仅移除链表节点，不释放设备内存本身。
+ * 调用者负责确保设备未被引用且释放其内存。
+ */
+void blkdev_unregister(blkdev_t *dev)
+{
+    if (!dev || !dev->name)
+        return;
+
+    mutex_lock(&blkdev_list_lock);
+    slist_del(&dev->node);
+    mutex_unlock(&blkdev_list_lock);
+}
+
+/**
+ * @brief 销毁通过 kmem_alloc 创建的分区设备
+ */
+void blkdev_partition_destroy(blkdev_partition_t *part)
+{
+    if (!part)
+        return;
+
+    blkdev_unregister(&part->blkdev);
+    kmem_free(part);
 }

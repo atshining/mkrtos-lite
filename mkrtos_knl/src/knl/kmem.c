@@ -59,3 +59,8 @@ struct mem_heap *kmem_get_free_next(struct mem_heap *next,
     return mem_get_free_next(&mem_manage[0], next, hope_size,
                              ret_addr, out_next);
 }
+
+void kmem_trace(void)
+{
+    mem_trace(&mem_manage[0]);
+}

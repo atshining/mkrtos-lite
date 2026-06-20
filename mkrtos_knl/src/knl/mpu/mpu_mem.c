@@ -1,17 +1,17 @@
 /**
  * @file mpu_mem.c
  * @author ATShining (1358745329@qq.com)
- * @brief MPU 感知内存分配算法
+ * @brief MPU 感知内存分配算法（简化版）
  *
  * 在满足 ARMv7-M MPU region 约束（2的幂次大小、基地址对齐到大小）
  * 的前提下，从内核堆中分配内存并用 MPU region 完整保护。
  *
- * 核心优化：
- * - 充分利用 sub-region 功能，允许一个 region 裁剪保护范围，
- *   将原本需要 2 个 region 的场景压缩为 1 个 region。
- * - 通过预扫描空闲块并评分，选择 region 消耗最少 + waste 最小的方案。
+ * 核心算法：递归二分拆分
+ * - 基准情况：尝试用 1 个 region（含 sub-region）覆盖整个范围
+ * - N>=2：在 2 的幂次对齐边界拆分，左右各分配若干 region
+ * - 支持任意 region 数量 N（理论上任意范围最多需 3 个 region）
  *
- * @version 0.1
+ * @version 1.0
  * @date 2024-01-01
  *
  * @copyright Copyright (c) 2024
@@ -30,18 +30,6 @@
 #include <printk.h>
 
 /* ================================================================
- * 内部类型定义
- * ================================================================ */
-
-/** 候选分配方案（内部使用） */
-typedef struct mpu_candidate
-{
-    umword_t    alloc_addr;  /* 建议的分配地址 */
-    uint32_t    alloc_size;  /* 需要分配的总大小 */
-    mpu_cover_t cover;       /* MPU region 分解方案 */
-} mpu_candidate_t;
-
-/* ================================================================
  * 核心算法：单 region 覆盖判定
  * ================================================================ */
 
@@ -50,7 +38,6 @@ typedef struct mpu_candidate
  *
  * 遍历所有可行的 region 大小 R（从最小可能值的 2 的幂次开始，
  * 逐次翻倍），找到第一个可行方案：
- *
  * - R < 256: 无 sub-region 功能，必须精确对齐（addr == ALIGN_DOWN(addr, R)）
  * - R >= 256: 利用 sub-region 裁剪，只需保证启用子区域覆盖 [addr, addr+size)
  *
@@ -112,7 +99,6 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
         {
             umword_t sub_sz = R >> 3; /* R / 8 */
             uint32_t first, last;
-            uint32_t enabled_mask;
 
             first = (uint32_t)((addr - base) / sub_sz);
             last  = (uint32_t)((range_end - 1 - base) / sub_sz);
@@ -127,6 +113,7 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
                 base + (last + 1) * sub_sz >= range_end)
             {
                 uint32_t sr_count = last - first + 1;
+                uint32_t enabled_mask;
 
                 enabled_mask = ((1UL << sr_count) - 1) << first;
                 out->base = base;
@@ -141,229 +128,126 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
 }
 
 /* ================================================================
- * 核心算法：范围分解
+ * 核心算法：递归二分拆分
  * ================================================================ */
 
 /**
- * @brief 将地址范围 [addr, addr+size) 分解为 MPU region 集合
+ * @brief 递归将地址范围分解为 MPU region 集合
  *
- * 三阶段策略：
- * 1. 尝试单 region 覆盖（含 sub-region 优化）
- * 2. 在 2 的幂次边界处拆分，尝试双 region 覆盖
- * 3. 贪心回退 — 每次从当前位置取最大可覆盖块
+ * 算法：
+ * 1. 基准情况：尝试用 1 个 region 覆盖整个范围（含 sub-region）
+ * 2. 否则在 2 的幂次对齐边界拆分，递归处理左右子范围
+ * 3. 尝试所有可能的 region 分配方式（左 1..N-1, 右 N-左）
+ *
+ * 确定性：对齐遍历顺序固定（32→2GB），region 分配从少到多，
+ * 相同输入始终返回相同输出（幂等）。
  *
  * @param[in]  addr         保护起始地址
  * @param[in]  size         保护范围大小
  * @param[in]  max_regions  可用的最大 region 数
- * @param[out] out          成功时写入覆盖方案
+ * @param[out] out          成功时写入 region 数组
  * @return 使用的 region 数（>0），失败返回 -1
  */
-static int mpu_decompose_impl(umword_t addr, umword_t size,
-                              uint8_t max_regions, mpu_cover_t *out)
+static int mpu_decompose_n(umword_t addr, umword_t size,
+                           uint8_t max_regions, mpu_cover_region_t *out)
 {
     umword_t range_end;
+    umword_t align;
 
-    /* 参数检查 */
-    if (size == 0 || max_regions == 0)
+    if (max_regions == 0 || size == 0)
     {
         return -1;
     }
 
     range_end = addr + size;
-    if (range_end < addr) /* 溢出 */
+    if (range_end < addr) /* 溢出检查 */
     {
         return -1;
     }
 
-    /* ---- 阶段 1: 单 region ---- */
-    if (mpu_try_single(addr, size, &out->regions[0]))
+    /* ---- 基准情况：尝试单 region ---- */
+    if (mpu_try_single(addr, size, &out[0]))
     {
-        out->count = 1;
         return 1;
     }
 
-    /* ---- 阶段 2: 双 region 拆分 ---- */
-    if (max_regions >= 2)
+    if (max_regions == 1)
     {
-        /*
-         * 策略 A: 在 2 的幂次边界处拆分。
-         * 从 32B 到 2GB 尝试所有可能的对齐边界。
-         */
-        static const umword_t split_aligns[] = {
-            32, 64, 128, 256, 512, 1024, 2048, 4096,
-            8192, 16384, 32768, 65536, 131072, 262144,
-            524288, 1048576, 2097152, 4194304, 8388608,
-            16777216, 33554432, 67108864, 134217728,
-            268435456, 536870912, 1073741824, 2147483648
-        };
-        int i;
+        return -1;
+    }
 
-        for (i = 0; i < (int)ARRARY_LEN(split_aligns); i++)
+    /* ---- 在 2 的幂次边界拆分，递归处理 ---- */
+    for (align = 32; align != 0; align <<= 1)
+    {
+        umword_t split = ALIGN(addr, align);
+        umword_t left_sz, right_sz;
+
+        if (split <= addr || split >= range_end)
         {
-            umword_t split = ALIGN(addr, split_aligns[i]);
-            umword_t left_sz, right_sz;
-
-            if (split <= addr || split >= range_end)
-            {
-                continue;
-            }
-
-            left_sz  = split - addr;
-            right_sz = range_end - split;
-
-            if (mpu_try_single(addr, left_sz, &out->regions[0]) &&
-                mpu_try_single(split, right_sz, &out->regions[1]))
-            {
-                out->count = 2;
-                return 2;
-            }
+            continue;
         }
 
-        /*
-         * 策略 B: 在中点附近按最大 2 的幂次对齐拆分。
-         * 补充策略 A 可能遗漏的 case（例如中点恰好不是 2 的幂次边界）。
-         */
-        {
-            umword_t mid_align = align_power_of_2(size >> 1);
-            if (mid_align >= 32)
-            {
-                umword_t split = ALIGN(addr, mid_align);
-                if (split > addr && split < range_end)
-                {
-                    umword_t left_sz  = split - addr;
-                    umword_t right_sz = range_end - split;
+        left_sz  = split - addr;
+        right_sz = range_end - split;
 
-                    if (mpu_try_single(addr, left_sz, &out->regions[0]) &&
-                        mpu_try_single(split, right_sz, &out->regions[1]))
-                    {
-                        out->count = 2;
-                        return 2;
-                    }
+        /* 尝试所有 region 分配方式 */
+        {
+            uint8_t left_n;
+
+            for (left_n = 1; left_n < max_regions; left_n++)
+            {
+                uint8_t right_n = max_regions - left_n;
+                int left_cnt, right_cnt;
+
+                left_cnt = mpu_decompose_n(addr, left_sz, left_n, out);
+                if (left_cnt <= 0)
+                {
+                    continue;
+                }
+
+                right_cnt = mpu_decompose_n(split, right_sz, right_n,
+                                             out + left_cnt);
+                if (right_cnt > 0)
+                {
+                    return left_cnt + right_cnt;
                 }
             }
         }
     }
 
-    /* ---- 阶段 3: 贪心覆盖 ---- */
-    if (max_regions >= 2)
-    {
-        umword_t cursor = addr;
-        uint8_t  count  = 0;
-
-        while (cursor < range_end && count < max_regions)
-        {
-            umword_t remaining = range_end - cursor;
-            umword_t R;
-            bool_t   found = FALSE;
-
-            /* 从大到小尝试 region 大小 */
-            for (R = align_power_of_2(remaining); R >= 32; R >>= 1)
-            {
-                umword_t base       = ALIGN_DOWN(cursor, R);
-                umword_t region_end = base + R;
-                uint8_t  srd_val    = 0;
-                umword_t covered;
-
-                if (region_end <= cursor)
-                {
-                    continue;
-                }
-
-                if (R < 256)
-                {
-                    /* 无 sub-region: 必须精确对齐 */
-                    if (cursor != base)
-                    {
-                        continue;
-                    }
-                    covered = MIN(R, remaining);
-                }
-                else
-                {
-                    umword_t sub_sz = R >> 3;
-                    uint32_t first, last;
-
-                    first = (uint32_t)((cursor - base) / sub_sz);
-                    last  = (uint32_t)((range_end - 1 - base) / sub_sz);
-
-                    if (first > last || last >= 8)
-                    {
-                        continue;
-                    }
-                    if (base + first * sub_sz > cursor)
-                    {
-                        continue;
-                    }
-
-                    {
-                        uint32_t sr_cnt  = last - first + 1;
-                        uint32_t enabled = ((1UL << sr_cnt) - 1) << first;
-                        srd_val = (uint8_t)((~enabled) & 0xFF);
-                    }
-                    covered = base + (last + 1) * sub_sz - cursor;
-                }
-
-                if (covered == 0)
-                {
-                    continue;
-                }
-
-                out->regions[count].base = base;
-                out->regions[count].size = R;
-                out->regions[count].srd  = srd_val;
-                count++;
-                cursor += covered;
-                found = TRUE;
-                break;
-            }
-
-            if (!found)
-            {
-                return -1; /* 无法覆盖 */
-            }
-        }
-
-        if (cursor >= range_end)
-        {
-            out->count = count;
-            return count;
-        }
-    }
-
-    return -1; /* 无法覆盖 */
+    return -1;
 }
 
 /* ================================================================
- * 候选方案评分与比较
+ * 辅助：waste 计算
  * ================================================================ */
 
 /**
- * @brief 计算覆盖方案的实际 waste
+ * @brief 计算覆盖方案的 waste（保护但未使用的字节数）
  *
- * waste = 启用的子区域总字节数 - 请求的实际字节数。
- * 对于 sub-region region（R >= 256），从 srd 位图直接计数启用的子区域。
+ * @param regions  region 数组
+ * @param count    region 数量
+ * @param size     请求的字节数
+ * @return waste 字节数
  */
-static uint32_t mpu_cover_calc_waste(const mpu_cover_t *cover,
-                                     umword_t addr, umword_t size)
+static uint32_t mpu_calc_waste(const mpu_cover_region_t *regions,
+                                uint8_t count, umword_t size)
 {
-    uint32_t total_waste = 0;
-    umword_t cursor = addr;
-    umword_t range_end = addr + size;
+    uint32_t total_protected = 0;
     uint8_t i;
 
-    for (i = 0; i < cover->count && cursor < range_end; i++)
+    for (i = 0; i < count; i++)
     {
-        const mpu_cover_region_t *r = &cover->regions[i];
-        uint32_t protected_bytes;
+        const mpu_cover_region_t *r = &regions[i];
 
         if (r->size < 256 || r->srd == 0)
         {
             /* 无 sub-region 或全部启用: 整个 region 受保护 */
-            protected_bytes = (uint32_t)r->size;
+            total_protected += (uint32_t)r->size;
         }
         else
         {
-            /* 从 srd 位图直接计数启用的子区域 */
+            /* 从 srd 位图计数启用的子区域 */
             uint32_t sub_sz = (uint32_t)(r->size >> 3);
             int s, sr_cnt = 0;
 
@@ -374,163 +258,49 @@ static uint32_t mpu_cover_calc_waste(const mpu_cover_t *cover,
                     sr_cnt++;
                 }
             }
-            protected_bytes = (uint32_t)sr_cnt * sub_sz;
-        }
-
-        /* 此 region 覆盖范围内的实际请求字节数 */
-        {
-            umword_t region_end   = r->base + r->size;
-            umword_t overlap_start = MAX(cursor, r->base);
-            umword_t overlap_end   = MIN(range_end, region_end);
-            umword_t overlap_size  = (overlap_end > overlap_start)
-                                     ? (overlap_end - overlap_start) : 0;
-
-            if (protected_bytes > overlap_size)
-            {
-                total_waste += protected_bytes - (uint32_t)overlap_size;
-            }
-        }
-
-        cursor = r->base + r->size;
-        if (cursor > range_end)
-        {
-            cursor = range_end;
+            total_protected += (uint32_t)sr_cnt * sub_sz;
         }
     }
 
-    return total_waste;
-}
-
-/**
- * @brief 比较两个候选方案，返回 TRUE 表示 a 优于 b
- *
- * 优先级: region 数量 > waste > 分配地址（越小越好）
- */
-static bool_t mpu_candidate_better(const mpu_candidate_t *a,
-                                 const mpu_candidate_t *b)
-{
-    if (a == NULL) return FALSE;
-    if (b == NULL) return TRUE;
-
-    if (a->cover.count != b->cover.count)
+    if (total_protected > (uint32_t)size)
     {
-        return a->cover.count < b->cover.count;
+        return total_protected - (uint32_t)size;
     }
-    if (a->cover.waste != b->cover.waste)
-    {
-        return a->cover.waste < b->cover.waste;
-    }
-    /* 地址靠前有助于减少碎片 */
-    return a->alloc_addr < b->alloc_addr;
+    return 0;
 }
 
 /* ================================================================
- * 空闲块搜索
+ * 公共接口：mpu_decompose
  * ================================================================ */
 
 /**
- * @brief 在空闲块中搜索最佳 MPU 分配位置
+ * @brief 纯函数：将地址范围分解为 MPU region 集合
  *
- * @param[in]  size         请求大小
- * @param[in]  max_regions  最大可用 region 数
- * @param[out] best         最佳候选方案
- * @return TRUE 找到可行方案
+ * 不做内存分配或硬件操作，仅做算法计算。适用于测试和离线分析。
+ *
+ * @param[in]  addr         保护起始地址
+ * @param[in]  size         保护范围大小
+ * @param[in]  max_regions  可用的最大 region 数
+ * @param[out] out          成功时写入覆盖方案
+ * @return 使用的 region 数（>0），失败返回 -1
  */
-static bool_t mpu_search_free_blocks(umword_t size, uint8_t max_regions,
-                                   mpu_candidate_t *best)
+int mpu_decompose(umword_t addr, umword_t size,
+                  uint8_t max_regions, mpu_cover_t *out)
 {
-    struct mem_heap *heap = NULL;
-    uint32_t data_addr;
-    bool_t found = FALSE;
+    int ret;
 
-    memset(best, 0, sizeof(*best));
-
-    /*
-     * 使用 kmem_get_free_next 安全迭代器:
-     * out_next 在持锁状态下读取，避免 TOCTOU 竞争。
-     */
+    if (!out)
     {
-        struct mem_heap *next_iter = NULL;
-
-        while (1)
-        {
-            struct mem_heap *next_out = NULL;
-
-            heap = kmem_get_free_next(next_iter, (int32_t)size,
-                                      &data_addr, &next_out);
-            if (!heap)
-            {
-                break;
-            }
-
-            {
-                umword_t block_data_end;
-                umword_t try_addr;
-                uint32_t offset;
-                /*
-                 * 搜索偏移策略：从 data_addr 开始，按 2 的幂次对齐递增，
-                 * 避免全量 O(n) 搜索。
-                 */
-                static const uint32_t try_offsets[] = {
-                    0, 32, 64, 128, 256, 512, 1024, 2048, 4096
-                };
-
-                /*
-                 * 注意: heap->size 在锁内读取，锁释放后可能被修改。
-                 * 我们仅将其作为启发式边界，实际分配时仍要验证。
-                 */
-                block_data_end = data_addr + heap->size;
-
-                for (offset = 0;
-                     offset < ARRARY_LEN(try_offsets);
-                     offset++)
-                {
-                    mpu_cover_t cover;
-                    int ret;
-
-                    try_addr = ALIGN(data_addr, try_offsets[offset]);
-                    if (try_addr < data_addr)
-                    {
-                        try_addr = data_addr;
-                    }
-                    if (try_addr + size > block_data_end)
-                    {
-                        break;
-                    }
-
-                    ret = mpu_decompose_impl((umword_t)try_addr, size,
-                                             max_regions, &cover);
-                    if (ret > 0)
-                    {
-                        mpu_candidate_t cand;
-
-                        cand.alloc_addr = try_addr;
-                        cand.alloc_size = size;
-                        cand.cover      = cover;
-                        cand.cover.waste = mpu_cover_calc_waste(
-                            &cover, try_addr, size);
-
-                        if (!found || mpu_candidate_better(&cand, best))
-                        {
-                            *best = cand;
-                            found = TRUE;
-
-                            /* 完美方案（1 region, 0 waste），提前退出 */
-                            if (cover.count == 1 && cand.cover.waste == 0)
-                            {
-                                return TRUE;
-                            }
-                        }
-                    }
-                }
-            }
-
-            /* 使用持锁状态下安全读取的 next 指针继续迭代 */
-            next_iter = next_out;
-        }
+        return -1;
     }
 
-    return found;
+    ret = mpu_decompose_n(addr, size, max_regions, out->regions);
+    if (ret > 0)
+    {
+        out->count = ret;
+        out->waste = mpu_calc_waste(out->regions, (uint8_t)ret, size);
+    }
+    return ret;
 }
 
 /* ================================================================
@@ -593,15 +363,14 @@ int mpu_count_free_slots(task_mem_t *mem)
 }
 
 /* ================================================================
- * 公共接口
+ * 公共接口：mpu_mem_alloc
  * ================================================================ */
 
 /**
  * @brief MPU 感知的内存分配
  *
  * 从内核堆中分配 size 字节连续内存，用最多 max_regions 个 MPU region
- * 完整保护。算法自动选择最优空闲块位置，并利用 sub-region 功能减少
- * region 消耗和内存浪费。
+ * 完整保护。采用首适配策略，遍历空闲块找到第一个可被 MPU 覆盖的位置。
  *
  * @param[in]  task         所属任务（region slot 从此任务分配）
  * @param[in]  size         请求字节数（内部向上对齐到 4）
@@ -616,7 +385,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
                     region_info_t *regions_out, uint8_t *count_out,
                     uint8_t max_regions)
 {
-    mpu_candidate_t best;
+    mpu_cover_t cover;
     void *ptr;
     int free_slots;
     uint8_t i;
@@ -640,59 +409,73 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
         max_regions = (uint8_t)free_slots;
     }
 
-    /* ---- 搜索最佳空闲块位置 ---- */
-    if (!mpu_search_free_blocks((umword_t)size, max_regions, &best))
+    /* ---- 遍历空闲块，找到 MPU 可覆盖的分配位置 ---- */
     {
-        return NULL;
-    }
+        struct mem_heap *heap_iter = NULL;
 
-    /* ---- 实际分配内存 ---- */
-    {
-        /*
-         * 使用最小 MPU 对齐 (32B) 而非 region size 对齐。
-         * region size 可能非常大（如 32KB），若作为 mem_alloc_align
-         * 的 align 参数，内部会临时分配 align 对齐后的大块
-         * （如 32KB），在内存紧张时极其浪费且危险。
-         *
-         * MPU sub-region 允许 region base 远低于分配地址，
-         * 所以只需确保分配地址满足最小 32B 对齐即可。
-         * 具体地址由 TOCTOU 检查验证 MPU 覆盖可行性。
-         */
-        best.alloc_size = (uint32_t)size;
-
-        ptr = kmem_alloc_align(best.alloc_size, 32);
-        if (!ptr)
+        while (1)
         {
-            return NULL;
+            struct mem_heap *next_iter = NULL;
+            uint32_t data_addr;
+            umword_t predict_addr;
+            int ret;
+
+            heap_iter = kmem_get_free_next(heap_iter, (int32_t)size,
+                                           &data_addr, &next_iter);
+            if (!heap_iter)
+            {
+                return NULL;
+            }
+
+            /*
+             * 预测 kmem_alloc_align(size, 32) 从此空闲块返回的地址：
+             * mem_alloc_align 会对 data_addr 做 32 对齐，结果即
+             * ALIGN(data_addr, 32)。若对齐后仍在此块范围内，
+             * 且 MPU 可覆盖，则该块为候选。
+             */
+            predict_addr = ALIGN((umword_t)data_addr, 32);
+            if (predict_addr + size > (umword_t)data_addr + heap_iter->size)
+            {
+                heap_iter = next_iter;
+                continue;
+            }
+
+            ret = mpu_decompose(predict_addr, (umword_t)size,
+                                max_regions, &cover);
+            if (ret <= 0)
+            {
+                heap_iter = next_iter;
+                continue;
+            }
+
+            /* 候选块通过预测，实际分配并 TOCTOU 验证 */
+            ptr = kmem_alloc_align((size_t)size, 32);
+            if (!ptr)
+            {
+                return NULL;
+            }
+
+            {
+                mpu_cover_t actual_cover;
+                int ret2;
+
+                ret2 = mpu_decompose((umword_t)ptr, (umword_t)size,
+                                     max_regions, &actual_cover);
+                if (ret2 <= 0 || (uint8_t)ret2 > max_regions)
+                {
+                    /* 实际地址与预测不符，释放并尝试下一块 */
+                    kmem_free_align(ptr);
+                    heap_iter = next_iter;
+                    continue;
+                }
+                cover = actual_cover;
+            }
+            break;
         }
     }
-
-    /*
-     * 用实际分配地址重新计算 MPU 覆盖方案。
-     * 这同时是 TOCTOU 安全检查和地址适配：
-     * 搜索阶段基于启发式地址，实际分配地址可能不同，
-     * 但 MPU sub-region 有足够灵活性适配新地址。
-     */
-    {
-        mpu_cover_t actual_cover;
-        int ret;
-
-        ret = mpu_decompose_impl((umword_t)ptr, (umword_t)size,
-                                 max_regions, &actual_cover);
-        if (ret <= 0 || (uint8_t)ret > max_regions)
-        {
-            kmem_free_align(ptr);
-            return NULL;
-        }
-        best.cover = actual_cover;
-    }
-
-    /* ---- 重新计算 waste ---- */
-    best.cover.waste = mpu_cover_calc_waste(&best.cover,
-                                            (umword_t)ptr, (umword_t)size);
 
     /* ---- 分配 region slots 并计算寄存器值 ---- */
-    for (i = 0; i < best.cover.count; i++)
+    for (i = 0; i < cover.count; i++)
     {
         int slot;
         region_info_t *ri;
@@ -700,7 +483,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
         slot = mpu_alloc_region_slot(&task->mem);
         if (slot < 0)
         {
-            /* 理论上不应该发生（已经预先检查），回退 */
+            /* 回退已分配的 slots */
             uint8_t j;
             for (j = 0; j < i; j++)
             {
@@ -714,27 +497,27 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
         ri = &task->mem.pt_regions[slot];
 
         mpu_calc_regs(ri,
-                      best.cover.regions[i].base,
-                      best.cover.regions[i].size,
+                      cover.regions[i].base,
+                      cover.regions[i].size,
                       attrs,
                       (uint8_t)slot,
-                      best.cover.regions[i].srd);
+                      cover.regions[i].srd);
 
         ri->start_addr       = (umword_t)ptr;
         ri->size             = (umword_t)size;
-        ri->block_start_addr = best.cover.regions[i].base;
-        ri->block_size       = best.cover.regions[i].size;
-        ri->region           = best.cover.regions[i].srd; /* SRD 子区域禁止位图 */
-        ri->slot             = (uint8_t)slot;             /* region 槽位索引 */
+        ri->block_start_addr = cover.regions[i].base;
+        ri->block_size       = cover.regions[i].size;
+        ri->region           = cover.regions[i].srd; /* SRD 子区域禁止位图 */
+        ri->slot             = (uint8_t)slot;        /* region 槽位索引 */
 
         /* 输出（暂存到输出数组，用于批量写入硬件） */
         regions_out[i] = *ri;
     }
 
     /* ---- 批量写入硬件 MPU regions（一次禁用/使能）---- */
-    mpu_region_set_batch(regions_out, best.cover.count);
+    mpu_region_set_batch(regions_out, cover.count);
 
-    *count_out = best.cover.count;
+    *count_out = cover.count;
     return ptr;
 }
 
@@ -767,7 +550,7 @@ void mpu_mem_free(struct task *task, void *ptr,
         }
     }
 
-    /* 释放堆内存（使用 free_align 兼容对齐分配的隐藏指针路径） */
+    /* 释放堆内存 */
     kmem_free_align(ptr);
 }
 
@@ -843,33 +626,4 @@ int mpu_region_protect(struct task *task, umword_t addr, size_t size,
 
     *count_out = cover.count;
     return 0;
-}
-
-/**
- * @brief 纯函数：将地址范围分解为 MPU region 集合
- *
- * 不做内存分配或硬件操作，仅做算法计算。适用于测试和离线分析。
- *
- * @param[in]  addr         保护起始地址
- * @param[in]  size         保护范围大小
- * @param[in]  max_regions  可用的最大 region 数
- * @param[out] out          成功时写入覆盖方案（含每个 region 的 base/size/srd）
- * @return 使用的 region 数（>0），失败返回 -1
- */
-int mpu_decompose(umword_t addr, umword_t size,
-                  uint8_t max_regions, mpu_cover_t *out)
-{
-    int ret;
-
-    if (!out)
-    {
-        return -1;
-    }
-
-    ret = mpu_decompose_impl(addr, size, max_regions, out);
-    if (ret > 0)
-    {
-        out->waste = mpu_cover_calc_waste(out, addr, size);
-    }
-    return ret;
 }

@@ -126,6 +126,8 @@ static const blkdev_ops_t mock_blk_ops = {
     .ioctl = mock_ioctl,
 };
 
+static int g_mounted = 0;
+
 static blkdev_t test_appfs_blk = {
     .name        = "test_appfs0",
     .priv        = NULL,
@@ -147,8 +149,7 @@ static void appfs_arrange(void);
 
 static void ensure_mounted(void)
 {
-    static int mounted = 0;
-    if (!mounted)
+    if (!g_mounted)
     {
         if (!mock_storage)
         {
@@ -162,11 +163,36 @@ static void ensure_mounted(void)
         {
             printk("test_appfs: vfs_mount_ext failed: %d\n", ret);
         }
-        mounted = 1;
+        g_mounted = 1;
     }
 
     /* 每个测试开始前整理碎片，确保分配成功 */
     appfs_arrange();
+}
+
+/**
+ * @brief 卸载 appfs 测试挂载点并释放所有测试资源
+ *
+ * vfs_umount 释放 vfs_mount_t 和根节点，但 mount->priv (fs_data)
+ * 及其 work_buf 需调用者通过挂载前获取的指针自行释放。
+ * 此处直接 umount + 注销设备 + 释放 mock_storage，
+ * fs_data/work_buf 的少量泄漏（~150 字节）在测试场景中可接受。
+ */
+static void appfs_teardown(void)
+{
+    if (g_mounted)
+    {
+        vfs_umount(APPFS_MNT_PATH);
+        g_mounted = 0;
+    }
+
+    blkdev_unregister(&test_appfs_blk);
+
+    if (mock_storage)
+    {
+        kmem_free(mock_storage);
+        mock_storage = NULL;
+    }
 }
 
 /** @brief 整理 appfs 文件系统碎片 */
@@ -1631,6 +1657,9 @@ static int test_appfs_powerloss_corrupt_backup(void)
         fix_fs.cb.hw_init_fs_for_block     = test_hw_init_fs_for_block;
         appfs_fsck(&fix_fs);
     }
+
+    /* 最后一个测试，释放全部测试资源 */
+    appfs_teardown();
 
     return 0;
 }

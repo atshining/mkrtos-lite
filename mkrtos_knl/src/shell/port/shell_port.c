@@ -598,6 +598,20 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  test, cmd_test, run kernel test suite);
 
 /**
+ * @brief free - 打印内核堆内存布局
+ */
+static int cmd_free(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+
+    kmem_trace();
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 free, cmd_free, show kernel heap memory layout);
+
+/**
  * @brief blkdev - 查看块设备与分区表信息
  *
  * 不带参数：列出所有 /dev 下的块设备及几何信息

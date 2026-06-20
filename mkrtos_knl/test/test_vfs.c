@@ -151,6 +151,7 @@ static int test_file_create_read_write(void)
 
     ret = vfs_close(fd);
     TEST_ASSERT(ret == 0, "close");
+    vfs_unlink("/test_file.txt");
     return 0;
 }
 
@@ -175,6 +176,7 @@ static int test_file_append(void)
     ret = vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(ret == (int)(strlen(line1) + strlen(line2)), "total size");
     vfs_close(fd);
+    vfs_unlink("/append_test.txt");
     return 0;
 }
 
@@ -232,6 +234,7 @@ static int test_empty_file(void)
     TEST_ASSERT(st.st_size == 0, "size zero");
 
     vfs_close(fd);
+    vfs_unlink("/empty_file.txt");
     return 0;
 }
 
@@ -266,8 +269,11 @@ static int test_dir_mkdir_rmdir(void)
 
 static int test_dir_notempty(void)
 {
+    int fd;
+
     vfs_mkdir("/notempty_dir");
-    vfs_open("/notempty_dir/sub.txt", O_RDWR | O_CREAT);
+    fd = vfs_open("/notempty_dir/sub.txt", O_RDWR | O_CREAT);
+    vfs_close(fd);
 
     int ret = vfs_rmdir("/notempty_dir");
     TEST_ASSERT(ret == -ENOTEMPTY, "rmdir nonempty fails");
@@ -280,11 +286,15 @@ static int test_dir_notempty(void)
 static int test_dir_readdir(void)
 {
     int fd, ret, count = 0;
+    int fd_a, fd_b, fd_c;
 
     vfs_mkdir("/readdir_test");
-    vfs_open("/readdir_test/a.txt", O_RDWR | O_CREAT);
-    vfs_open("/readdir_test/b.txt", O_RDWR | O_CREAT);
-    vfs_open("/readdir_test/c.txt", O_RDWR | O_CREAT);
+    fd_a = vfs_open("/readdir_test/a.txt", O_RDWR | O_CREAT);
+    fd_b = vfs_open("/readdir_test/b.txt", O_RDWR | O_CREAT);
+    fd_c = vfs_open("/readdir_test/c.txt", O_RDWR | O_CREAT);
+    vfs_close(fd_a);
+    vfs_close(fd_b);
+    vfs_close(fd_c);
 
     fd = vfs_open("/readdir_test", O_RDONLY);
     TEST_ASSERT(fd >= 0, "open dir");
@@ -429,10 +439,11 @@ static int test_file_rename(void)
 static int test_dir_rename(void)
 {
     int ret;
+    int fd;
 
     vfs_mkdir("/rename_dir");
-    vfs_open("/rename_dir/sub.txt", O_RDWR | O_CREAT);
-    vfs_close(0);
+    fd = vfs_open("/rename_dir/sub.txt", O_RDWR | O_CREAT);
+    vfs_close(fd);
 
     ret = vfs_rename("/rename_dir", "/rename_dir_new");
     TEST_ASSERT(ret == 0, "rename dir");
@@ -963,8 +974,11 @@ static int test_write_zero_bytes(void)
 
 static int test_cross_mount_rename(void)
 {
+    int fd;
+
     /* 跨文件系统 rename 应失败 */
-    vfs_open("/cross_a.txt", O_RDWR | O_CREAT);
+    fd = vfs_open("/cross_a.txt", O_RDWR | O_CREAT);
+    vfs_close(fd);
     int ret = vfs_rename("/cross_a.txt", "/dev/cross_a.txt");
     TEST_ASSERT(ret == -EXDEV, "cross-mount rename fails");
     vfs_unlink("/cross_a.txt");

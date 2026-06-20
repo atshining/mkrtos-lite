@@ -353,6 +353,16 @@ static int test_blkdev_devfs_visible(void)
     TEST_ASSERT((st.st_mode & S_IFMT) == S_IFBLK,
                 "part0 should be S_IFBLK in devfs");
 
+    /* part0 由 test_blkdev_partition 创建，在此完成验证后销毁 */
+    {
+        blkdev_t *part_dev = blkdev_find("part0");
+        if (part_dev)
+        {
+            blkdev_put(part_dev); /* 释放 blkdev_find 的引用 */
+            blkdev_partition_destroy((blkdev_partition_t *)part_dev);
+        }
+    }
+
     return 0;
 }
 #endif /* CONFIG_VFS */
@@ -399,10 +409,10 @@ static test_case_t blkdev_tests[] = {
     {"blkdev_read_write_erase",  test_blkdev_read_write_erase},
     {"blkdev_param_validation",  test_blkdev_param_validation},
     {"blkdev_partition",         test_blkdev_partition},
-    {"blkdev_traversal",         test_blkdev_traversal},
 #if IS_ENABLED(CONFIG_VFS)
-    {"blkdev_devfs_visible",     test_blkdev_devfs_visible},
+    {"blkdev_devfs_visible",     test_blkdev_devfs_visible}, /* 必须在 partition 之后销毁之前 */
 #endif
+    {"blkdev_traversal",         test_blkdev_traversal},
     {"blkdev_ioctl",             test_blkdev_ioctl},
 };
 

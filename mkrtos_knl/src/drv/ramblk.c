@@ -196,6 +196,22 @@ static void ramblk_init(void)
     blkdev_register(&ram_dev);
 }
 
+/**
+ * @brief 释放 ramblk 缓冲区，重置为初始状态
+ *
+ * 用于测试套件结束后回收按需扩展的内存。
+ * 再次写入时 ramblk_grow 会自动重新分配。
+ */
+void ramblk_reset(void)
+{
+    if (ram_priv.buf)
+    {
+        kmem_free(ram_priv.buf);
+        ram_priv.buf = NULL;
+    }
+    ram_priv.allocated_blocks = 0;
+}
+
 INIT_ONBOOT(ramblk_init);
 
 #endif /* CONFIG_DRV_RAMBLK */

@@ -31,7 +31,7 @@ static void ds_thread_a(void *arg)
     g_ds_count_a++;
     thread_schedule();  // 再次切换到线程 B
     g_ds_count_a++;
-    thread_suspend();          // 完成，挂起自身
+    /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 static void ds_thread_b(void *arg)
@@ -42,7 +42,7 @@ static void ds_thread_b(void *arg)
     g_ds_count_b++;
     thread_schedule();  // 再次切换到线程 A
     g_ds_count_b++;
-    thread_suspend();          // 完成，挂起自身
+    /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 /**
@@ -98,6 +98,8 @@ static int thread_schedule_direct_test(void)
     TEST_ASSERT(g_ds_count_a == 3, "thread_a counter mismatch");
     TEST_ASSERT(g_ds_count_b == 3, "thread_b counter mismatch");
 
+    /* 线程通过 return 已进入僵尸队列，由 sched_reap_zombies 自动回收 */
+
     return 0;
 }
 
@@ -139,7 +141,7 @@ static void rr_thread_a(void *arg)
     {
         g_rr_count_a++;
     }
-    thread_suspend();
+    /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 static void rr_thread_b(void *arg)
@@ -150,7 +152,7 @@ static void rr_thread_b(void *arg)
     {
         g_rr_count_b++;
     }
-    thread_suspend();
+    /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 /**
@@ -217,6 +219,9 @@ static int test_timeslice_round_robin(void)
     //     TEST_ASSERT(max <= min * 5,
     //                 "threads got roughly fair share of CPU time");
     // }
+
+    /* 停止定时器（已到期，timer_stop 为安全 no-op）；线程通过 return 自动回收 */
+    timer_stop(&g_rr_stop_timer);
 
     return 0;
 }

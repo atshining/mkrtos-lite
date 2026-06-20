@@ -252,6 +252,9 @@ static int test_mem_alloc_basic(void)
 
     TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain integrity ok");
 
+    mem_free(&mm, p);
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain integrity ok after free");
+
     return 0;
 }
 
@@ -268,6 +271,10 @@ static int test_mem_alloc_exact_fit(void)
 
     size_t free_after = mem_get_free_size(&mm);
     TEST_ASSERT(free_after == 0, "no free space should remain");
+
+    mem_free(&mm, p);
+    TEST_ASSERT(mem_get_free_size(&mm) == free_before,
+                "free size restored after exact-fit free");
 
     return 0;
 }
@@ -295,6 +302,11 @@ static int test_mem_alloc_split(void)
     size_t free_after = mem_get_free_size(&mm);
     TEST_ASSERT(free_after < free_before, "free size should decrease after alloc");
 
+    mem_free(&mm, p);
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain integrity ok after free");
+    TEST_ASSERT(mem_get_free_size(&mm) == free_before,
+                "free size should return to initial after free");
+
     return 0;
 }
 
@@ -305,14 +317,26 @@ static int test_mem_alloc_exhaust(void)
     mem_init(&mm);
     mem_heap_add(&mm, test_pool, TEST_POOL_SIZE);
 
+    size_t initial_free = mem_get_free_size(&mm);
+    void *ptrs[20];
     int count = 0;
-    while (mem_alloc(&mm, 256) != NULL)
+
+    while (count < 20 && (ptrs[count] = mem_alloc(&mm, 256)) != NULL)
     {
         count++;
     }
     TEST_ASSERT(count > 0, "should succeed at least once");
     TEST_ASSERT(mem_alloc(&mm, 256) == NULL,
                 "alloc should fail when exhausted");
+
+    /* 释放所有已分配的块 */
+    for (int i = 0; i < count; i++)
+    {
+        mem_free(&mm, ptrs[i]);
+    }
+    TEST_ASSERT(mem_get_free_size(&mm) == initial_free,
+                "free size restored after freeing all");
+    TEST_ASSERT(verify_chain_integrity(&mm) == 0, "chain integrity ok after free all");
 
     return 0;
 }

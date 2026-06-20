@@ -18,6 +18,7 @@
 static void thread_release(kobject_t *kobj)
 {
     thread_t *th = container_of(kobj, thread_t, kobj);
+    task_t *tk = th->tk;
 
     /*
      * 线程销毁时可能仍在 mutex wait_list 或 wait_queue wait_list
@@ -39,6 +40,16 @@ static void thread_release(kobject_t *kobj)
         kmem_free_align(th->k_stack);
     }
     kmem_free_align(th);
+
+    /*
+     * 递减所属 task 的引用计数，反转 task_attach_thread 中的
+     * kobject_ref_inc。若 task 引用计数归零则触发 task_release。
+     * 必须在释放 th 之后执行，避免 use-after-free。
+     */
+    if (tk)
+    {
+        kobject_release_dec_and_check(&tk->kobj);
+    }
 }
 static void thread_init_inner(thread_t *th)
 {
@@ -53,6 +64,11 @@ static void thread_init_inner(thread_t *th)
     slist_init(&th->wait_node);
     th->original_prio = th->sche.prio;
     th->blocking_wq = NULL;
+    th->tk = NULL;
+    th->k_stack = NULL;
+    th->k_stack_size = 0;
+    th->usp_bottom = NULL;
+    th->usp_size = 0;
     timer_init(&th->sleep_timer, NULL, NULL);
 }
 int thread_init(thread_t *th, int prio, int is_lock)
@@ -94,7 +110,7 @@ thread_t *thread_create(size_t stack_size, int prio)
     if (!th->k_stack)
     {
         printk("thread_create failed\n");
-        kmem_free(th);
+        kobject_list_remove(&th->kobj);
         return NULL;
     }
     /* 运行时验证 8 字节对齐 */

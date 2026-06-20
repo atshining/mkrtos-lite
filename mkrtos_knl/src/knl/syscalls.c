@@ -159,7 +159,7 @@ syscall_t *syscall_table[] = {
 
 void syscall_entry(entry_frame_t *entry)
 {
-    /* syscall number is in r7 = entry->regs[3] */
+    /* syscall number is in r5 */
     umword_t nr = entry->regs[SC_REG5];
     long ret = -ENOSYS;
 

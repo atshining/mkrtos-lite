@@ -12,6 +12,13 @@
 #include <auto_call.h>
 #include <wait.h>
 #include <timer.h>
+#if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_VFS_LITTLEFS)
+#include <vfs.h>
+int littlefs_destroy_mount(const char *path);
+#endif
+#if IS_ENABLED(CONFIG_DRV_RAMBLK)
+void ramblk_reset(void);
+#endif
 /**
  * @brief 声明外部测试套件
  */
@@ -44,7 +51,8 @@ extern test_suite_t appfs_test_suite;
 /**
  * @brief 已注册的测试套件列表
  */
-static test_suite_t *test_suites[] = {
+static const test_suite_t *test_suites[] = {
+    &mpu_mem_test_suite,
     &chardev_test_suite,
     &thread_test_suite,
     &mm_chain_test_suite,
@@ -68,14 +76,13 @@ static test_suite_t *test_suites[] = {
     #endif
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_APPFS)
         &appfs_test_suite,
-    #endif
-    &mpu_mem_test_suite,
+#endif
 };
 
 /**
  * @brief 运行单个测试套件，返回通过/失败数
  */
-static void run_suite(test_suite_t *suite, int *out_passed, int *out_failed)
+static void run_suite(const test_suite_t *suite, int *out_passed, int *out_failed)
 {
     int passed = 0;
     int failed = 0;
@@ -137,6 +144,22 @@ void run_all_tests(void)
             timer_subsys_reset();
             time_reset_ns();
         }
+
+        /*
+         * littlefs 测试套件会触发 ramblk 驱动按需扩展缓冲区
+         * (ramblk_grow)，该缓冲区只增不减。测试完成后：
+         * 1. 卸载 /data → 释放 littlefs 内部资源
+         * 2. 重置 ramblk → 回收块设备缓冲区
+         * 3. 重新挂载 /data → 确保再次运行测试可用
+         */
+#if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_VFS_LITTLEFS) && IS_ENABLED(CONFIG_DRV_RAMBLK)
+        if (test_suites[i] == &littlefs_test_suite)
+        {
+            littlefs_destroy_mount("/data");
+            ramblk_reset();
+            vfs_mount_ext("/data", "littlefs", "ram0", 0);
+        }
+#endif
     }
 
     printkln("========================================");

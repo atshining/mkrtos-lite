@@ -468,8 +468,11 @@ static void ramfs_release_node(void *fs_priv, vfs_node_t *node)
         kmem_free(dir);
     }
 
-    /* 如果有动态分配的名称，释放它 */
-    /* 名称通常指向其他 struct 中的 const char*，不需要释放 */
+    /* 释放动态分配的名称（ramfs 节点名称一律 kmem_alloc） */
+    if (node->name)
+    {
+        kmem_free((void *)node->name);
+    }
 
     kmem_free(node);
 }
@@ -598,7 +601,8 @@ static int ramfs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
 
     /* 从父目录删除 */
     slist_del(&child->node);
-    vfs_node_ref_dec(child);
+    vfs_node_ref_dec(child);  /* 释放父目录的引用 (ref: 2→1) */
+    vfs_node_ref_dec(child);  /* 释放初始引用 (ref: 1→0 → ramfs_release_node) */
 
     return 0;
 }

@@ -14,6 +14,19 @@
 #include <string.h>
 #include <task.h>
 
+/*
+ * mem_alloc_align / mem_free_align 的隐藏指针方案将原始块指针
+ * 存储在 align_ptr - sizeof(size_t) 处。这要求非零 prefix_size
+ * 必须 >= sizeof(size_t)。在 32 位平台上 sizeof(size_t)=4，
+ * 且 mem_alloc 返回 4 字节对齐、align 为 2 的幂，非零 prefix_size
+ * 最小为 4，该假设始终成立。
+ *
+ * 若编译以下断言失败，说明当前平台 sizeof(size_t) != 4，
+ * 隐藏指针方案需重新设计。
+ */
+_Static_assert(sizeof(size_t) == 4,
+               "mem_alloc_align hidden pointer scheme requires sizeof(size_t) == 4");
+
 void mem_init(mem_t *_this)
 {
     mutex_init(&_this->lock);
@@ -140,14 +153,21 @@ void *mem_split(mem_t *_this, void *mem, uint32_t size)
 }
 /**
  * @brief申请一块对齐内存
+ *
+ * 三种分配路径:
+ * 1. 对齐路径 (align_ptr == mem): 地址已对齐，尝试将多余空间分裂回收
+ * 2. 分裂路径 (prefix_size >= MEM_HEAP_STRUCT_SIZE): 前缀可形成独立空闲块
+ * 3. 隐藏指针路径 (0 < prefix_size < MEM_HEAP_STRUCT_SIZE):
+ *    在 align_ptr 前 sizeof(size_t) 字节处隐藏原始指针，释放时恢复
  */
 void *mem_alloc_align(mem_t *_this, uint32_t size, uint32_t align)
 {
     void *mem;
-    int alloc_size;
+    uint32_t alloc_size;
     void *align_ptr;
+    uint32_t prefix_size;
 
-    alloc_size = ALIGN(ALIGN(size + 4, 4), align);
+    alloc_size = ALIGN(ALIGN(size + sizeof(size_t), 4), align);
 again_alloc:
     mem = mem_alloc(_this, alloc_size);
     if (!mem)
@@ -158,20 +178,26 @@ again_alloc:
     align_ptr = (void *)ALIGN((ptr_t)mem, align);
     if (align_ptr == mem)
     {
-        if (alloc_size - size >= align && align > MEM_HEAP_STRUCT_SIZE)
+        /*
+         * 已对齐: 如果剩余空间可以形成一个有效空闲块，则分裂回收。
+         * 条件: alloc_size >= ALIGN(size, 4) + 2 * MEM_HEAP_STRUCT_SIZE
+         * (用户块+块头 + 剩余空闲块至少一个块头大小)
+         */
+        if (alloc_size >= ALIGN(size, 4) + (MEM_HEAP_STRUCT_SIZE << 1))
         {
             void *split_addr = mem_split(_this, mem, ALIGN(size, 4) + MEM_HEAP_STRUCT_SIZE);
             if (split_addr)
             {
                 mem_free(_this, split_addr);
             }
+            /* split 失败时忽略，原始块仍有足够空间，仅产生内部碎片 */
         }
         assert(((struct mem_heap *)((char *)mem - MEM_HEAP_STRUCT_SIZE))->size >= size);
         return mem;
     }
     else
     {
-        ptr_t prefix_size = (ptr_t)align_ptr - (ptr_t)mem;
+        prefix_size = (uint32_t)((ptr_t)align_ptr - (ptr_t)mem);
 
         /*
          * 前缀够大时可以分裂为独立块:
@@ -183,13 +209,19 @@ again_alloc:
             if (split_addr == NULL)
             {
                 mem_free(_this, mem);
-                alloc_size += MEM_HEAP_STRUCT_SIZE;
+                /* 基于已知 prefix_size 重新计算，留足余量避免重试 */
+                alloc_size = ALIGN(ALIGN(size + prefix_size + MEM_HEAP_STRUCT_SIZE,
+                                         4),
+                                   align);
                 goto again_alloc;
             }
             mem_free(_this, mem);
             if (((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size < size)
             {
-                alloc_size += size - ((struct mem_heap *)(split_addr - MEM_HEAP_STRUCT_SIZE))->size;
+                /* 基于已知 prefix_size 重新计算，留足余量避免重试 */
+                alloc_size = ALIGN(ALIGN(size + prefix_size + MEM_HEAP_STRUCT_SIZE,
+                                         4),
+                                   align);
                 mem_free(_this, split_addr);
                 goto again_alloc;
             }
@@ -200,10 +232,27 @@ again_alloc:
          * 前缀太小无法分裂 (prefix_size < MEM_HEAP_STRUCT_SIZE)。
          * 通过在对齐地址前 sizeof(size_t) 字节处隐藏原始指针来记录块起始地址。
          *
-         * 安全性: mem_alloc 保证返回 4 字节对齐的地址，非零 prefix_size
-         * 最小为 4 = sizeof(size_t)，因此 align_ptr - sizeof(size_t) >= mem
-         * 始终成立，不存在越界写。
+         * 安全性依赖两个条件（编译期已通过 _Static_assert 验证 sizeof(size_t)==4）:
+         * 1. mem_alloc 保证返回 4 字节对齐的地址
+         * 2. align 为 2 的幂
+         * 由此非零 prefix_size 最小为 4 = sizeof(size_t)，
+         * align_ptr - sizeof(size_t) >= mem 始终成立。
          */
+
+        /*
+         * 空间检查: alloc_size 是从 mem 开始的总可用空间，减去 prefix_size
+         * 后为 align_ptr 处实际可用空间，必须 >= size，否则用户写入会越界。
+         */
+        if (alloc_size - prefix_size < size)
+        {
+            mem_free(_this, mem);
+            /* 基于已知 prefix_size 重新计算，MEM_HEAP_STRUCT_SIZE 作为安全余量 */
+            alloc_size = ALIGN(ALIGN(size + prefix_size + MEM_HEAP_STRUCT_SIZE,
+                                     4),
+                               align);
+            goto again_alloc;
+        }
+        assert(prefix_size >= sizeof(size_t));
         *(((size_t *)(align_ptr)) - 1) = (size_t)mem;
         return align_ptr;
     }
@@ -463,6 +512,8 @@ void mem_trace(mem_t *_this)
 {
     struct mem_heap *mem;
     size_t total = 0;
+    size_t free_ = 0;
+
     printk("================\n");
     printk("start heap:0x%x.\n", _this->heap_start);
     printk("l heap:0x%x.\n", _this->l_heap);
@@ -474,8 +525,13 @@ void mem_trace(mem_t *_this)
         assert(mem->magic == MAGIC_NUM);
         printk("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
         total += mem->size + MEM_HEAP_STRUCT_SIZE;
+        if (mem->used == 0)
+        {
+            free_ += mem->size;
+        }
     }
     mutex_unlock(&_this->lock);
+    printk("mem free size:%d.\n", free_);
     printk("mem total size:%d.\n", total);
     printk("================\n");
 }

@@ -41,3 +41,5 @@ struct mem_heap *kmem_get_free(struct mem_heap *next,
 struct mem_heap *kmem_get_free_next(struct mem_heap *next,
                                     int32_t hope_size, uint32_t *ret_addr,
                                     struct mem_heap **out_next);
+
+void kmem_trace(void);

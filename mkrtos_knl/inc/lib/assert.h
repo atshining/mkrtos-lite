@@ -9,6 +9,8 @@
 #pragma once
 
 #include "printk.h"
+
+extern void kmem_trace(void);
 #define assert(cond)                                           \
     do                                                         \
     {                                                          \
@@ -16,7 +18,8 @@
         {                                                      \
             printk("\n%s:%d %s\n", __FILE__, __LINE__, #cond); \
             dumpstack();                                       \
-           /* sys_reset();   */                                    \
+            kmem_trace();                                      \
+            /* sys_reset();   */                               \
             while (1)                                          \
                 ;                                              \
         }                                                      \

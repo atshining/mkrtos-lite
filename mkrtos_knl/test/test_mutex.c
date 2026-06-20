@@ -11,6 +11,7 @@
 #include <test.h>
 #include <mutex.h>
 #include <thread.h>
+#include <wait.h>
 #include <kmem.h>
 #include <arch.h>
 #include <cpulock.h>
@@ -122,7 +123,9 @@ static void holder_suspend_entry(void *arg)
     (void)arg;
     mutex_lock(&g_timeout_mutex);
     g_holder_got_lock = 1;
-    thread_suspend(); /* 持有锁并挂起 */
+    thread_suspend(); /* 持有锁并挂起，等待测试结束后被唤醒 */
+    mutex_unlock(&g_timeout_mutex);
+    /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 static void timeout_waiter_entry(void *arg)
@@ -167,6 +170,11 @@ static int test_mutex_timeout(void)
     TEST_ASSERT(g_waiter_elapsed <= 200,
                 "timeout should not take more than ~200 ticks");
 
+    /* 唤醒 holder 线程：unlock → return → thread_exit_arch → 自动回收 */
+    thread_force_wakeup(holder);
+    for (volatile int i = 0; i < 1000; i++)
+        thread_schedule();
+
     return 0;
 }
 
@@ -201,6 +209,11 @@ static int test_mutex_timeout_state(void)
                 "mutex should still be held by original holder after timeout");
     TEST_ASSERT(g_timeout_mutex.holder != cur,
                 "mutex should NOT be held by idle thread");
+
+    /* 唤醒 holder 线程：unlock → return → thread_exit_arch → 自动回收 */
+    thread_force_wakeup(holder);
+    for (volatile int i = 0; i < 1000; i++)
+        thread_schedule();
 
     return 0;
 }
