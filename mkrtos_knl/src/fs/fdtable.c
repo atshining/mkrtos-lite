@@ -59,29 +59,17 @@ void vfs_fdtable_destroy(vfs_fdtable_t *table)
 }
 
 /**
- * @brief 为当前任务分配一个文件描述符
- *
- * @param file 文件对象
- * @return int >=0 文件描述符，负值为错误码
+ * @brief 在指定任务的文件描述符表中分配一个 fd（内部实现）
  */
-int vfs_fd_alloc(vfs_file_t *file)
+static int vfs_fd_alloc_inner(task_t *tk, vfs_file_t *file)
 {
-    thread_t *th;
-    task_t *tk;
     vfs_fdtable_t *table;
 
-    if (!file)
+    if (!tk || !file)
     {
         return -EINVAL;
     }
 
-    th = thread_get_current();
-    if (!th || !th->tk)
-    {
-        return -EINVAL;
-    }
-
-    tk = th->tk;
     table = &tk->fdtable;
 
     mutex_lock(&table->lock);
@@ -101,29 +89,54 @@ int vfs_fd_alloc(vfs_file_t *file)
 }
 
 /**
- * @brief 释放当前任务的文件描述符
+ * @brief 为当前任务分配一个文件描述符
  *
- * @param fd 文件描述符
+ * @param file 文件对象
+ * @return int >=0 文件描述符，负值为错误码
  */
-void vfs_fd_free(int fd)
+int vfs_fd_alloc(vfs_file_t *file)
 {
     thread_t *th;
-    task_t *tk;
-    vfs_fdtable_t *table;
-    vfs_file_t *file;
 
-    if (fd < 0 || fd >= VFS_FD_MAX)
+    if (!file)
     {
-        return;
+        return -EINVAL;
     }
 
     th = thread_get_current();
     if (!th || !th->tk)
     {
+        return -EINVAL;
+    }
+
+    return vfs_fd_alloc_inner(th->tk, file);
+}
+
+/**
+ * @brief 为指定任务分配一个文件描述符（用于在创建用户任务时预打开 stdin/stdout/stderr）
+ *
+ * @param tk   目标任务
+ * @param file 文件对象
+ * @return int >=0 文件描述符，负值为错误码
+ */
+int vfs_fd_alloc_in_task(struct task *tk, vfs_file_t *file)
+{
+    return vfs_fd_alloc_inner((task_t *)tk, file);
+}
+
+/**
+ * @brief 在指定任务的文件描述符表中释放 fd（内部实现）
+ */
+static void vfs_fd_free_inner(task_t *tk, int fd)
+{
+    vfs_fdtable_t *table;
+    vfs_file_t *file;
+
+    if (!tk || fd < 0 || fd >= VFS_FD_MAX)
+    {
         return;
     }
 
-    tk = th->tk;
     table = &tk->fdtable;
 
     mutex_lock(&table->lock);
@@ -137,6 +150,63 @@ void vfs_fd_free(int fd)
 }
 
 /**
+ * @brief 释放当前任务的文件描述符
+ *
+ * @param fd 文件描述符
+ */
+void vfs_fd_free(int fd)
+{
+    thread_t *th;
+
+    if (fd < 0 || fd >= VFS_FD_MAX)
+    {
+        return;
+    }
+
+    th = thread_get_current();
+    if (!th || !th->tk)
+    {
+        return;
+    }
+
+    vfs_fd_free_inner(th->tk, fd);
+}
+
+/**
+ * @brief 释放指定任务的文件描述符（用于任务清理等跨 task 场景）
+ *
+ * @param tk 目标任务
+ * @param fd 文件描述符
+ */
+void vfs_fd_free_in_task(struct task *tk, int fd)
+{
+    vfs_fd_free_inner((task_t *)tk, fd);
+}
+
+/**
+ * @brief 从指定任务获取文件对象（内部实现）
+ */
+static vfs_file_t *vfs_fd_get_inner(task_t *tk, int fd)
+{
+    vfs_fdtable_t *table;
+    vfs_file_t *file;
+
+    if (!tk || fd < 0 || fd >= VFS_FD_MAX)
+    {
+        return NULL;
+    }
+
+    table = &tk->fdtable;
+
+    /* 持锁读取，避免与 vfs_fd_alloc 的 data race */
+    mutex_lock(&table->lock);
+    file = table->fds[fd];
+    mutex_unlock(&table->lock);
+
+    return file;
+}
+
+/**
  * @brief 从当前任务获取文件对象
  *
  * @param fd 文件描述符
@@ -146,8 +216,6 @@ vfs_file_t *vfs_fd_get(int fd)
 {
     thread_t *th;
     task_t *tk;
-    vfs_fdtable_t *table;
-    vfs_file_t *file;
 
     if (fd < 0 || fd >= VFS_FD_MAX)
     {
@@ -161,14 +229,19 @@ vfs_file_t *vfs_fd_get(int fd)
     }
 
     tk = th->tk;
-    table = &tk->fdtable;
+    return vfs_fd_get_inner(tk, fd);
+}
 
-    /* 持锁读取，避免与 vfs_fd_alloc 的 data race */
-    mutex_lock(&table->lock);
-    file = table->fds[fd];
-    mutex_unlock(&table->lock);
-
-    return file;
+/**
+ * @brief 从指定任务获取文件对象（用于跨 task 场景）
+ *
+ * @param tk 目标任务
+ * @param fd 文件描述符
+ * @return vfs_file_t* 文件对象，失败返回 NULL
+ */
+vfs_file_t *vfs_fd_get_in_task(struct task *tk, int fd)
+{
+    return vfs_fd_get_inner((task_t *)tk, fd);
 }
 
 #endif /* CONFIG_VFS */

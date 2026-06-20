@@ -265,6 +265,11 @@ int app_lunch(const char *name, int argc, char *argv[])
 
     task_attach_thread(tk, th);
 
+    /* 为用户任务预打开标准输入/输出/错误 */
+    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 0 = stdin  */
+    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 1 = stdout */
+    vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 2 = stderr */
+
     thread_user_ef_set(th, (void *)text_addr, ram_base,
                        (void *)user_sp_top, argc, argv_user);
 

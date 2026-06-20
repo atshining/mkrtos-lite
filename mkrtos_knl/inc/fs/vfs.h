@@ -26,6 +26,7 @@ struct vfs_file;
 struct vfs_mount;
 struct vfs_dirent;
 struct stat;
+struct task;
 
 /* ================================================================
  * 文件系统操作接口 (vfs_fs_ops_t)
@@ -200,13 +201,17 @@ void vfs_node_ref_dec(vfs_node_t *node);
 
 /* 文件描述符表 */
 int  vfs_fd_alloc(vfs_file_t *file);
+int  vfs_fd_alloc_in_task(struct task *tk, vfs_file_t *file);
 void vfs_fd_free(int fd);
+void vfs_fd_free_in_task(struct task *tk, int fd);
 vfs_file_t *vfs_fd_get(int fd);
+vfs_file_t *vfs_fd_get_in_task(struct task *tk, int fd);
 int  vfs_fdtable_init(vfs_fdtable_t *table);
 void vfs_fdtable_destroy(vfs_fdtable_t *table);
 
 /* 文件操作 (对应 syscall) */
 int vfs_open(const char *path, int flags);
+int vfs_open_for_task(struct task *tk, const char *path, int flags);
 int vfs_close(int fd);
 ssize_t vfs_read(int fd, uint8_t *buf, size_t len);
 ssize_t vfs_write(int fd, const uint8_t *buf, size_t len);

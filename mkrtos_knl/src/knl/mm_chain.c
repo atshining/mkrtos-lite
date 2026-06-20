@@ -138,14 +138,16 @@ void *mem_split(mem_t *_this, void *mem, uint32_t size)
     r_mem->next = t_mem->next;
     r_mem->prev = t_mem;
     r_mem->magic = MAGIC_NUM;
-    memcpy(r_mem->name, task_get_current_name(), MEM_HEAP_NAME);
+    strncpy(r_mem->name, task_get_current_name(), MEM_HEAP_NAME - 1);
+    r_mem->name[MEM_HEAP_NAME - 1] = '\0';
 
     t_mem->next->prev = r_mem;
     t_mem->next = r_mem;
     t_mem->used = 1;
     t_mem->size = size - MEM_HEAP_STRUCT_SIZE;
 
-    memcpy(t_mem->name, task_get_current_name(), MEM_HEAP_NAME);
+    strncpy(t_mem->name, task_get_current_name(), MEM_HEAP_NAME - 1);
+    t_mem->name[MEM_HEAP_NAME - 1] = '\0';
     mutex_unlock(&_this->lock);
     // mem_trace(_this);
 
@@ -324,7 +326,8 @@ void *mem_alloc(mem_t *_this, uint32_t size)
 
                 _this->l_heap = mem_temp; /* 下次分配从剩余空闲块开始 */
 
-                memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
+                strncpy(mem->name, task_get_current_name(), MEM_HEAP_NAME - 1);
+                mem->name[MEM_HEAP_NAME - 1] = '\0';
                 mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }
@@ -332,7 +335,8 @@ void *mem_alloc(mem_t *_this, uint32_t size)
             {
                 mem->used = 1;
                 _this->l_heap = mem->next; /* 下次分配从下一个块开始 */
-                memcpy(mem->name, task_get_current_name(), MEM_HEAP_NAME);
+                strncpy(mem->name, task_get_current_name(), MEM_HEAP_NAME - 1);
+                mem->name[MEM_HEAP_NAME - 1] = '\0';
                 mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MEM_HEAP_STRUCT_SIZE);
             }

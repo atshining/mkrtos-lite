@@ -55,6 +55,7 @@ file(GLOB CTYPE_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/ctype/*.c)
 file(GLOB STDLIB_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/stdlib/*.c)
 file(GLOB MATH_SRCS    ${CMAKE_CURRENT_LIST_DIR}/src/math/*.c)
 file(GLOB MALLOC_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/malloc/*.c)
+file(GLOB STDIO_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/stdio/*.c)
 
 # ================================================================
 # 用户态 libc 静态库
@@ -68,6 +69,7 @@ add_library(c STATIC
     ${STDLIB_SRCS}
     ${MATH_SRCS}
     ${MALLOC_SRCS}
+    ${STDIO_SRCS}
 )
 
 # 编译前先拷贝头文件

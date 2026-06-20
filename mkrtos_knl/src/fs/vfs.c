@@ -231,7 +231,7 @@ int vfs_umount(const char *path)
 {
     vfs_mount_t *mount;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }
@@ -267,74 +267,39 @@ int vfs_umount(const char *path)
  * 例如 "//a//b/../c/./d/" -> "/a/c/d"
  * 例如 "/../../a" -> "/a"
  */
-static void path_normalize(const char *src, char *dst, size_t dst_size)
+static int path_normalize(const char *src, char *dst, size_t dst_size)
 {
-    const char *components[VFS_MOUNT_PATH_MAX / 2]; /* 路径分量栈 */
     int depth = 0;
-    char comp[VFS_NAME_MAX];
+    char *comp_ptrs[VFS_MOUNT_PATH_MAX / 2];
+    size_t comp_lens[VFS_MOUNT_PATH_MAX / 2];
     size_t i = 0;
 
-    if (!src || !dst || dst_size == 0) return;
+    if (!src || !dst || dst_size == 0)
+    {
+        return -EINVAL;
+    }
 
-    /* 跳过前导空白或非 '/' 字符（非法路径，仍尝试处理） */
+    if (src[0] == '\0')
+    {
+        dst[0] = '\0';
+        return -EINVAL;
+    }
+
+    /* 跳过前导 '/' */
     while (src[i] == '/') i++;
 
-    if (i == 0 && src[0] != '\0')
+    if (i == 0)
     {
         /* 相对路径：保留原样交给文件系统处理 */
         size_t len = strlen(src);
         if (len >= dst_size) len = dst_size - 1;
         memcpy(dst, src, len);
         dst[len] = '\0';
-        return;
+        return 0;
     }
 
-    /* 分解路径分量 */
+    /* 解析路径分量（单次遍历，栈上存储指针到 src 内） */
     const char *p = src;
-    while (*p)
-    {
-        /* 跳过 '/' */
-        while (*p == '/') p++;
-        if (*p == '\0') break;
-
-        /* 提取分量 */
-        size_t clen = 0;
-        while (*p && *p != '/' && clen < VFS_NAME_MAX - 1)
-        {
-            comp[clen++] = *p++;
-        }
-        comp[clen] = '\0';
-
-        if (clen == 0) continue;
-
-        /* 处理 . 和 .. */
-        if (comp[0] == '.' && comp[1] == '\0')
-        {
-            /* "." 当前目录，跳过 */
-            continue;
-        }
-        else if (comp[0] == '.' && comp[1] == '.' && comp[2] == '\0')
-        {
-            /* ".." 父目录，弹出栈（但不越过根） */
-            if (depth > 0) depth--;
-        }
-        else
-        {
-            if (depth < (int)(sizeof(components) / sizeof(components[0])))
-            {
-                components[depth++] = p - clen; /* 注意：指向 src 中的位置不可靠，改用拷贝 */
-            }
-        }
-    }
-
-    /* 因为 components 指向 src 内部，改用重新解析的方式构建 dst */
-    /* 简化实现：二次遍历构建输出 */
-    depth = 0;
-    p = src;
-    /* 使用独立的名称存储 */
-    static char *comp_ptrs[VFS_MOUNT_PATH_MAX / 2];
-    size_t comp_lens[VFS_MOUNT_PATH_MAX / 2];
-
     while (*p)
     {
         while (*p == '/') p++;
@@ -350,11 +315,11 @@ static void path_normalize(const char *src, char *dst, size_t dst_size)
 
         if (clen == 1 && start[0] == '.')
         {
-            continue; /* "." */
+            continue; /* "." 当前目录，跳过 */
         }
         else if (clen == 2 && start[0] == '.' && start[1] == '.')
         {
-            if (depth > 0) depth--; /* ".." */
+            if (depth > 0) depth--; /* ".." 父目录，弹出栈（但不越过根） */
         }
         else
         {
@@ -385,6 +350,7 @@ static void path_normalize(const char *src, char *dst, size_t dst_size)
         }
     }
     dst[j] = '\0';
+    return 0;
 }
 
 /**
@@ -436,8 +402,9 @@ int vfs_lookup(const char *path, vfs_node_t **node, vfs_mount_t **mount)
     vfs_node_t *cur;
     char component[VFS_NAME_MAX];
     int comp_len;
+    int ret;
 
-    if (!path || !node || !mount)
+    if (!path || path[0] == '\0' || !node || !mount)
     {
         return -EINVAL;
     }
@@ -450,7 +417,11 @@ int vfs_lookup(const char *path, vfs_node_t **node, vfs_mount_t **mount)
         return -ENAMETOOLONG;
     }
 
-    path_normalize(path, normalized, sizeof(normalized));
+    ret = path_normalize(path, normalized, sizeof(normalized));
+    if (ret < 0)
+    {
+        return ret;
+    }
 
     /* 1. 找到挂载点 */
     mnt = vfs_find_mount_by_path(normalized);
@@ -596,22 +567,34 @@ static int path_split_parent(const char *path, char *parent, size_t parent_size,
  * 文件操作
  * ================================================================ */
 
-int vfs_open(const char *path, int flags)
+/**
+ * @brief 打开文件的内部实现
+ *
+ * @param path  文件路径
+ * @param flags 打开标志
+ * @param tk    目标任务 (NULL 表示当前任务)
+ * @return int  >=0 文件描述符，负值为错误码
+ */
+static int vfs_open_internal(const char *path, int flags, task_t *tk)
 {
     vfs_node_t *node = NULL;
     vfs_mount_t *mount = NULL;
     vfs_file_t *file;
     int ret, fd;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }
 
     /* 早期检查：无 task 上下文则拒绝，避免 O_CREAT 产生垃圾节点 */
-    if (!thread_get_current() || !thread_get_current()->tk)
+    if (!tk)
     {
-        return -EINVAL;
+        if (!thread_get_current() || !thread_get_current()->tk)
+        {
+            return -EINVAL;
+        }
+        tk = thread_get_current()->tk;
     }
 
     /* 1. 路径解析 */
@@ -702,7 +685,7 @@ int vfs_open(const char *path, int flags)
     }
 
     /* 4. 分配文件描述符 */
-    fd = vfs_fd_alloc(file);
+    fd = vfs_fd_alloc_in_task(tk, file);
     if (fd < 0)
     {
         if (node->ops && node->ops->close)
@@ -715,6 +698,30 @@ int vfs_open(const char *path, int flags)
     }
 
     return fd;
+}
+
+int vfs_open(const char *path, int flags)
+{
+    return vfs_open_internal(path, flags, NULL);
+}
+
+/**
+ * @brief 为指定任务打开文件（fd 分配到目标任务而非当前任务）
+ *
+ * 用于在创建用户任务时预打开 stdin/stdout/stderr。
+ *
+ * @param tk    目标任务
+ * @param path  文件路径
+ * @param flags 打开标志
+ * @return int  >=0 文件描述符，负值为错误码
+ */
+int vfs_open_for_task(struct task *tk, const char *path, int flags)
+{
+    if (!tk)
+    {
+        return -EINVAL;
+    }
+    return vfs_open_internal(path, flags, (task_t *)tk);
 }
 
 int vfs_close(int fd)
@@ -856,7 +863,7 @@ int vfs_stat(const char *path, struct stat *buf)
     vfs_mount_t *mount = NULL;
     int ret;
 
-    if (!path || !buf)
+    if (!path || path[0] == '\0' || !buf)
     {
         return -EINVAL;
     }
@@ -933,7 +940,7 @@ int vfs_mkdir(const char *path)
     const char *name;
     int ret;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }
@@ -988,7 +995,7 @@ int vfs_rmdir(const char *path)
     const char *name;
     int ret;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }
@@ -1050,7 +1057,7 @@ int vfs_unlink(const char *path)
     const char *name;
     int ret;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }
@@ -1206,7 +1213,7 @@ int vfs_truncate(const char *path, off_t size)
     vfs_mount_t *mount;
     int ret;
 
-    if (!path)
+    if (!path || path[0] == '\0')
     {
         return -EINVAL;
     }

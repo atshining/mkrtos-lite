@@ -10,25 +10,28 @@
 // extern int __rel_start__;
 // extern int __rel_end__;
 enum {
-	REL_NONE = 0,
-	REL_SYMBOLIC = -100,
-	REL_USYMBOLIC,
-	REL_GOT,
-	REL_PLT,
-	REL_RELATIVE,
-	REL_OFFSET,
-	REL_OFFSET32,
-	REL_COPY,
-	REL_SYM_OR_REL,
-	REL_DTPMOD,
-	REL_DTPOFF,
-	REL_TPOFF,
-	REL_TPOFF_NEG,
-	REL_TLSDESC,
-	REL_FUNCDESC,
-	REL_FUNCDESC_VAL,
+    REL_NONE = 0,
+    REL_SYMBOLIC = -100,
+    REL_USYMBOLIC,
+    REL_GOT,
+    REL_PLT,
+    REL_RELATIVE,
+    REL_OFFSET,
+    REL_OFFSET32,
+    REL_COPY,
+    REL_SYM_OR_REL,
+    REL_DTPMOD,
+    REL_DTPOFF,
+    REL_TPOFF,
+    REL_TPOFF_NEG,
+    REL_TLSDESC,
+    REL_FUNCDESC,
+    REL_FUNCDESC_VAL,
 };
 #define ELF32_R_INFO(sym, type)		(((sym) << 8) + ((type) & 0xff))
+
+/* ARM 重定位类型 — 覆盖 enum 中的自定义值 */
+#define R_ARM_RELATIVE  23
 
 #define R_TYPE(x) ((x) & 255)
 #define R_SYM(x) ((x) >> 8)
@@ -75,7 +78,7 @@ void _reloc(unsigned int *gbase, unsigned int tbase)
         pointer = (unsigned int *)((unsigned int)gbase + offset);
         switch (R_TYPE(rs[i + 1]))
         {
-        case REL_RELATIVE:
+        case R_ARM_RELATIVE:
         {
             if (*pointer >= ds)
             {
