@@ -36,6 +36,19 @@
 #define SYS_rmdir   SYSCALL_RMDIR
 #define SYS_unlink  SYSCALL_UNLINK
 #define SYS_rename  SYSCALL_RENAME
+#define SYS_mutex_create  SYSCALL_MUTEX_CREATE
+#define SYS_mutex_lock    SYSCALL_MUTEX_LOCK
+#define SYS_mutex_trylock SYSCALL_MUTEX_TRYLOCK
+#define SYS_mutex_unlock  SYSCALL_MUTEX_UNLOCK
+#define SYS_mutex_destroy SYSCALL_MUTEX_DESTROY
+#define SYS_sem_create    SYSCALL_SEM_CREATE
+#define SYS_sem_wait      SYSCALL_SEM_WAIT
+#define SYS_sem_trywait   SYSCALL_SEM_TRYWIT
+#define SYS_sem_post      SYSCALL_SEM_POST
+#define SYS_sem_destroy   SYSCALL_SEM_DESTROY
+#define SYS_sem_get_count SYSCALL_SEM_GET_COUNT
+#define SYS_mutex_lock_ns SYSCALL_MUTEX_LOCK_NS
+#define SYS_sem_wait_ns   SYSCALL_SEM_WAIT_NS
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

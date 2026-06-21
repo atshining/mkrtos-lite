@@ -1,0 +1,185 @@
+/**
+ * @file sync.h
+ * @brief 同步对象系统调用封装 — mutex 和 semaphore
+ *
+ * 提供用户态可用的互斥锁和信号量接口。
+ * 每个函数将内核返回的负错误码转换为 errno + -1 的 POSIX 约定。
+ * handle 为任务内唯一标识符，仅对创建任务有效。
+ */
+
+#pragma once
+
+#include <syscall.h>
+#include <errno.h>
+
+/* ================================================================
+ * Mutex 操作
+ * ================================================================ */
+
+/**
+ * @brief 创建互斥锁
+ * @return >=0 handle，失败返回 -1 并设置 errno
+ */
+static inline int mutex_create(void)
+{
+    long r = __syscall(SYS_mutex_create, 0, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 锁定互斥锁
+ * @param handle     互斥锁句柄
+ * @param timeout_ms 超时毫秒数 (0 = 永久等待)
+ * @return 0 成功，-1 失败 (errno: EDEADLK 死锁, ETIMEDOUT 超时)
+ */
+static inline int mutex_lock(int handle, unsigned long timeout_ms)
+{
+    long r = __syscall(SYS_mutex_lock, handle, (long)timeout_ms, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试锁定互斥锁 (非阻塞)
+ * @param handle 互斥锁句柄
+ * @return 0 成功，-1 失败 (errno=EBUSY 表示已被持有)
+ */
+static inline int mutex_trylock(int handle)
+{
+    long r = __syscall(SYS_mutex_trylock, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 解锁互斥锁
+ * @param handle 互斥锁句柄
+ * @return 0 成功，-1 失败 (errno=EPERM 表示不是持有者)
+ */
+static inline int mutex_unlock(int handle)
+{
+    long r = __syscall(SYS_mutex_unlock, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 带纳秒超时的锁定互斥锁
+ * @param handle     互斥锁句柄
+ * @param timeout_ns 超时纳秒数 (0 = 永久等待)
+ * @return 0 成功，-1 失败 (errno: EDEADLK, ETIMEDOUT)
+ */
+static inline int mutex_lock_ns(int handle, unsigned long long timeout_ns)
+{
+    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_mutex_lock_ns, handle, _lo, _hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 销毁互斥锁
+ * @param handle 互斥锁句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int mutex_destroy(int handle)
+{
+    long r = __syscall(SYS_mutex_destroy, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/* ================================================================
+ * Semaphore 操作
+ * ================================================================ */
+
+/**
+ * @brief 创建信号量
+ * @param initial_count 初始计数值
+ * @param max_count     最大计数值
+ * @return >=0 handle，失败返回 -1 并设置 errno
+ */
+static inline int sem_create(int initial_count, int max_count)
+{
+    long r = __syscall(SYS_sem_create, initial_count, max_count, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 等待信号量 (P 操作)
+ * @param handle     信号量句柄
+ * @param timeout_ms 超时毫秒数 (0 = 永久等待)
+ * @return 0 成功，-1 失败 (errno: ETIMEDOUT 超时)
+ */
+static inline int sem_wait(int handle, unsigned long timeout_ms)
+{
+    long r = __syscall(SYS_sem_wait, handle, (long)timeout_ms, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 等待信号量 (P 操作)，带纳秒超时
+ * @param handle     信号量句柄
+ * @param timeout_ns 超时纳秒数 (0 = 永久等待)
+ * @return 0 成功，-1 失败 (errno: ETIMEDOUT 超时)
+ */
+static inline int sem_wait_ns(int handle, unsigned long long timeout_ns)
+{
+    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_sem_wait_ns, handle, _lo, _hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试等待信号量 (非阻塞 P 操作)
+ * @param handle 信号量句柄
+ * @return 0 成功，-1 失败 (errno=EAGAIN 表示计数不足)
+ */
+static inline int sem_trywait(int handle)
+{
+    long r = __syscall(SYS_sem_trywait, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 释放信号量 (V 操作)
+ * @param handle 信号量句柄
+ * @return 0 成功，-1 失败 (errno=EOVERFLOW 表示已达最大计数)
+ */
+static inline int sem_post(int handle)
+{
+    long r = __syscall(SYS_sem_post, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 销毁信号量
+ * @param handle 信号量句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int sem_destroy(int handle)
+{
+    long r = __syscall(SYS_sem_destroy, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 查询信号量当前计数值
+ * @param handle 信号量句柄
+ * @return >=0 当前计数值，-1 失败
+ */
+static inline int sem_get_count(int handle)
+{
+    long r = __syscall(SYS_sem_get_count, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}

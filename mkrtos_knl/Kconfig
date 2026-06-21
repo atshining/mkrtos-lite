@@ -94,6 +94,15 @@ config PRIO_MAX
     help
         The maximum priority of the system.
 
+config TASK_SYNC_MAX
+    int "Maximum sync objects per task (mutex + semaphore)"
+    default 16
+    help
+        Maximum number of sync objects (mutexes and semaphores combined)
+        that a single task can create. Determines the size of the per-task
+        sync handle table. Reduce to save memory if fewer objects are
+        needed; increase if more are needed.
+
 config TIME_SLICE_TICKS
     int "Time slice duration in ticks"
     default 10

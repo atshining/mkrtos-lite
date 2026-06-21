@@ -25,6 +25,11 @@ typedef struct pid_m
     mutex_t lock;                                                  //!< 锁
 } pid_m_t;
 
+#ifndef CONFIG_TASK_SYNC_MAX
+#define CONFIG_TASK_SYNC_MAX 16
+#endif
+#define TASK_SYNC_MAX CONFIG_TASK_SYNC_MAX
+
 typedef struct task
 {
     kobject_t kobj;           //!< 线程对象
@@ -34,6 +39,8 @@ typedef struct task
 #if IS_ENABLED(CONFIG_VFS)
     vfs_fdtable_t fdtable;    //!< 文件描述符表
 #endif
+    kobject_t *sync_table[TASK_SYNC_MAX];                       //!< handle → kobject 映射
+    umword_t sync_bitmap[ROUND_UP(TASK_SYNC_MAX, sizeof(umword_t) * 8)]; //!< handle bitmap
 } task_t;
 
 static inline char *task_get_name(task_t *task)
@@ -52,3 +59,9 @@ static inline task_t *task_get_current(void)
 }
 int task_init(task_t *task, int is_lock);
 task_t *task_create(void);
+
+/* per-task sync object management */
+int task_sync_alloc(task_t *task, kobject_t *kobj);
+void task_sync_free(task_t *task, int handle);
+kobject_t *task_sync_get(task_t *task, int handle);
+void task_sync_cleanup(task_t *task);

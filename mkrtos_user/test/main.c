@@ -13,6 +13,7 @@ extern const test_suite_t g_suite_regs;
 extern const test_suite_t g_suite_fs;
 extern const test_suite_t g_suite_device;
 extern const test_suite_t g_suite_boundary;
+extern const test_suite_t g_suite_sync;
 
 /* ================================================================
  * 主入口
@@ -31,6 +32,7 @@ int main(int argc, char *argv[])
     run_test_suite(&g_suite_fs);
     run_test_suite(&g_suite_device);
     run_test_suite(&g_suite_boundary);
+    run_test_suite(&g_suite_sync);
 
     printf("All tests done.\n");
 
