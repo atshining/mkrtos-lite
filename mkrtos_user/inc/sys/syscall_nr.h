@@ -23,6 +23,7 @@
 #define SYSCALL_RMDIR         11
 #define SYSCALL_UNLINK        12
 #define SYSCALL_RENAME        13
+#define SYSCALL_SLEEP_MS      14
 #define SYSCALL_MKFIFO        17
 #define SYSCALL_THREAD_CREATE 18
 #define SYSCALL_THREAD_EXIT   19

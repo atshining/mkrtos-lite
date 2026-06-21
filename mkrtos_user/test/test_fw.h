@@ -149,6 +149,9 @@ static inline void run_test_suite(const test_suite_t *suite)
             /* 失败信息已在断言宏中打印 */
             failed++;
         }
+
+        /* 让出 CPU 供 idle 线程回收僵尸，防止 kmem 耗尽 */
+        sleep_ms(20);
     }
 
     printf("  Result: %d passed, %d failed, %d total\n\n",

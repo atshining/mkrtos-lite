@@ -32,8 +32,9 @@ typedef struct pid_m
 
 typedef struct task
 {
-    kobject_t kobj;           //!< 线程对象
-    slist_head_t thread_list; //!< 链表节点
+    kobject_t kobj;           //!< 内核对象
+    slist_head_t thread_list; //!< 线程链表
+    slist_head_t dead_node;   //!< dead_task_list 节点（独立于 kobj.node）
     task_mem_t mem;           //!< 内存管理
     pid_t pid;                //!< 进程ID
 #if IS_ENABLED(CONFIG_VFS)
@@ -65,3 +66,7 @@ int task_sync_alloc(task_t *task, kobject_t *kobj);
 void task_sync_free(task_t *task, int handle);
 kobject_t *task_sync_get(task_t *task, int handle);
 void task_sync_cleanup(task_t *task);
+
+/* dead task 回收（由 idle 线程调用） */
+void task_mark_dead(task_t *task);
+void task_reap_dead(void);

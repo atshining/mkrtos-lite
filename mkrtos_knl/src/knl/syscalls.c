@@ -9,6 +9,10 @@
 #include <mutex.h>
 #include <semaphore.h>
 #include <task.h>
+#include <thread.h>
+#include <wait.h>
+#include <cpulock.h>
+#include <time.h>
 
 typedef long (syscall_t)(entry_frame_t *entry);
 
@@ -129,6 +133,7 @@ static long sys_rename(entry_frame_t *entry)
 #define sys_rename NULL
 #endif /* CONFIG_VFS */
 
+
 /* ================================================================
  * 同步对象系统调用实现
  * ================================================================ */
@@ -233,6 +238,7 @@ static long sys_sem_create(entry_frame_t *entry)
     task_t *task = task_get_current();
     semaphore_t *sem;
     int handle;
+
 
     sem = sem_create(initial_count, max_count);
     if (!sem)
@@ -377,6 +383,158 @@ static long sys_sem_wait_ns(entry_frame_t *entry)
 }
 
 /* ================================================================
+ * 睡眠系统调用
+ * ================================================================ */
+
+/**
+ * @brief 挂起当前线程指定毫秒数
+ *
+ * 让出 CPU 使 idle 线程有机会回收僵尸资源。
+ * 基于 schedule_timeout，1 tick = 1ms（CONFIG_SYS_SCHE_HZ=1000）。
+ *
+ * @param timeout_ms 挂起毫秒数，0 = 立即返回（仅 yield）
+ * @return >0 被提前唤醒，0 超时到期
+ */
+static long sys_sleep_ms(entry_frame_t *entry)
+{
+    umword_t timeout_ms = SYSCALL_ARG0(entry);
+
+    return (long)schedule_timeout(timeout_ms);
+}
+
+/* ================================================================
+ * 线程系统调用实现
+ * ================================================================ */
+
+/**
+ * @brief 创建用户态线程
+ *
+ * 在当前 task 中创建一个新线程，共享 task 的用户 RAM。
+ * 调用者预分配用户栈，线程入口通过 R0 接收 arg。
+ *
+ * @return >=0 tid，<0 负 errno
+ */
+static long sys_thread_create(entry_frame_t *entry)
+{
+    void *entry_pc = (void *)(umword_t)SYSCALL_ARG0(entry);
+    void *stack    = (void *)(umword_t)SYSCALL_ARG1(entry);
+    size_t stack_size = (size_t)SYSCALL_ARG2(entry);
+    void *arg      = (void *)(umword_t)SYSCALL_ARG3(entry);
+    task_t *tk;
+    thread_t *cur, *th;
+    umword_t ram_base;
+    int prio;
+    entry_frame_t *ef;
+
+    /* 参数校验 */
+    if (!stack || stack_size < 256)
+        return -EINVAL;
+
+    tk  = task_get_current();
+    cur = thread_get_current();
+
+    ram_base = (umword_t)tk->mem.usp_ram;
+    if (!ram_base)
+        return -ENOTSUP;
+
+    prio = thread_get_prio(cur);
+
+    /*
+     * 用户态线程的内核栈仅用于 syscall/异常处理，2KB 足够。
+     * 用户栈（调用者预分配）才是主要执行栈。
+     */
+    th = thread_create(2048, prio);
+    if (!th)
+        return -ENOMEM;
+
+    task_attach_thread(tk, th);
+
+    thread_user_ef_set(th, entry_pc, ram_base,
+                       (void *)((umword_t)stack + stack_size), 0, NULL);
+
+    /*
+     * 覆写 R0 为入口参数。entry_frame_t 由 thread_user_ef_set
+     * 构建在用户栈上，存放在 th->sp.user_sp 中。
+     */
+    ef = th->sp.user_sp;
+    ef->ef_hard.rg0[0] = (umword_t)arg;
+
+    /* spawn 线程不拥有用户 RAM（task 级资源） */
+    th->usp_bottom = NULL;
+    th->usp_size   = 0;
+
+    thread_run(th);
+
+    return (long)th->tid;
+}
+
+/**
+ * @brief 退出当前线程
+ *
+ * 若当前线程为主线程（usp_bottom != NULL），将 task 中所有其他线程
+ * 标记为 DYING 并送入僵尸队列，确保 task 关闭时无残留线程。
+ * 调用 thread_exit_arch() 进入僵尸队列，永不返回。
+ */
+static long sys_thread_exit(entry_frame_t *entry)
+{
+    thread_t *cur = thread_get_current();
+    task_t *tk = cur->tk;
+
+    (void)entry;
+
+    /*
+     * 主线程退出 → task 关闭：将所有其他线程强制送入僵尸队列。
+     * 在退出系统调用的最后一刻执行，确保 task 被彻底清理。
+     * idle 线程回收僵尸时统一释放资源。
+     */
+    if (cur->usp_bottom != NULL && tk)
+    {
+        thread_t *other;
+        mword_t status = cpulock_lock();
+
+        slist_foreach(other, &tk->thread_list, kobj.task_node)
+        {
+            if (other == cur)
+                continue;
+
+            if (thread_get_status(other) & THREAD_IDLE)
+                continue;
+
+            /*
+             * 若在就绪队列中，先移除。
+             * scheduler_del 内部 assert(SUSPEND)，先设状态再调用。
+             */
+            if (thread_get_status(other) & THREAD_READY)
+            {
+                thread_set_state(other, THREAD_SUSPEND);
+                thread_add_state(other, THREAD_DYING);
+                scheduler_del(&other->sche);
+            }
+            else
+            {
+                /* 阻塞中：标记 DYING，从等待队列移除 */
+                thread_set_state(other, THREAD_SUSPEND);
+                thread_add_state(other, THREAD_DYING);
+                slist_del(&other->wait_node);
+                slist_init(&other->wait_node);
+                other->blocking_wq = NULL;
+                timer_stop(&other->sleep_timer);
+            }
+
+            /* 送入僵尸队列，idle 线程统一回收 */
+            sched_defer_cleanup(other);
+        }
+
+        cpulock_set(status);
+    }
+
+    thread_exit_arch();
+
+    /* never reaches here */
+    __builtin_unreachable();
+}
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -395,12 +553,12 @@ syscall_t *syscall_table[] = {
     sys_rmdir,    // 11 SYSCALL_RMDIR
     sys_unlink,   // 12 SYSCALL_UNLINK
     sys_rename,   // 13 SYSCALL_RENAME
-    NULL,         // 14
+    sys_sleep_ms, // 14 SYSCALL_SLEEP_MS
     NULL,         // 15
     NULL,         // 16
     NULL,              // 17 SYSCALL_MKFIFO
-    NULL,              // 18 SYSCALL_THREAD_CREATE
-    NULL,              // 19 SYSCALL_THREAD_EXIT
+    sys_thread_create, // 18 SYSCALL_THREAD_CREATE
+    sys_thread_exit,   // 19 SYSCALL_THREAD_EXIT
     sys_mutex_create,  // 20 SYSCALL_MUTEX_CREATE
     sys_mutex_lock,    // 21 SYSCALL_MUTEX_LOCK
     sys_mutex_trylock, // 22 SYSCALL_MUTEX_TRYLOCK

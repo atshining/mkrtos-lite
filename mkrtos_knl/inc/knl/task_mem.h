@@ -45,6 +45,12 @@ typedef struct task_mem
 {
     region_info_t pt_regions[CONFIG_REGION_NUM];                                    //!< mpu内存保护块
     umword_t pt_regions_bit_map[ROUND_UP(CONFIG_REGION_NUM, sizeof(umword_t) * 8)]; //!< 位图，表示pt_regions的使用情况
+
+    /* 用户态 RAM（由 mpu_mem_alloc 分配，task 级资源） */
+    void *usp_ram;                                //!< 用户态 RAM 基址
+    size_t usp_ram_size;                          //!< 用户态 RAM 大小
+    region_info_t usp_ram_regions[3];             //!< RAM 的 MPU region（MPU_COVER_MAX_REGIONS=3）
+    uint8_t usp_ram_region_count;                 //!< RAM 占用的 region 数量
                                                                                     // mln_rbtree_t alloc_tree;                                         //!< 分配了那些内存
 #if IS_ENABLED(MPU_PAGE_FAULT_SUPPORT)
     region_info_t *mem_pages_pt_regions[MPU_PAGE_FAULT_REGIONS_NUM]; //!< 用多少个regions模拟缺页

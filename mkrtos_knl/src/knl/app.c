@@ -291,6 +291,10 @@ int app_lunch(const char *name, int argc, char *argv[])
 
     th->usp_bottom = ram;
     th->usp_size   = app->i.ram_size;
+    tk->mem.usp_ram    = ram;
+    tk->mem.usp_ram_size = app->i.ram_size;
+    memcpy(tk->mem.usp_ram_regions, ram_regions, sizeof(ram_regions));
+    tk->mem.usp_ram_region_count = ram_count;
 
     printk("Launched app: %s text=0x%lx ram=0x%lx\n",
            name, (void *)text_addr, ram);

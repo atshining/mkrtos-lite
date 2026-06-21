@@ -41,6 +41,12 @@ static void idle(void *arg)
     while (1)
     {
         sched_reap_zombies();
+        /*
+         * TODO: task_reap_dead() 在 task_sync_cleanup → mutex_destroy
+         * → thread_schedule() 路径中触发 scheduler.c:170 断言。
+         * 待调查 mutex_destroy 内部调度器交互问题后启用。
+         */
+        /* task_reap_dead(); */
 
         /*
          * WFI 安全条件：

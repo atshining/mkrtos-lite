@@ -68,6 +68,8 @@ typedef struct thread thread_t;
 void thread_sche_arch(void);
 void thread_sche_arch_direct(void);
 void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0);
+void thread_exit_arch(void);
+void sched_defer_cleanup(thread_t *dying);
 
 /**
  * @brief 设置用户态线程的初始上下文

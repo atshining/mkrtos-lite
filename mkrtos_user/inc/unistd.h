@@ -164,3 +164,16 @@ static inline int rename(const char *oldpath, const char *newpath)
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
+
+/**
+ * @brief 挂起当前线程指定毫秒数
+ *
+ * 让出 CPU，使 idle 线程有机会回收僵尸资源。
+ * 基于 schedule_timeout，1 tick = 1ms。
+ *
+ * @param ms 挂起毫秒数，0 = 仅 yield
+ */
+static inline void sleep_ms(unsigned int ms)
+{
+    __syscall(SYS_sleep_ms, (long)ms, 0, 0);
+}

@@ -63,6 +63,7 @@ typedef struct thread
     int original_prio;              //!< 优先级继承前的原始优先级
     struct wait_queue *blocking_wq; //!< 当前阻塞的等待队列 (NULL = 未阻塞)
     timer_t sleep_timer;            //!< 用于 schedule_timeout 的高精度定时器
+    int tid;                        //!< 全局唯一线程ID
     umword_t magic;                 //!< maigc
 } thread_t;
 

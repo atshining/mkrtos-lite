@@ -4,6 +4,8 @@
  */
 
 #include "test_fw.h"
+#include <thread.h>
+#include <unistd.h>
 
 /* ================================================================
  * 外部测试套件声明
@@ -13,6 +15,7 @@ extern const test_suite_t g_suite_regs;
 extern const test_suite_t g_suite_fs;
 extern const test_suite_t g_suite_device;
 extern const test_suite_t g_suite_boundary;
+extern const test_suite_t g_suite_thread;
 extern const test_suite_t g_suite_sync;
 
 /* ================================================================
@@ -29,14 +32,30 @@ int main(int argc, char *argv[])
     printf("========================================\n\n");
 
     run_test_suite(&g_suite_regs);
+    sleep_ms(50);
+
     run_test_suite(&g_suite_fs);
+    sleep_ms(50);
+
     run_test_suite(&g_suite_device);
+    sleep_ms(50);
+
     run_test_suite(&g_suite_boundary);
+    sleep_ms(50);
+
+    run_test_suite(&g_suite_thread);
+    sleep_ms(100); /* 线程测试后多给些时间回收僵尸 */
+
     run_test_suite(&g_suite_sync);
 
     printf("All tests done.\n");
 
-    while (1)
-        ;
+    /* 让出 CPU 确保所有 zombie 被回收 */
+    sleep_ms(200);
+
+    /* 主线程退出 → task 销毁 → usp_ram / task_t / MPU 等全部资源释放 */
+    thread_exit();
+
+    /* never reaches here */
     return 0;
 }

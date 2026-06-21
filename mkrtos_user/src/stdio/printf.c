@@ -20,7 +20,7 @@
 
 #define XF_CRLF       1   /* \n -> \r\n */
 #define SZB_OUTPUT    32   /* 数字转换缓冲区大小 */
-#define PRINTF_BUF_SIZE 64  /* printf 输出缓冲区 */
+#define PRINTF_BUF_SIZE 128  /* printf 输出缓冲区 */
 
 /* ================================================================
  * 多线程安全预留接口

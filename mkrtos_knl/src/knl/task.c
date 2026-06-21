@@ -13,8 +13,60 @@
 #endif
 #include <mutex.h>
 #include <semaphore.h>
+#include <mpu_mem.h>
 
 static pid_m_t pid_manager;
+
+/* ================================================================
+ * 已死亡 task 列表 — 由 idle 线程统一回收
+ *
+ * 当 task 的最后一个线程退出时，task 被加入此列表。
+ * idle 线程在安全上下文中调用 kobject_list_remove 触发
+ * task_release，避免在 thread_release 中直接销毁 task
+ * 导致的调度器状态问题。
+ * ================================================================ */
+
+static slist_head_t dead_task_list = SLIST_HEAD_INIT(dead_task_list);
+
+/**
+ * @brief 标记 task 为已死亡，加入待回收列表
+ *
+ * 由 thread_release 在 task 的最后一个线程退出时调用。
+ * 仅将 task 加入列表，实际销毁由 idle 线程完成。
+ */
+void task_mark_dead(task_t *task)
+{
+    mword_t status = cpulock_lock();
+    slist_add_append(&dead_task_list, &task->dead_node);
+    cpulock_set(status);
+}
+
+/**
+ * @brief 回收所有已死亡 task（由 idle 线程调用）
+ *
+ * 对 dead_task_list 中的每个 task 调用 kobject_list_remove，
+ * 触发 task_release → 释放 sync objects / fdtable / MPU / pid / task_t。
+ */
+void task_reap_dead(void)
+{
+    slist_head_t *pos;
+
+    for (;;)
+    {
+        mword_t s = cpulock_lock();
+        if (slist_is_empty(&dead_task_list))
+        {
+            cpulock_set(s);
+            break;
+        }
+        pos = slist_first(&dead_task_list);
+        slist_del(pos);
+        cpulock_set(s);
+
+        task_t *task = container_of(pos, task_t, dead_node);
+        kobject_list_remove(&task->kobj);
+    }
+}
 
 void pid_m_init(pid_m_t *pid_m)
 {
@@ -74,8 +126,21 @@ static void task_release(kobject_t *kobj)
 #endif
 
     /*
-     * 释放所有 MPU region slots（含 text 保护和 RAM 保护）。
-     * 注意：受保护的 RAM 本身由 thread_release 通过 kmem_free_align 释放。
+     * 释放用户态 RAM（由 app_lunch 通过 mpu_mem_alloc 分配）。
+     * mpu_mem_free 内部同时释放 MPU region slots 和堆内存。
+     * 在所有线程退出、task_release 被调用时统一释放。
+     */
+    if (task->mem.usp_ram)
+    {
+        mpu_mem_free(task, task->mem.usp_ram,
+                     task->mem.usp_ram_regions, task->mem.usp_ram_region_count);
+        task->mem.usp_ram = NULL;
+        task->mem.usp_ram_size = 0;
+        task->mem.usp_ram_region_count = 0;
+    }
+
+    /*
+     * 释放剩余 MPU region slots（text 保护等，RAM 的已由 mpu_mem_free 释放）。
      */
     task_mem_deinit(&task->mem);
 
@@ -89,6 +154,7 @@ static void task_init_inner(task_t *task)
 {
     kobject_init(&task->kobj, TASK_KOBJ_TYPE);
     slist_init(&task->thread_list);
+    slist_init(&task->dead_node);
     memset(task->sync_table, 0, sizeof(task->sync_table));
     memset(task->sync_bitmap, 0, sizeof(task->sync_bitmap));
     task_mem_init(&task->mem);

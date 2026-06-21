@@ -49,6 +49,9 @@
 #define SYS_sem_get_count SYSCALL_SEM_GET_COUNT
 #define SYS_mutex_lock_ns SYSCALL_MUTEX_LOCK_NS
 #define SYS_sem_wait_ns   SYSCALL_SEM_WAIT_NS
+#define SYS_sleep_ms      SYSCALL_SLEEP_MS
+#define SYS_thread_create SYSCALL_THREAD_CREATE
+#define SYS_thread_exit   SYSCALL_THREAD_EXIT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)
@@ -69,6 +72,30 @@ static inline long __syscall(long nr, long a1, long a2, long a3)
         : "+r"(_r0)          /* r0 既是输入也是返回值 */
         : "r"(_r1), "r"(_r2), "r"(_nr)
         : "memory", "r3"     /* 内核可能修改内存和 r3 */
+    );
+
+    return _r0;
+}
+
+/**
+ * @brief 4 参数系统调用原语 (额外传递 r3)
+ *
+ * 与 __syscall 相同，但支持通过 r3 传递第 4 个参数。
+ * 当前仅 thread_create 使用。
+ */
+static inline long __syscall4(long nr, long a1, long a2, long a3, long a4)
+{
+    register long _nr asm("r5") = nr;
+    register long _r0 asm("r0") = a1;
+    register long _r1 asm("r1") = a2;
+    register long _r2 asm("r2") = a3;
+    register long _r3 asm("r3") = a4;
+
+    asm volatile(
+        "svc #128\n"
+        : "+r"(_r0)
+        : "r"(_r1), "r"(_r2), "r"(_r3), "r"(_nr)
+        : "memory"
     );
 
     return _r0;

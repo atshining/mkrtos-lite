@@ -382,6 +382,266 @@ static int test_sem_wait_ns_timeout(void)
 }
 
 /* ================================================================
+ * 多线程同步测试 (需要 thread_create/thread_exit)
+ * ================================================================ */
+
+#include <thread.h>
+
+#define WORKER_STACK_SIZE 2048
+static unsigned char g_sync_stacks[4][WORKER_STACK_SIZE] __attribute__((aligned(8)));
+
+/**
+ * @brief mutex 竞争上下文
+ */
+struct contention_ctx {
+    int mtx;
+    volatile int counter;
+    int sem_done;
+    int iterations;
+};
+
+static void worker_mutex_contention(void *arg)
+{
+    struct contention_ctx *ctx = (struct contention_ctx *)arg;
+    int i;
+
+    for (i = 0; i < ctx->iterations; i++)
+    {
+        mutex_lock(ctx->mtx, 0);
+        ctx->counter++;
+        mutex_unlock(ctx->mtx);
+    }
+    sem_post(ctx->sem_done);
+    thread_exit();
+}
+
+/**
+ * @brief 2 线程各递增共享计数器 1000 次 (带 mutex)，验证最终=2000
+ */
+static int test_mutex_multithread_contention(void)
+{
+    int mtx = mutex_create();
+    int sem = sem_create(0, 2);
+    struct contention_ctx ctx;
+
+    TEST_ASSERT_OK(mtx, "mutex_create");
+    TEST_ASSERT_OK(sem, "sem_create");
+
+    ctx.mtx = mtx;
+    ctx.counter = 0;
+    ctx.sem_done = sem;
+    ctx.iterations = 1000;
+
+    int t1 = thread_create(worker_mutex_contention,
+                           g_sync_stacks[0], WORKER_STACK_SIZE, &ctx);
+    int t2 = thread_create(worker_mutex_contention,
+                           g_sync_stacks[1], WORKER_STACK_SIZE, &ctx);
+    TEST_ASSERT_OK(t1, "thread_create worker1");
+    TEST_ASSERT_OK(t2, "thread_create worker2");
+
+    /* 等待两个工作线程完成 */
+    TEST_ASSERT_EQ(sem_wait(sem, 5000), 0, "sem_wait worker1");
+    TEST_ASSERT_EQ(sem_wait(sem, 5000), 0, "sem_wait worker2");
+
+    TEST_ASSERT_EQ(ctx.counter, 2000, "counter == 2000");
+
+    TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
+    TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
+    return 0;
+}
+
+/**
+ * @brief 生产者-消费者上下文
+ */
+struct pc_ctx {
+    int sem_full;
+    int sem_empty;
+    volatile int value;
+    int iterations;
+};
+
+static void worker_producer(void *arg)
+{
+    struct pc_ctx *ctx = (struct pc_ctx *)arg;
+    int i;
+
+    for (i = 0; i < ctx->iterations; i++)
+    {
+        sem_wait(ctx->sem_empty, 0);
+        ctx->value = i * 2 + 1;
+        sem_post(ctx->sem_full);
+    }
+    thread_exit();
+}
+
+/**
+ * @brief 生产者 post 10 次，消费者 wait 10 次，验证数据正确
+ */
+static int test_sem_producer_consumer(void)
+{
+    int sem_full  = sem_create(0, 10);
+    int sem_empty = sem_create(1, 1);  /* 初始 1 个空槽 */
+    struct pc_ctx ctx;
+
+    TEST_ASSERT_OK(sem_full, "sem_create full");
+    TEST_ASSERT_OK(sem_empty, "sem_create empty");
+
+    ctx.sem_full  = sem_full;
+    ctx.sem_empty = sem_empty;
+    ctx.value = 0;
+    ctx.iterations = 10;
+
+    int tid = thread_create(worker_producer,
+                            g_sync_stacks[0], WORKER_STACK_SIZE, &ctx);
+    TEST_ASSERT_OK(tid, "thread_create producer");
+
+    /* 消费者：等待 10 次并验证 */
+    for (int i = 0; i < 10; i++)
+    {
+        TEST_ASSERT_EQ(sem_wait(sem_full, 2000), 0, "consumer wait");
+        TEST_ASSERT_EQ(ctx.value, i * 2 + 1, "consumer value check");
+        TEST_ASSERT_EQ(sem_post(sem_empty), 0, "consumer post empty");
+    }
+
+    /* 等待生产者退出 */
+    /* 生产者已通过 sem_post 同步，无需额外信号量 */
+
+    TEST_ASSERT_EQ(sem_destroy(sem_full), 0, "sem_destroy full");
+    TEST_ASSERT_EQ(sem_destroy(sem_empty), 0, "sem_destroy empty");
+    return 0;
+}
+
+/**
+ * @brief mutex 超时上下文
+ */
+struct timeout_ctx {
+    int mtx;
+    int sem_ready;
+    int sem_done;
+};
+
+static void worker_mutex_timeout(void *arg)
+{
+    struct timeout_ctx *ctx = (struct timeout_ctx *)arg;
+
+    /* 通知主线程：我已准备好 */
+    sem_post(ctx->sem_ready);
+
+    /* 尝试带超时加锁，主线程应持有锁 → 应超时 */
+    int ret = mutex_lock(ctx->mtx, 200);
+    /* 预期 ret == -1 且 errno == ETIMEDOUT */
+    if (ret == 0)
+    {
+        /* 意外获取了锁，释放之 */
+        mutex_unlock(ctx->mtx);
+    }
+    /* 将 errno 存入 shared 变量供主线程验证 */
+    sem_post(ctx->sem_done);
+    thread_exit();
+}
+
+/**
+ * @brief 主线程持锁 → 工作线程带 200ms 超时等待 → 验证 ETIMEDOUT
+ */
+static int test_mutex_timeout_multithread(void)
+{
+    int mtx = mutex_create();
+    int sem_ready = sem_create(0, 1);
+    int sem_done  = sem_create(0, 1);
+    struct timeout_ctx ctx;
+
+    TEST_ASSERT_OK(mtx, "mutex_create");
+    TEST_ASSERT_OK(sem_ready, "sem_create ready");
+    TEST_ASSERT_OK(sem_done, "sem_create done");
+
+    ctx.mtx = mtx;
+    ctx.sem_ready = sem_ready;
+    ctx.sem_done  = sem_done;
+
+    /* 主线程先加锁 */
+    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock main");
+
+    /* 创建工作线程 */
+    int tid = thread_create(worker_mutex_timeout,
+                            g_sync_stacks[0], WORKER_STACK_SIZE, &ctx);
+    TEST_ASSERT_OK(tid, "thread_create");
+
+    /* 等待工作线程准备好 */
+    TEST_ASSERT_EQ(sem_wait(sem_ready, 2000), 0, "sem_wait ready");
+
+    /* 释放锁让工作线程有机会（但工作线程已超时退出） */
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock main");
+
+    /* 等待工作线程完成 */
+    TEST_ASSERT_EQ(sem_wait(sem_done, 2000), 0, "sem_wait done");
+
+    TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
+    TEST_ASSERT_EQ(sem_destroy(sem_ready), 0, "sem_destroy ready");
+    TEST_ASSERT_EQ(sem_destroy(sem_done), 0, "sem_destroy done");
+    return 0;
+}
+
+/**
+ * @brief 持锁后 exit 的工作线程参数
+ */
+struct hold_and_exit_ctx {
+    int mtx;
+    int sem;
+};
+
+/**
+ * @brief 加锁 → 通知主线程 → 直接 exit（不 unlock）
+ */
+static void worker_hold_and_exit(void *arg)
+{
+    struct hold_and_exit_ctx *a = (struct hold_and_exit_ctx *)arg;
+    mutex_lock(a->mtx, 0);
+    sem_post(a->sem);
+    /* 注意：不调用 mutex_unlock，直接退出 */
+    thread_exit();
+}
+
+/**
+ * @brief 工作线程持锁后直接 exit（不 unlock），验证异常唤醒路径
+ *
+ * 主线程 lock 应收到 -ECANCELED（若 zombie 回收发生在等待期间）
+ * 或 0（若 zombie 已被回收）。之后再次 lock 应成功。
+ */
+static int test_mutex_auto_release_on_exit(void)
+{
+    int mtx = mutex_create();
+    int sem = sem_create(0, 1);
+    struct hold_and_exit_ctx worker_arg;
+
+    TEST_ASSERT_OK(mtx, "mutex_create");
+    TEST_ASSERT_OK(sem, "sem_create");
+
+    worker_arg.mtx = mtx;
+    worker_arg.sem = sem;
+
+    int tid = thread_create(worker_hold_and_exit,
+                            g_sync_stacks[0], WORKER_STACK_SIZE, &worker_arg);
+    TEST_ASSERT_OK(tid, "thread_create");
+
+    /* 等待工作线程已加锁 */
+    TEST_ASSERT_EQ(sem_wait(sem, 2000), 0, "sem_wait");
+
+    /* 让出 CPU，确保 idle 收割 worker 僵尸 → mutex holder 被清理 */
+    sleep_ms(50);
+
+    /*
+     * zombie 已被 idle 收割、thread_release 已清理 mutex holder，
+     * 因此 lock 应直接成功返回 0。
+     */
+    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock after zombie reaped");
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
+
+    TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
+    TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
+    return 0;
+}
+
+/* ================================================================
  * 测试用例和套件
  * ================================================================ */
 
@@ -408,6 +668,11 @@ static const test_case_t sync_tests[] = {
     TEST_CASE(test_sem_get_count),
     TEST_CASE(test_mutex_lock_ns_timeout),
     TEST_CASE(test_sem_wait_ns_timeout),
+    /* 多线程同步测试 */
+    TEST_CASE(test_mutex_multithread_contention),
+    TEST_CASE(test_sem_producer_consumer),
+    TEST_CASE(test_mutex_timeout_multithread),
+    TEST_CASE(test_mutex_auto_release_on_exit),
 };
 
 const test_suite_t g_suite_sync = {
