@@ -158,20 +158,25 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         return -EINVAL;
     }
 
-    /* file->pos 状态机:
-     *   0 (NULL)           → 返回 "."，推进到第一个 chardev
-     *   chardev 指针       → 返回 chardev 名，推进到下一个
-     *   (off_t)(-2)        → chardev 遍历完，切换到第一个 blkdev
-     *   index (0,1,2,...)  → blkdev 遍历中（索引方式重扫）
-     *   (off_t)(-1)        → 全部遍历结束，返回 -ENOENT
-     */
+    /* file->pos 状态机 (off_t 为无符号类型，使用负值编码状态):
+     *   0 (NULL)             → 返回 "."，推进到第一个 chardev
+     *   chardev 指针          → 返回 chardev 名，推进到下一个
+     *   (off_t)(-2)           → chardev 遍历完，切换到 blkdev 索引 0
+     *   (off_t)(-3), (-4)...  → blkdev 遍历中，索引 = -(int)pos - 2
+     *   (off_t)(-1)           → 全部遍历结束，返回 -ENOENT
+     *
+     * 设计要点: blkdev 索引用负值编码 (-3 起始)，避免与 chardev
+     * 指针 (>= 0x20000000) 及初始状态 (0) 冲突。
+     * 使用 intptr_t 做有符号比较来区分 chardev/blkdev 阶段。 */
     if (file->pos == (off_t)(-1))
     {
         return -ENOENT;
     }
 
-    /* 阶段 1：还在遍历 chardev */
-    if (file->pos != (off_t)(-2))
+    /* 阶段 1：chardev 遍历
+     * pos == 0 (初始) 或 pos 为有效 chardev 指针（>0x20000000），
+     * 有符号比较均 > -3。pos == -2 是 blkdev 入口标记，!= -2 已排除。 */
+    if (file->pos != (off_t)(-2) && (intptr_t)file->pos > (intptr_t)(-3))
     {
         chardev_t *cdev = (chardev_t *)(umword_t)file->pos;
 
@@ -198,7 +203,7 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
     }
 
     /* 阶段 2：遍历 blkdev（索引方式 + blkdev_foreach 安全遍历）
-     * pos > 0 时直接作为 blkdev 索引；pos == -2 时从索引 0 开始 */
+     * pos == -2 时索引从 0 开始；pos <= -3 时索引 = -(int)pos - 2 */
     {
         struct blkdev_idx_ctx ctx;
         int wanted;
@@ -206,7 +211,7 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         if (file->pos == (off_t)(-2))
             wanted = 0;
         else
-            wanted = (int)file->pos;
+            wanted = -(int)file->pos - 2;
 
         ctx.target = wanted;
         ctx.cur    = 0;
@@ -225,8 +230,8 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         dirent->type = VFS_NODE_BLKDEV;
         dirent->size = 0;
 
-        /* pos 存下一个索引（>0 的值），下次直接作为 wanted */
-        file->pos = (off_t)(wanted + 1);
+        /* 下一个索引编码为负值: -(wanted + 1) - 2 = -(wanted + 3) */
+        file->pos = (off_t)(-(wanted + 1) - 2);
         return 0;
     }
 }

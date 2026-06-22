@@ -43,11 +43,15 @@ static void vfs_system_init(void)
 #endif
 
     vfs_mount_ext("/", "ramfs", NULL, 0);
+
+    /* 挂载前先创建目录，确保 vfs_readdir 可见 */
+    vfs_mkdir("/dev");
     vfs_mount_ext("/dev", "devfs", NULL, 0);
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
 #if IS_ENABLED(CONFIG_DRV_RAMBLK)
     {
+        vfs_mkdir("/data");
         int ret = vfs_mount_ext("/data", "littlefs", "ram0", 0);
         if (ret < 0)
         {
@@ -70,6 +74,7 @@ static void vfs_system_init(void)
 #if IS_ENABLED(CONFIG_VFS_APPFS)
 #if 1
     {
+        vfs_mkdir("/app");
         int ret = vfs_mount_ext("/app", "appfs", "flash0_appfs", 0);
         if (ret < 0)
         {

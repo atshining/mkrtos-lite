@@ -131,6 +131,8 @@ void vfs_node_ref_dec(vfs_node_t *node)
  * 挂载/卸载
  * ================================================================ */
 
+static int path_split_parent(const char *path, char *parent, size_t parent_size, const char **name);
+
 int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
 {
     vfs_mount_t *mount, *exist;
@@ -190,6 +192,65 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
             kmem_free(mount);
             return init_ret;
         }
+    }
+
+    /* 非根挂载：检查目标目录在父文件系统中是否已存在。
+     * 若不存在则拒绝挂载 —— 由外部 (如 fs_init) 负责通过 vfs_mkdir 预创建。
+     * 注意: 此检查必须在加 vfs_mount_lock 之前 (vfs_lookup 内部会获取该锁)。 */
+    if (strcmp(path, "/") != 0)
+    {
+        char parent_path[VFS_MOUNT_PATH_MAX];
+        const char *name;
+        vfs_node_t *parent = NULL;
+        vfs_mount_t *pmnt = NULL;
+        vfs_node_t *target = NULL;
+        int check_ret;
+
+        check_ret = path_split_parent(path, parent_path, sizeof(parent_path), &name);
+        if (check_ret < 0)
+        {
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return check_ret;
+        }
+
+        check_ret = vfs_lookup(parent_path, &parent, &pmnt);
+        if (check_ret < 0)
+        {
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return check_ret;
+        }
+
+        /* 在父目录中查找目标 */
+        if (!parent->ops || !parent->ops->lookup)
+        {
+            vfs_node_ref_dec(parent);
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return -ENOSYS;
+        }
+
+        target = parent->ops->lookup(parent->fs_priv, parent, name);
+        if (!target)
+        {
+            vfs_node_ref_dec(parent);
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return -ENOENT;
+        }
+
+        if (target->type != VFS_NODE_DIR)
+        {
+            vfs_node_ref_dec(target);
+            vfs_node_ref_dec(parent);
+            vfs_node_ref_dec(mount->root);
+            kmem_free(mount);
+            return -ENOTDIR;
+        }
+
+        vfs_node_ref_dec(target);
+        vfs_node_ref_dec(parent);
     }
 
     mutex_lock(&vfs_mount_lock);
@@ -1017,6 +1078,13 @@ int vfs_rmdir(const char *path)
     {
         vfs_node_ref_dec(node);
         return -ENOTDIR;
+    }
+
+    /* 保护活跃挂载点：若 path 精确匹配某挂载点，禁止删除 */
+    if (mount && strcmp(mount->path, path) == 0)
+    {
+        vfs_node_ref_dec(node);
+        return -EBUSY;
     }
 
     vfs_node_ref_dec(node);
