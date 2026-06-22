@@ -106,8 +106,8 @@ void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
  * 总占用 0x48 bytes, user_sp 指向 entry_frame_t 中的 R4 (regs[0])。
  *
  * PendSV 恢复此线程时: LDM user_sp, {R4-R11} → PSP = user_sp + 0x20 →
- * 硬件弹栈 8 words → PSP = user_sp + 0x40 = user_sp_top - 0x08,
- * 即 argc 所在位置。_start_c_init 从 sp[0]/sp[1] 读取。
+ * 硬件弹栈 8 words → PSP = user_sp + 0x40 = user_sp_top,
+ * 即 argc/argv 所在位置 (sp[0]=argc, sp[1]=argv)。_start_c_init 从 sp[0]/sp[1] 读取。
  *
  * @param th           线程对象 (k_stack 必须已分配)
  * @param entry_pc     用户态入口地址 (_start_ flash 地址)
@@ -121,8 +121,8 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
 {
     /*
      * 栈布局 (高地址在上):
-     *   user_sp_top     → argv (char **)
-     *   user_sp_top - 4 → argc (int)
+     *   user_sp_top + 4 → argv (char **)
+     *   user_sp_top     → argc (int)
      *   user_sp_top - 8 → [xPSR] ┐
      *                     [PC]   │ entry_frame_hard_t (0x20)
      *                     [LR]   │ 硬件异常返回时弹栈
@@ -138,7 +138,7 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
      *   user_sp_top-0x48→ [R4]   ┘ ← th->sp.user_sp
      *
      * entry_frame_t 实际占用 0x40 bytes。
-     * entry_frame_t 之后紧接 argc (4 bytes) + argv (4 bytes)。
+     * entry_frame_t 之后 (ef + 1): offset 0x40 → argc, offset 0x44 → argv
      */
     entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top) - 1;
 
@@ -157,9 +157,18 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
     /* R9 = ram_base (regs[5] 对应 r9) */
     ef->regs[5] = ram_base;
 
-    /* argc / argv 放在 entry_frame_t 之后 (ef + 1 即 ef 之后 0x40 bytes) */
-    // *(int *)(ef + 1) = argc;
-    // *(char ***)((char *)(ef + 1) + 4) = argv;
+    /* argc / argv 放在 entry_frame_t 之后 (ef + 1 即 ef 之后 0x40 bytes)
+     * sp[0]=argc, sp[1]=argv[0], ..., sp[argc]=argv[argc-1], sp[argc+1]=NULL */
+    *(int *)(ef + 1) = argc;
+    {
+        char **sp_argv = (char **)((char *)(ef + 1) + sizeof(int));
+        if (argv)
+        {
+            for (int i = 0; i < argc; i++)
+                sp_argv[i] = argv[i];
+        }
+        sp_argv[argc] = NULL;
+    }
 
     /* 设置 sp_info_t */
     th->sp.user_sp  = ef;                           /* 指向 R4 */

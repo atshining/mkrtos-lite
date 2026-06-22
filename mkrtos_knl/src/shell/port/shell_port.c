@@ -790,7 +790,7 @@ static int cmd_exec(int argc, char *argv[])
         shellWriteString(s, "usage: exec <app_name>\r\n");
         return -1;
     }
-    return app_lunch(argv[1], 0, NULL);
+    return app_lunch(argv[1], argc - 1, argv + 1);
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  exec, cmd_exec, run app.);

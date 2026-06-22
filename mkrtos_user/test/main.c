@@ -26,6 +26,12 @@ int main(int argc, char *argv[])
 {
     (void)argc;
     (void)argv;
+    // 打印入参
+    printf("Test runner called with %d arguments\n", argc);
+    for (int i = 0; i < argc; i++)
+    {
+        printf("argv[%d] = %s\n", i, argv[i]);
+    }
 
     printf("========================================\n");
     printf("  MKRTOS User-Mode Syscall Test Runner\n");

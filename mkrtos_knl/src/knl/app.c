@@ -197,21 +197,22 @@ int app_lunch(const char *name, int argc, char *argv[])
     /* ================================================================
      * Step 6 -- 准备 argc/argv 到用户栈
      *
-     * 栈顶 = ram_base + (stack_offset - data_offset) + stack_size
+     * 栈布局 (从高地址, sp[0]=argc):
+     *   sp[0]     = argc  (int, 由 thread_user_ef_set 写入)
+     *   sp[1..argc] = argv[0..argc-1] (char* 数组, thread_user_ef_set 写入)
+     *   sp[argc+1]  = NULL
+     *   entry_frame  (0x40 bytes, thread_user_ef_set 写入)
+     *   args_area    参数字符串 (本函数拷贝)
      *
-     * 布局 (从高地址):
-     *   stack_top      → 栈顶
-     *   stack_top-0x08 → argc/argv (2 words, 由 thread_user_ef_set 写入)
-     *   stack_top-0x48 → entry_frame_t (0x40 bytes)
-     *   args_area      → argv 字符串 + argv[] 数组
-     *
-     * 注意: argc/argv 紧接在 entry_frame_t 之后, 由
-     * thread_user_ef_set 负责写入, 此处只需准备字符串区。
+     * thread_user_ef_set 负责写 entry_frame + argc + argv 指针数组。
+     * 此处准备参数字符串并收集指针 (通过 argv_user 传递给 thread_user_ef_set)。
      * ================================================================ */
     {
         size_t args_str_total = 0;
         size_t args_total;
-        size_t frame_total = sizeof(entry_frame_t) + 2 * sizeof(umword_t);
+        /* entry_frame(0x40) + argc(int) + argv[argc+1](char* 数组) */
+        size_t frame_total = sizeof(entry_frame_t) + sizeof(int)
+                             + (size_t)(argc + 1) * sizeof(char *);
         char *args_area, *str_ptr;
         int a;
 
@@ -219,8 +220,8 @@ int app_lunch(const char *name, int argc, char *argv[])
         for (a = 0; a < argc; a++)
             args_str_total += strlen(argv[a]) + 1;
 
-        /* argv[] 数组 + 字符串 (分别对齐) */
-        args_total = ROUND_UP(args_str_total, 4) + (argc + 1) * sizeof(char *);
+        /* 字符串 (4 字节对齐) + argv 指针数组 (临时存储于 args_area) */
+        args_total = ALIGN(args_str_total, 4) + (size_t)(argc + 1) * sizeof(char *);
 
         /* 校验栈空间 */
         if (args_total + frame_total > app->i.stack_size)
@@ -232,28 +233,37 @@ int app_lunch(const char *name, int argc, char *argv[])
 
         stack_top = ram_base + (app->i.stack_offset - app->i.data_offset) + app->i.stack_size;
 
-        // /* 在 entry_frame 下方分配 args 区域 */
-        // args_area = (char *)stack_top - frame_total - args_total;
-        // str_ptr   = args_area;
-        // argv_user = (char **)(args_area + ROUND_UP(args_str_total, 4));
+        /* 将 args 放在栈最高处 (紧贴 stack_top)，entry_frame 在其下方。
+         * 这样栈向下增长时远离 args 数据，避免运行时栈覆盖参数。 */
+        args_area = (char *)stack_top - args_total;
+        str_ptr   = args_area;
+        argv_user = (char **)(args_area + ALIGN(args_str_total, 4));
 
-        // /* 拷贝字符串并填充 argv[] */
-        // for (a = 0; a < argc; a++)
-        // {
-        //     size_t len = strlen(argv[a]) + 1;
-        //     memcpy(str_ptr, argv[a], len);
-        //     argv_user[a] = str_ptr;
-        //     str_ptr += ROUND_UP(len, 4);
-        // }
-        // argv_user[argc] = NULL; /* POSIX 约定: argv 以 NULL 结尾 */
+        /* 拷贝字符串并填充 argv_user[] (临时数组, 供 thread_user_ef_set 读取) */
+        for (a = 0; a < argc; a++)
+        {
+            size_t len = strlen(argv[a]) + 1;
+            memcpy(str_ptr, argv[a], len);
+            argv_user[a] = str_ptr;
+            str_ptr += ALIGN(len, 4);
+        }
+        argv_user[argc] = NULL;
 
-        // /* user_sp_top 指向栈真正顶端 (entry_frame 之上) */
-        // user_sp_top = (umword_t)args_area;
-        user_sp_top = (umword_t)stack_top;
+        /*
+         * user_sp_top = entry_frame 上方 argc/argv 区域。
+         * args 在 user_sp_top 上方，栈向下增长不会覆盖参数。
+         *   stack_top
+         *   args_area     → 参数字符串 + argv 指针数组
+         *   user_sp_top   → argc + argv[] (sp[0]=argc, sp[1..]=argv)
+         *   entry_frame   → 0x40 bytes
+         *   free stack    → (向下增长)
+         */
+        user_sp_top = (umword_t)args_area - sizeof(int)
+                      - (umword_t)(argc + 1) * sizeof(char *);
     }
 
     /* ================================================================
-     * Step 7 -- 创建主线程并设置用户态初始上下文
+	     * Step 7 -- 创建主线程并设置用户态初始上下文
      * ================================================================ */
     th = thread_create(THREAD_KNL_STACK_SIZE, APP_DEFAULT_PRIO);
     if (!th)

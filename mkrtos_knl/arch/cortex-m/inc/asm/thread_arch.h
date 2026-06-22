@@ -79,8 +79,8 @@ void sched_defer_cleanup(thread_t *dying);
  * ctrl_reg = 0xFFFFFFFD（非特权 PSP），PC 直接指向入口（不经过 trampoline）。
  *
  * 栈布局（从高地址到低地址）:
- *   user_sp_top        → argv (char **)
- *   user_sp_top - 4    → argc (int)
+ *   user_sp_top + 4    → argv (char **)
+ *   user_sp_top        → argc (int)
  *   user_sp_top - 8    → xPSR (硬件帧开始, 0x20 bytes)
  *   ...                → PC, LR, R12, R3-R0
  *   user_sp_top - 0x28 → R11-R4 (手动保存区开始, 0x20 bytes, R9=ram_base)
