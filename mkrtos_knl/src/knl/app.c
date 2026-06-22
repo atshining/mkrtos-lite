@@ -27,9 +27,10 @@
 #include <kmem.h>
 #include <cpulock.h>
 
-#define APP_MAGIC     "MKRTOS."
+#define APP_MAGIC "MKRTOS."
 #define APP_TEXT_MAX_REGIONS 2
-#define APP_DEFAULT_PRIO     3
+#define APP_RAM_MAX_REGIONS 2
+#define APP_DEFAULT_PRIO 3
 
 /**
  * @brief 通过地址获得app的信息
@@ -151,7 +152,7 @@ int app_lunch(const char *name, int argc, char *argv[])
      * 设置 REGION_RWX 供用户态读写执行。
      * ================================================================ */
     ram = mpu_mem_alloc(tk, app->i.ram_size, REGION_RWX,
-                        ram_regions, &ram_count, MPU_COVER_MAX_REGIONS);
+                        ram_regions, &ram_count, APP_RAM_MAX_REGIONS);
     if (!ram)
     {
         printk("app %s: RAM alloc failed (size=%lu)\n",
@@ -219,8 +220,7 @@ int app_lunch(const char *name, int argc, char *argv[])
             args_str_total += strlen(argv[a]) + 1;
 
         /* argv[] 数组 + 字符串 (分别对齐) */
-        args_total = ROUND_UP(args_str_total, 4)
-                     + (argc + 1) * sizeof(char *);
+        args_total = ROUND_UP(args_str_total, 4) + (argc + 1) * sizeof(char *);
 
         /* 校验栈空间 */
         if (args_total + frame_total > app->i.stack_size)
@@ -230,9 +230,7 @@ int app_lunch(const char *name, int argc, char *argv[])
             goto fail_ram;
         }
 
-        stack_top = ram_base
-                    + (app->i.stack_offset - app->i.data_offset)
-                    + app->i.stack_size;
+        stack_top = ram_base + (app->i.stack_offset - app->i.data_offset) + app->i.stack_size;
 
         // /* 在 entry_frame 下方分配 args 区域 */
         // args_area = (char *)stack_top - frame_total - args_total;
@@ -269,9 +267,9 @@ int app_lunch(const char *name, int argc, char *argv[])
 
     /* 为用户任务预打开标准输入/输出/错误 */
     {
-        int fd0 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 0 = stdin  */
-        int fd1 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 1 = stdout */
-        int fd2 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR);  /* fd 2 = stderr */
+        int fd0 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 0 = stdin  */
+        int fd1 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 1 = stdout */
+        int fd2 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 2 = stderr */
 
         if (fd0 < 0 || fd1 < 0 || fd2 < 0)
         {
@@ -290,10 +288,11 @@ int app_lunch(const char *name, int argc, char *argv[])
                        (void *)user_sp_top, argc, argv_user);
 
     th->usp_bottom = ram;
-    th->usp_size   = app->i.ram_size;
-    tk->mem.usp_ram    = ram;
+    th->usp_size = app->i.ram_size;
+    tk->mem.usp_ram = ram;
     tk->mem.usp_ram_size = app->i.ram_size;
-    memcpy(tk->mem.usp_ram_regions, ram_regions, sizeof(ram_regions));
+    memcpy(tk->mem.usp_ram_regions, ram_regions,
+           (size_t)ram_count * sizeof(region_info_t));
     tk->mem.usp_ram_region_count = ram_count;
 
     printk("Launched app: %s text=0x%lx ram=0x%lx\n",

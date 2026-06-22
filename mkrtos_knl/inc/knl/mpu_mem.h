@@ -32,8 +32,14 @@ typedef struct mpu_cover_region
     uint8_t srd;    /* sub-region disable bits（0 = 全部子区域启用） */
 } mpu_cover_region_t;
 
-/** 理论最多 3 个 region 覆盖任意范围 */
-#define MPU_COVER_MAX_REGIONS 3
+/**
+ * 单次分解可使用的最大 region 数。
+ *
+ * 理论上任意地址范围最多 3 个 region 即可完整覆盖，但更多 region
+ * 可能进一步降低 waste。此处取硬件 region 总数作为上限，允许调用者
+ * 用更多的 region 换取更低的内存浪费。
+ */
+#define MPU_COVER_MAX_REGIONS CONFIG_REGION_NUM
 
 /** 完整 MPU 覆盖方案 */
 typedef struct mpu_cover

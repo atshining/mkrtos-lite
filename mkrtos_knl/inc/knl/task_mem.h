@@ -49,7 +49,7 @@ typedef struct task_mem
     /* 用户态 RAM（由 mpu_mem_alloc 分配，task 级资源） */
     void *usp_ram;                                //!< 用户态 RAM 基址
     size_t usp_ram_size;                          //!< 用户态 RAM 大小
-    region_info_t usp_ram_regions[3];             //!< RAM 的 MPU region（MPU_COVER_MAX_REGIONS=3）
+    region_info_t usp_ram_regions[CONFIG_REGION_NUM]; //!< RAM 的 MPU region（最多占用全部硬件 slot）
     uint8_t usp_ram_region_count;                 //!< RAM 占用的 region 数量
                                                                                     // mln_rbtree_t alloc_tree;                                         //!< 分配了那些内存
 #if IS_ENABLED(MPU_PAGE_FAULT_SUPPORT)
