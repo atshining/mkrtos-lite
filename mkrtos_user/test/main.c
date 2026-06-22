@@ -48,41 +48,41 @@ int main(int argc, char *argv[])
     printf("========================================\n\n");
 
     run_test_suite(&g_suite_regs, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_fs, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_device, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_boundary, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_thread, &total);
-    sleep_ms(100);
+    usleep(100000);
 
     run_test_suite(&g_suite_sync, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     /* libc 函数测试 */
     run_test_suite(&g_suite_libc_string, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_libc_ctype, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_libc_stdlib, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_libc_malloc, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_libc_stdio, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     run_test_suite(&g_suite_libc_math, &total);
-    sleep_ms(50);
+    usleep(50000);
 
     /* 测试总结 */
     printf("========================================\n");
@@ -99,7 +99,7 @@ int main(int argc, char *argv[])
     printf("========================================\n\n");
 
     /* 让出 CPU 确保所有 zombie 被回收 */
-    sleep_ms(200);
+    usleep(200000);
 
     /* 主线程退出 → task 销毁 → usp_ram / task_t / MPU 等全部资源释放 */
     thread_exit();

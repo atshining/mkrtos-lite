@@ -42,7 +42,11 @@ static inline void wait_queue_init(wait_queue_t *wq)
 }
 
 /**
- * @brief 阻塞当前线程，最多 @p ticks 个系统 tick
+ * @brief [废弃] 阻塞当前线程，最多 @p ticks 个系统 tick
+ *
+ * @deprecated 新代码请直接使用 schedule_timeout_ns()。
+ *             此函数仅作为 tick → ns 转换兼容层保留，
+ *             供尚未迁移的内部调用方（workqueue 等）使用。
  *
  * @param ticks 等待的 tick 数。0 = 不等待，WAIT_FOREVER = 永久等待
  * @return >0  被外部事件提前唤醒（值无意义）

@@ -165,15 +165,85 @@ static inline int rename(const char *oldpath, const char *newpath)
     return (int)r;
 }
 
+/* ================================================================
+ * struct timespec — 用于 nanosleep
+ * ================================================================ */
+
+struct timespec {
+    long tv_sec;   /* 秒 */
+    long tv_nsec;  /* 纳秒 (0-999999999) */
+};
+
 /**
- * @brief 挂起当前线程指定毫秒数
+ * @brief 挂起当前线程指定纳秒数（底层系统调用封装）
  *
- * 让出 CPU，使 idle 线程有机会回收僵尸资源。
- * 基于 schedule_timeout，1 tick = 1ms。
+ * 64 位纳秒值通过两个 32 位参数传递给内核。
+ * 基于高精度 schedule_timeout_ns，精度为纳秒级。
  *
- * @param ms 挂起毫秒数，0 = 仅 yield
+ * @param ns 挂起纳秒数，0 = 仅 yield
+ * @return >0 被提前唤醒（剩余纳秒），0 超时到期，<0 负 errno
+ *
+ * @note 返回值受限于 32 位 syscall 返回机制（r0），
+ *       schedule_timeout_ns 的 64 位剩余纳秒值在返回用户态时
+ *       被截断为 32 位。实际使用中 sleep/usleep/nanosleep
+ *       均以有限超时调用，提前唤醒场景（无 POSIX 信号）极少触发。
  */
-static inline void sleep_ms(unsigned int ms)
+static inline long sleep_ns(unsigned long long ns)
 {
-    __syscall(SYS_sleep_ms, (long)ms, 0, 0);
+    long _lo = (long)(ns & 0xFFFFFFFFULL);
+    long _hi = (long)((ns >> 32) & 0xFFFFFFFFULL);
+    return __syscall(SYS_sleep_ns, _lo, _hi, 0);
+}
+
+/**
+ * @brief 挂起当前线程指定微秒数
+ *
+ * @param us 挂起微秒数，0 = 仅 yield
+ * @return 0 成功（本 RTOS 无信号中断，始终返回 0）
+ */
+static inline int usleep(unsigned int us)
+{
+    sleep_ns((unsigned long long)us * 1000ULL);
+    return 0;
+}
+
+/**
+ * @brief 挂起当前线程指定秒数
+ *
+ * @param s 挂起秒数，0 = 仅 yield
+ * @return 0 成功（本 RTOS 无信号中断，始终返回 0）
+ */
+static inline unsigned int sleep(unsigned int s)
+{
+    sleep_ns((unsigned long long)s * 1000000000ULL);
+    return 0;
+}
+
+/**
+ * @brief 高精度休眠（POSIX nanosleep）
+ *
+ * @param req  请求的休眠时间
+ * @param rem  若被信号中断，剩余时间写入此处（可为 NULL）
+ * @return 0 成功，-1 失败并设置 errno
+ *
+ * @note 当前 RTOS 无信号机制，sleep 不会被中断，
+ *       rem 参数保留仅为 POSIX 兼容，不会被写入。
+ */
+static inline int nanosleep(const struct timespec *req, struct timespec *rem)
+{
+    unsigned long long ns;
+
+    if (!req || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L)
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    ns = (unsigned long long)req->tv_sec * 1000000000ULL
+       + (unsigned long long)req->tv_nsec;
+
+    sleep_ns(ns);
+
+    (void)rem; /* 无信号中断，rem 不会被写入 */
+    return 0;
 }

@@ -90,7 +90,7 @@ static int test_thread_create_multiple(void)
         TEST_ASSERT_OK(tids[i], "thread_create in loop");
 
         /* 让 worker 有时间执行 sem_post → thread_exit → 进入僵尸队列 */
-        sleep_ms(20);
+        usleep(20000);
     }
 
     /* 验证 tid 均有效（TID 可能因僵尸回收而重用，不要求唯一） */

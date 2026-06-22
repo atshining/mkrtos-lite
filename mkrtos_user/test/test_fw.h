@@ -163,7 +163,7 @@ static inline void run_test_suite(const test_suite_t *suite, test_result_t *tota
         }
 
         /* 让出 CPU 供 idle 线程回收僵尸，防止 kmem 耗尽 */
-        sleep_ms(20);
+        usleep(20000);
     }
 
     printf("  Result: %d passed, %d failed, %d total\n\n",

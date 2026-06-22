@@ -49,7 +49,7 @@
 #define SYS_sem_get_count SYSCALL_SEM_GET_COUNT
 #define SYS_mutex_lock_ns SYSCALL_MUTEX_LOCK_NS
 #define SYS_sem_wait_ns   SYSCALL_SEM_WAIT_NS
-#define SYS_sleep_ms      SYSCALL_SLEEP_MS
+#define SYS_sleep_ns      SYSCALL_SLEEP_NS
 #define SYS_thread_create SYSCALL_THREAD_CREATE
 #define SYS_thread_exit   SYSCALL_THREAD_EXIT
 

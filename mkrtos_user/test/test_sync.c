@@ -627,7 +627,7 @@ static int test_mutex_auto_release_on_exit(void)
     TEST_ASSERT_EQ(sem_wait(sem, 2000), 0, "sem_wait");
 
     /* 让出 CPU，确保 idle 收割 worker 僵尸 → mutex holder 被清理 */
-    sleep_ms(50);
+    usleep(50000);
 
     /*
      * zombie 已被 idle 收割、thread_release 已清理 mutex holder，

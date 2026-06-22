@@ -136,6 +136,11 @@ static long sys_rename(entry_frame_t *entry)
 
 /* ================================================================
  * 同步对象系统调用实现
+ *
+ * 注意：sys_mutex_lock (21) 和 sys_sem_wait (26) 仍保留在 syscall
+ * table 中以保持 ABI 兼容，但用户态已不再调用它们 —— 用户态
+ * mutex_lock()/sem_wait() 现在将 ms 转为 ns 后直接调用对应的
+ * _ns 变体 (31/32)，消除不必要的 ms→ns→ms→ns 双重转换。
  * ================================================================ */
 
 static long sys_mutex_create(entry_frame_t *entry)
@@ -161,6 +166,12 @@ static long sys_mutex_create(entry_frame_t *entry)
     return handle;
 }
 
+/**
+ * @brief [保留] 毫秒超时互斥锁 — 用户态已不再调用，保留仅用于 ABI 兼容
+ *
+ * 用户态 mutex_lock() 现在将 ms 转换为 ns 后调用 sys_mutex_lock_ns (31)，
+ * 消除了用户态 ms → 内核 ms → 内核 ns 的双重转换。
+ */
 static long sys_mutex_lock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
@@ -256,6 +267,12 @@ static long sys_sem_create(entry_frame_t *entry)
     return handle;
 }
 
+/**
+ * @brief [保留] 毫秒超时信号量 — 用户态已不再调用，保留仅用于 ABI 兼容
+ *
+ * 用户态 sem_wait() 现在将 ms 转换为 ns 后调用 sys_sem_wait_ns (32)，
+ * 消除了用户态 ms → 内核 ms → 内核 ns 的双重转换。
+ */
 static long sys_sem_wait(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
@@ -387,19 +404,23 @@ static long sys_sem_wait_ns(entry_frame_t *entry)
  * ================================================================ */
 
 /**
- * @brief 挂起当前线程指定毫秒数
+ * @brief 挂起当前线程指定纳秒数
+ *
+ * 64 位 timeout_ns 由两个 32 位参数拼接：
+ *   timeout_ns = arg0 | (arg1 << 32)
  *
  * 让出 CPU 使 idle 线程有机会回收僵尸资源。
- * 基于 schedule_timeout，1 tick = 1ms（CONFIG_SYS_SCHE_HZ=1000）。
+ * 基于高精度 schedule_timeout_ns，精度为纳秒级。
  *
- * @param timeout_ms 挂起毫秒数，0 = 立即返回，WAIT_FOREVER = 永久等待
- * @return >0 被提前唤醒，0 超时到期
+ * @param timeout_ns 挂起纳秒数，0 = 立即返回，WAIT_FOREVER_NS = 永久等待
+ * @return >0 被提前唤醒（剩余纳秒），0 超时到期，<0 异常唤醒
  */
-static long sys_sleep_ms(entry_frame_t *entry)
+static long sys_sleep_ns(entry_frame_t *entry)
 {
-    umword_t timeout_ms = SYSCALL_ARG0(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG0(entry)
+                        | ((uint64_t)SYSCALL_ARG1(entry) << 32);
 
-    return (long)schedule_timeout(timeout_ms);
+    return (long)schedule_timeout_ns(timeout_ns);
 }
 
 /* ================================================================
@@ -532,7 +553,7 @@ syscall_t *syscall_table[] = {
     sys_rmdir,    // 11 SYSCALL_RMDIR
     sys_unlink,   // 12 SYSCALL_UNLINK
     sys_rename,   // 13 SYSCALL_RENAME
-    sys_sleep_ms, // 14 SYSCALL_SLEEP_MS
+    sys_sleep_ns, // 14 SYSCALL_SLEEP_NS
     NULL,         // 15
     NULL,         // 16
     NULL,              // 17 SYSCALL_MKFIFO

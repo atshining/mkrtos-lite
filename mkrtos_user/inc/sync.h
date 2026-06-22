@@ -48,10 +48,21 @@ static inline int mutex_create(void)
  * @param handle     互斥锁句柄
  * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-1 失败 (errno: EDEADLK 死锁, ETIMEDOUT 超时)
+ *
+ * @note 内部将 ms 转换为 ns 后调用 SYS_mutex_lock_ns，
+ *       避免用户态 ms → 内核 ms → 内核 ns 的双重转换。
  */
 static inline int mutex_lock(int handle, unsigned long timeout_ms)
 {
-    long r = __syscall(SYS_mutex_lock, handle, (long)timeout_ms, 0);
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_mutex_lock_ns, handle, _lo, _hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
@@ -129,10 +140,21 @@ static inline int sem_create(int initial_count, int max_count)
  * @param handle     信号量句柄
  * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-1 失败 (errno: ETIMEDOUT 超时)
+ *
+ * @note 内部将 ms 转换为 ns 后调用 SYS_sem_wait_ns，
+ *       避免用户态 ms → 内核 ms → 内核 ns 的双重转换。
  */
 static inline int sem_wait(int handle, unsigned long timeout_ms)
 {
-    long r = __syscall(SYS_sem_wait, handle, (long)timeout_ms, 0);
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_sem_wait_ns, handle, _lo, _hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
