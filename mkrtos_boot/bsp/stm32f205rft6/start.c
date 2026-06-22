@@ -7,26 +7,21 @@
 #define KERNEL_IMG_START_ADDR (CONFIG_SYS_TEXT_ADDR + CONFIG_BOOTSTRAP_TEXT_SIZE)
 
 /*
- * Flash 分区表 (STM32F205RFT6, 768KB Flash, block_size=16KB, 共48块)
+ * Flash 分区表 (STM32F205RFT6, 768KB Flash, block_size=4KB, 共192块)
  *
- * Flash 物理布局:
- *   Sector 0-3: 4x16KB =  64KB  (0x0800_0000 ~ 0x0800_FFFF)
- *   Sector 4:   1x64KB =  64KB  (0x0801_0000 ~ 0x0801_FFFF)
- *   Sector 5-9: 5x128KB= 640KB  (0x0802_0000 ~ 0x080B_FFFF)
+ * Flash 物理布局 (QEMU: 统一 4KB 扇区 × 192):
+ *   Block 0-3:    4×4KB = 16KB   Bootloader
+ *   Block 4-131:  128×4KB=512KB  Kernel
+ *   Block 132-187: 56×4KB=224KB  AppFS
+ *   Block 188-191: 4×4KB=16KB    LittleFS
  *
- * 逻辑块 (16KB):
- *   block 0:      sector 0     (bootstrap)
- *   block 1-32:   sector 0-4   (kernel, 512KB)
- *   block 33-40:  sector 5-6   (appfs, 128KB)
- *   block 41-47:  sector 7-9   (littlefs, 112KB)
+ * 分区定义 (单位: 4KB block):
+ *   boot:      4 blocks   (16KB)
+ *   kernel:    128 blocks (512KB, CONFIG_KNL_TEXT_SIZE)
+ *   appfs:     56 blocks  (224KB, CONFIG_APPFS_TEXT_SIZE)
+ *   littlefs:  4 blocks   (16KB, 剩余空间)
  *
- * 分区定义:
- *   boot:      1 block   (16KB)
- *   kernel:    32 blocks (512KB, CONFIG_KNL_TEXT_SIZE)
- *   appfs:     8 blocks  (128KB, CONFIG_APPFS_TEXT_SIZE)
- *   littlefs:  7 blocks  (112KB, 剩余空间)
- *
- * 总计: 1 + 32 + 8 + 7 = 48 blocks = 768KB
+ * 总计: 4 + 128 + 56 + 4 = 192 blocks = 768KB
  */
 
 static boot_info_t boot_info = {
@@ -61,8 +56,8 @@ static boot_info_t boot_info = {
         .devs = {
             {
                 .name       = "flash0",
-                .block_size = 16384,        /* 16KB 统一逻辑块 */
-                .block_count = 48,          /* 768KB / 16KB = 48*/
+                .block_size = 4096,         /* 4KB 统一逻辑块 */
+                .block_count = 192,         /* 768KB / 4KB = 192 */
                 .read_size  = 1,            /* 内存映射，字节粒度读 */
                 .write_size = 4,            /* STM32 按字（4B）编程 */
                 .dev_idx    = 0,
@@ -70,31 +65,31 @@ static boot_info_t boot_info = {
         },
         .dev_num = 1,
 
-        /* 分区条目（unit: logical block, 16KB） */
+        /* 分区条目（unit: 4KB logical block） */
         .entries = {
             {
                 .name        = "boot",
                 .dev_idx     = 0,
                 .start_block = 0,
-                .block_count = CONFIG_BOOTSTRAP_TEXT_SIZE / 16384,
+                .block_count = CONFIG_BOOTSTRAP_TEXT_SIZE / 4096,
             },
             {
                 .name        = "kernel",
                 .dev_idx     = 0,
-                .start_block = CONFIG_BOOTSTRAP_TEXT_SIZE / 16384,
-                .block_count = CONFIG_KNL_TEXT_SIZE / 16384,
+                .start_block = CONFIG_BOOTSTRAP_TEXT_SIZE / 4096,
+                .block_count = CONFIG_KNL_TEXT_SIZE / 4096,
             },
             {
                 .name        = "appfs",
                 .dev_idx     = 0,
-                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE) / 16384,
-                .block_count = CONFIG_APPFS_TEXT_SIZE / 16384,
+                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE) / 4096,
+                .block_count = CONFIG_APPFS_TEXT_SIZE / 4096,
             },
             {
                 .name        = "littlefs",
                 .dev_idx     = 0,
-                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 16384,
-                .block_count = 48 - (CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_KNL_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 16384,
+                .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 4096,
+                .block_count = 192 - (CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_KNL_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 4096,
             }
         },
         .part_num = 4,

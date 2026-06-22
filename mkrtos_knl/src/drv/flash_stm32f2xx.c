@@ -2,8 +2,8 @@
  * @file flash_stm32f2xx.c
  * @author ATShining (1358745329@qq.com)
  * @brief STM32F205RFT6 内部 Flash 块设备驱动
- * @version 0.1
- * @date 2026-06-16
+ * @version 0.2
+ * @date 2026-06-22
  *
  * @copyright Copyright (c) 2026
  *
@@ -11,24 +11,14 @@
  *
  * 硬件背景：
  *   STM32F205RFT6: 768KB Flash, 基址 0x08000000
- *   block_size = 16KB（统一逻辑块大小）
+ *   QEMU 模拟：全部扇区统一为 4KB，共 192 个扇区
+ *   block_size = 4KB（与物理扇区 1:1 映射）
  *
- * 扇区布局：
- *   Sector 0:  16KB  0x0800_0000 - 0x0800_3FFF
- *   Sector 1:  16KB  0x0800_4000 - 0x0800_7FFF
- *   Sector 2:  16KB  0x0800_8000 - 0x0800_BFFF
- *   Sector 3:  16KB  0x0800_C000 - 0x0800_FFFF
- *   Sector 4:  64KB  0x0801_0000 - 0x0801_FFFF
- *   Sector 5: 128KB  0x0802_0000 - 0x0803_FFFF
- *   Sector 6: 128KB  0x0804_0000 - 0x0805_FFFF
- *   Sector 7: 128KB  0x0806_0000 - 0x0807_FFFF
- *   Sector 8: 128KB  0x0808_0000 - 0x0809_FFFF
- *   Sector 9: 128KB  0x080A_0000 - 0x080B_FFFF
- *
- * 内存布局：
- *   0x0800_0000 ─ Bootloader + Kernel（不可用）
- *   0x0801_2000 ─ LittleFS 分区起点（约 sector 4 中部）
- *   0x080B_FFFF ─ Flash 末尾
+ * 内存布局（全部为 4KB 粒度）：
+ *   0x0800_0000 ─ Bootloader（16KB，Block 0~3）
+ *   0x0800_4000 ─ Kernel（512KB，Block 4~131）
+ *   0x0808_4000 ─ AppFS（224KB，Block 132~187）
+ *   0x080B_F000 ─ LittleFS（16KB，Block 188~191）
  *
  * 使用方式：
  *   1. 注册设备: blkdev_register(&flash_dev);
@@ -54,48 +44,48 @@
 #define FLASH_SIZE          (768 * 1024)   /* STM32F205RFT6: 768KB */
 
 /*
- * block_size = 最小扇区大小 = 16KB
- *
- * 大扇区（64KB/128KB）拆分为多个逻辑块。
- * 擦除操作需正确处理跨扇区边界：当擦除的逻辑块位于大扇区内部时，
- * 需要擦除整个物理扇区（会同时擦除相邻逻辑块），这是 Flash 的固有限制。
- * LittleFS 对此有良好的容错能力。
+ * 物理扇区（QEMU 模拟）：统一 4KB
+ * block_size = 4KB，与物理扇区 1:1 映射，无需多扇区擦除
  */
-#define FLASH_BLOCK_SIZE    (16 * 1024)
+#define FLASH_BLOCK_SIZE             (4 * 1024)
 
-#define FLASH_SECTOR_NUM    10
+#define FLASH_SECTOR_NUM             (FLASH_SIZE / FLASH_BLOCK_SIZE)  /* 192 */
 
 /*
  * 可用区域起始地址。
- * 默认从 Sector 4 后半部分开始，给 Bootloader + Kernel 预留空间。
- * 可通过 ioctl BLKDEV_IOC_SET_START 动态调整。
+ * 默认从 Sector 0 开始，可通过 ioctl BLKDEV_IOC_SET_START 动态调整。
  */
 #ifndef CONFIG_FLASH_START_BLOCK
 #define CONFIG_FLASH_START_BLOCK 0
 #endif
 
 /* ================================================================
- * 扇区描述表
+ * 扇区描述表（192 个 4KB 扇区）
+ *
+ * HAL 扇区编号编码: index << 3（SNB 字段位于 FLASH_CR[6:3] 和 [14:11]）
  * ================================================================ */
 
 typedef struct flash_sector_info {
     uint32_t base_addr;      /* 起始地址 */
     uint32_t size;           /* 扇区大小（字节） */
-    uint16_t sector_num;     /* STM32 HAL 扇区编号 */
+    uint16_t hal_sector;     /* STM32 HAL 扇区编号 (index << 3) */
 } flash_sector_info_t;
 
-static const flash_sector_info_t sector_table[FLASH_SECTOR_NUM] = {
-    { 0x08000000, 16 * 1024,  FLASH_Sector_0  },
-    { 0x08004000, 16 * 1024,  FLASH_Sector_1  },
-    { 0x08008000, 16 * 1024,  FLASH_Sector_2  },
-    { 0x0800C000, 16 * 1024,  FLASH_Sector_3  },
-    { 0x08010000, 64 * 1024,  FLASH_Sector_4  },
-    { 0x08020000, 128 * 1024, FLASH_Sector_5  },
-    { 0x08040000, 128 * 1024, FLASH_Sector_6  },
-    { 0x08060000, 128 * 1024, FLASH_Sector_7  },
-    { 0x08080000, 128 * 1024, FLASH_Sector_8  },
-    { 0x080A0000, 128 * 1024, FLASH_Sector_9  },
-};
+/*
+ * 生成 192 个 4KB 扇区描述符。不使用 const 表手动罗列，
+ * 改为运行时初始化（flash_init_sector_table）以节省 .rodata。
+ */
+static flash_sector_info_t sector_table[FLASH_SECTOR_NUM];
+
+static void flash_init_sector_table(void)
+{
+    for (int i = 0; i < FLASH_SECTOR_NUM; i++)
+    {
+        sector_table[i].base_addr  = FLASH_BASE + i * FLASH_BLOCK_SIZE;
+        sector_table[i].size       = FLASH_BLOCK_SIZE;
+        sector_table[i].hal_sector = (uint16_t)(i << 3);
+    }
+}
 
 /* ================================================================
  * Flash 驱动私有数据
@@ -123,20 +113,15 @@ static inline uint32_t flash_block_to_addr(uint32_t block)
 /**
  * @brief 将物理地址转换为物理扇区索引
  *
- * @return int 扇区索引 (0~9)，-1 表示地址无效
+ * 所有扇区统一 4KB，直接计算即可（不再需要查表循环）。
+ *
+ * @return int 扇区索引 (0~191)，-1 表示地址无效
  */
 static int flash_addr_to_sector(uint32_t addr)
 {
-    int i;
-    for (i = 0; i < FLASH_SECTOR_NUM; i++)
-    {
-        uint32_t sector_end = sector_table[i].base_addr + sector_table[i].size;
-        if (addr >= sector_table[i].base_addr && addr < sector_end)
-        {
-            return i;
-        }
-    }
-    return -1;
+    if (addr < FLASH_BASE || addr >= FLASH_BASE + FLASH_SIZE)
+        return -1;
+    return (int)((addr - FLASH_BASE) / FLASH_BLOCK_SIZE);
 }
 
 /**
@@ -247,10 +232,7 @@ static int flash_write(void *priv, uint32_t block, uint32_t off,
 }
 
 /**
- * @brief Flash 擦除 — 查找物理扇区并擦除
- *
- * 注意：由于使用统一 16KB block_size，大扇区中的逻辑块擦除
- * 会擦除整个物理扇区。LittleFS 通过磨损均衡机制处理此情况。
+ * @brief Flash 擦除 — 逻辑块与物理扇区 1:1 映射，单扇区擦除
  */
 static int flash_erase(void *priv, uint32_t block)
 {
@@ -273,9 +255,8 @@ static int flash_erase(void *priv, uint32_t block)
                     FLASH_FLAG_WRPERR | FLASH_FLAG_PGAERR |
                     FLASH_FLAG_PGPERR | FLASH_FLAG_PGSERR);
 
-    FLASH_Status status = FLASH_EraseSector(
-        sector_table[sector_idx].sector_num,
-        VoltageRange_3); /* 2.7V - 3.6V */
+    FLASH_Status status = FLASH_EraseSectorExt(sector_idx,
+                                               VoltageRange_3);
 
     FLASH_Lock();
 
@@ -364,8 +345,11 @@ static blkdev_t flash_dev = {
 
 static void flash_init(void)
 {
+    /* 初始化 192 个 4KB 扇区描述表 */
+    flash_init_sector_table();
+
     /* 初始化私有数据 */
-    flash_priv.base_addr  = FLASH_BASE;
+    flash_priv.base_addr   = FLASH_BASE;
     flash_priv.start_block = CONFIG_FLASH_START_BLOCK;
 
     /* 计算可用块数 */

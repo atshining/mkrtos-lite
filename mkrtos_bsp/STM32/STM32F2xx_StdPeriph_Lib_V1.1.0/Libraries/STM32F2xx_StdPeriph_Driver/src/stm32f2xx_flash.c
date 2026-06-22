@@ -87,6 +87,11 @@
 /* Private typedef -----------------------------------------------------------*/
 /* Private define ------------------------------------------------------------*/ 
 #define SECTOR_MASK               ((uint32_t)0xFFFFFF07)
+/*
+ * Extended sector mask: clears SNB[3:0] (CR[6:3]) and SNB[7:4] (CR[14:11]).
+ * Used by FLASH_EraseSectorExt for sector numbers > 15.
+ */
+#define SECTOR_MASK_EXT           ((uint32_t)0xFFFF8807)
 
 /* Private macro -------------------------------------------------------------*/
 /* Private variables ---------------------------------------------------------*/
@@ -391,8 +396,81 @@ FLASH_Status FLASH_EraseSector(uint32_t FLASH_Sector, uint8_t VoltageRange)
 }
 
 /**
+  * @brief  Erases a specified FLASH sector with extended sector number support.
+  *
+  * @note   This function extends FLASH_EraseSector to support sector numbers
+  *         beyond 15 (up to 255), required for uniform 4 KiB page layouts.
+  *         SNB[3:0] is placed in CR[6:3] and SNB[7:4] in CR[14:11].
+  *
+  * @param  SectorNumber: The raw sector/page number to erase (0 .. 255).
+  * @param  VoltageRange: The device voltage range which defines the erase parallelism.
+  *          This parameter can be one of the following values:
+  *            @arg VoltageRange_1: operation by byte (8-bit)
+  *            @arg VoltageRange_2: operation by half word (16-bit)
+  *            @arg VoltageRange_3: operation by word (32-bit)
+  *            @arg VoltageRange_4: operation by double word (64-bit)
+  *
+  * @retval FLASH Status: FLASH_BUSY, FLASH_ERROR_PROGRAM,
+  *                       FLASH_ERROR_WRP, FLASH_ERROR_OPERATION or FLASH_COMPLETE.
+  */
+FLASH_Status FLASH_EraseSectorExt(uint32_t SectorNumber, uint8_t VoltageRange)
+{
+  uint32_t tmp_psize = 0x0;
+  FLASH_Status status = FLASH_COMPLETE;
+
+  /* Check the parameters */
+  assert_param(IS_VOLTAGERANGE(VoltageRange));
+
+  if(VoltageRange == VoltageRange_1)
+  {
+     tmp_psize = FLASH_PSIZE_BYTE;
+  }
+  else if(VoltageRange == VoltageRange_2)
+  {
+    tmp_psize = FLASH_PSIZE_HALF_WORD;
+  }
+  else if(VoltageRange == VoltageRange_3)
+  {
+    tmp_psize = FLASH_PSIZE_WORD;
+  }
+  else
+  {
+    tmp_psize = FLASH_PSIZE_DOUBLE_WORD;
+  }
+
+  /* Wait for last operation to be completed */
+  status = FLASH_WaitForLastOperation();
+
+  if(status == FLASH_COMPLETE)
+  {
+    /*
+     * Place SNB bits:
+     *   SNB[3:0] → CR[6:3]:  (SectorNumber & 0x0F) << 3
+     *   SNB[7:4] → CR[14:11]: (SectorNumber & 0xF0) << (11 - 4)
+     */
+    uint32_t snb_val = ((SectorNumber & 0x0F) << 3) |
+                       ((SectorNumber & 0xF0) << (11 - 4));
+
+    FLASH->CR &= CR_PSIZE_MASK;
+    FLASH->CR |= tmp_psize;
+    FLASH->CR &= SECTOR_MASK_EXT;
+    FLASH->CR |= FLASH_CR_SER | snb_val;
+    FLASH->CR |= FLASH_CR_STRT;
+
+    /* Wait for last operation to be completed */
+    status = FLASH_WaitForLastOperation();
+
+    /* if the erase operation is completed, disable the SER Bit */
+    FLASH->CR &= (~FLASH_CR_SER);
+    FLASH->CR &= SECTOR_MASK_EXT;
+  }
+  /* Return the Erase Status */
+  return status;
+}
+
+/**
   * @brief  Erases all FLASH Sectors.
-  *    
+  *
   * @param  VoltageRange: The device voltage range which defines the erase parallelism.  
   *          This parameter can be one of the following values:
   *            @arg VoltageRange_1: when the device voltage range is 1.8V to 2.1V, 
