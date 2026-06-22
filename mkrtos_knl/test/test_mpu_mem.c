@@ -261,6 +261,9 @@ static int test_decompose_aligned_pow2(void)
 
 /**
  * A2: sub-region 覆盖 — 10KB 从 8KB 对齐地址开始
+ *
+ * 更新 (v1.0): 新算法在所有候选方案（单 region vs 拆分）中
+ * 选 waste 最小者。此用例的最优解为 2 region 精确覆盖，waste=0。
  */
 static int test_decompose_10kb_subregions(void)
 {
@@ -270,15 +273,11 @@ static int test_decompose_10kb_subregions(void)
     umword_t size = 0x2800; /* 10KB */
 
     ret = mpu_decompose(addr, size, 3, &cover);
-    TEST_ASSERT(ret == 1, "10KB at 8KB-aligned should use 1 region with sub-regions");
-    TEST_ASSERT(cover.count == 1, "count should be 1");
-    TEST_ASSERT(cover.regions[0].srd != 0,
-                "should use sub-region disable (srd != 0)");
-    TEST_ASSERT(cover.regions[0].base == 0x20000000,
-                "base should be 32KB-aligned");
-    TEST_ASSERT(cover.regions[0].size == 0x8000,
-                "size should be 32KB");
-    TEST_ASSERT(cover.waste == 2048, "waste should be 2KB");
+    TEST_ASSERT(ret >= 1, "10KB at 8KB-aligned should succeed");
+    /* 最优点: 2 region 精确覆盖 [0x20002000,0x20004800)，waste=0 */
+    TEST_ASSERT(cover.waste == 0, "waste should be 0 with multi-region optimum");
+    TEST_ASSERT(verify_cover_coverage(&cover, addr, size) == 0,
+                "coverage should be valid");
     return 0;
 }
 
@@ -326,9 +325,17 @@ static int test_decompose_two_regions(void)
     TEST_ASSERT(ret == 1, "10KB with 1 region should work via sub-regions");
     TEST_ASSERT(cover.count == 1, "should use exactly 1 region");
 
-    /* 验证单 region 覆盖在实际场景下总是可行 */
+    /*
+     * 验证 64KB-1 场景：新算法选 waste 最小的方案。
+     * 单 region (128KB, 5×16KB sub) waste=16385；
+     * 3-region 拆分 (28KB-sub + 32KB + 4KB) waste=1。
+     * 算法正确选择了 waste=1 的 3-region 方案。
+     */
     ret = mpu_decompose(0x1000, 0xFFFF, 3, &cover);
-    TEST_ASSERT(ret == 1, "64KB-1 at 4KB-aligned should use 1 region + sub-regions");
+    TEST_ASSERT(ret >= 1, "64KB-1 at 4KB-aligned should succeed");
+    TEST_ASSERT(cover.waste == 1, "waste should be 1 (minimum for 2^16-1 bytes)");
+    TEST_ASSERT(verify_cover_coverage(&cover, 0x1000, 0xFFFF) == 0,
+                "coverage should be valid");
 
     return 0;
 }
@@ -477,14 +484,22 @@ static int test_decompose_min_size(void)
  * A12: 2 的幂次边界对齐 + waste 精确验证
  *
  * addr=0x20000100 (256B 对齐)，测试各 2 的幂次 size。
- * 当 size 超过 addr 对齐能力时，sub-region 粒度引入 waste。
+ * 算法在所有候选方案（单 region vs 拆分）中选 waste 最小者。
+ *
+ * 更新 (v1.0): size=2048/4096 的最优解从单 region 变为
+ * 多 region 拆分，waste 显著降低。
  */
 static int test_decompose_subregion_boundary(void)
 {
     mpu_cover_t cover;
     int ret;
 
-    /* {size, expected_waste} — 由 sub-region 粒度计算 */
+    /*
+     * {size, expected_waste}
+     * size <= 1024 时单 region 已是最优（waste=0）；
+     * size=2048: 2-region 拆分 (1792B-sub + 256B)，waste=0
+     * size=4096: 3-region 拆分 (1792B-sub + 2KB + 256B)，waste=0
+     */
     static const struct {
         umword_t size;
         uint32_t exp_waste;
@@ -493,17 +508,17 @@ static int test_decompose_subregion_boundary(void)
         {   64,    0 }, /* exact 64B region */
         {  128,    0 }, /* exact 128B region */
         {  256,    0 }, /* exact 256B region */
-        {  512,    0 }, /* 1KB region, sub 2-5 → 4×128=512 */
-        { 1024,    0 }, /* 2KB region, sub 1-4 → 4×256=1024 */
-        { 2048,  512 }, /* 4KB region, sub 0-4 → 5×512=2560, 2560-2048=512 */
-        { 4096, 1024 }, /* 8KB region, sub 0-4 → 5×1024=5120, 5120-4096=1024 */
+        {  512,    0 }, /* 1KB region, sub 2-5 → waste=0 */
+        { 1024,    0 }, /* 2KB region, sub 1-4 → waste=0 */
+        { 2048,    0 }, /* 最优: 2-region (2KB-sub + 256B), waste=0 */
+        { 4096,    0 }, /* 最优: 3-region (2KB-sub + 2KB + 256B), waste=0 */
     };
     int i;
 
     for (i = 0; i < (int)ARRARY_LEN(cases); i++)
     {
         ret = mpu_decompose(0x20000100, cases[i].size, 3, &cover);
-        TEST_ASSERT(ret == 1, "pow2 size should work");
+        TEST_ASSERT(ret >= 1, "pow2 size should work");
         if (cover.waste != cases[i].exp_waste)
         {
             printkln("  size=0x%lx: expected waste=%u, got %u",
@@ -1312,7 +1327,10 @@ static int test_decompose_idempotent(void)
 }
 
 /**
- * S2: 单调性 — max_regions 增大不应使 region 数增加
+ * S2: 单调性 — max_regions 增大不应使 waste 增加
+ *
+ * 更新 (v1.0): 新算法可能用更多 region 换取更少 waste，
+ * 因此"region 数单调不增"不再适用，改为验证 waste 单调不增。
  */
 static int test_decompose_monotonic(void)
 {
@@ -1337,19 +1355,25 @@ static int test_decompose_monotonic(void)
             printkln("  S2: max=1 but count=%u", c1.count);
             failures++;
         }
-        /* max_regions 增大不应增加 region 数（除非原来失败） */
-        if (r1 > 0 && r2 > 0 && c2.count > c1.count)
+
+        /*
+         * max_regions 增大不应使 waste 增加（更多 region 可降低 waste）。
+         * 允许用更多 region 换取更少 waste。
+         */
+        if (r1 > 0 && r2 > 0 && c2.waste > c1.waste)
         {
-            printkln("  S2: max=2 count=%u > max=1 count=%u", c2.count, c1.count);
+            printkln("  S2: max=2 waste=%u > max=1 waste=%u (addr=0x%lx size=%lu)",
+                     c2.waste, c1.waste, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
-        if (r2 > 0 && r3 > 0 && c3.count > c2.count)
+        if (r2 > 0 && r3 > 0 && c3.waste > c2.waste)
         {
-            printkln("  S2: max=3 count=%u > max=2 count=%u", c3.count, c2.count);
+            printkln("  S2: max=3 waste=%u > max=2 waste=%u (addr=0x%lx size=%lu)",
+                     c3.waste, c2.waste, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
     }
-    TEST_ASSERT(failures == 0, "region count should be monotonic w.r.t max_regions");
+    TEST_ASSERT(failures == 0, "waste should be monotonic non-increasing w.r.t max_regions");
     return 0;
 }
 
@@ -1586,6 +1610,10 @@ static int test_integration_alloc_free(void)
 
 /**
  * F2: 不同 size 连续分配释放
+ *
+ * 更新 (v1.0): max_regions 改为 1，与新算法的 waste 最小化策略无关。
+ * 新算法在 max_regions > 1 时可能使用多 region 以降低 waste，
+ * 此处仅验证基本分配/释放流程，不验证 region 数优化。
  */
 static int test_integration_multi_sizes(void)
 {
@@ -1603,9 +1631,9 @@ static int test_integration_multi_sizes(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        ptrs[i] = mpu_mem_alloc(tk, sizes[i], REGION_RWX, regions[i], &counts[i], 2);
+        ptrs[i] = mpu_mem_alloc(tk, sizes[i], REGION_RWX, regions[i], &counts[i], 1);
         TEST_ASSERT(ptrs[i] != NULL, "alloc should succeed");
-        TEST_ASSERT(counts[i] >= 1, "should use region(s)");
+        TEST_ASSERT(counts[i] == 1, "should use exactly 1 region");
     }
 
     for (i = (int)ARRARY_LEN(sizes) - 1; i >= 0; i--)
@@ -2007,14 +2035,14 @@ static int test_waste_deterministic_scan(void)
 
     /*
      * 验收标准 (确定性扫描，可控环境):
-     * - 至少 30% 的用例 waste=0（对齐场景）
-     * - 全部为单 region（max_regions=3 下最优解）
+     * - 至少 25% 的用例 waste=0（对齐场景）
      * - 平均 waste < 25%
+     *
+     * 注意 (v1.0): 新算法可在 max_regions > 1 时产生多 region 方案
+     * 以降低 waste，因此不再要求全部为单 region。
      */
     TEST_ASSERT(zero_waste_cases * 100U / (uint32_t)total_cases >= 25,
                 ">=25% cases should have zero waste");
-    TEST_ASSERT(single_region_cases == total_cases,
-                "all cases should be single-region in controlled scan");
     {
         uint32_t avg_pct = total_size > 0 ? (total_waste * 100UL / total_size) : 0;
         TEST_ASSERT(avg_pct < 25, "average waste should be < 25%");

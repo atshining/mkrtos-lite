@@ -33,11 +33,15 @@
 /* ================================================================
  * 调试开关：设为 1 开启 mpu_mem_alloc 可视化调试输出
  * ================================================================ */
-#define MPU_MEM_DEBUG 0
+#define MPU_MEM_DEBUG 1
 
 /* ================================================================
  * 核心算法：单 region 覆盖判定
  * ================================================================ */
+
+/* 前置声明（定义在"辅助：waste 计算"节） */
+static uint32_t mpu_calc_region_waste(const mpu_cover_region_t *r,
+                                       umword_t req_start, umword_t req_end);
 
 /**
  * @brief 尝试用一个 MPU region 覆盖 [addr, addr+size)
@@ -158,9 +162,10 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
  * @brief 递归将地址范围分解为 MPU region 集合
  *
  * 算法：
- * 1. 基准情况：尝试用 1 个 region 覆盖整个范围（含 sub-region）
- * 2. 否则在 2 的幂次对齐边界拆分，递归处理左右子范围
+ * 1. 尝试用 1 个 region 覆盖整个范围（含 sub-region），作为候选
+ * 2. 尝试在 2 的幂次对齐边界拆分，递归处理左右子范围
  * 3. 尝试所有可能的 region 分配方式（左 1..N-1, 右 N-左）
+ * 4. 从所有候选方案中选取 waste 最小的返回
  *
  * 确定性：对齐遍历顺序固定（32→2GB），region 分配从少到多，
  * 相同输入始终返回相同输出（幂等）。
@@ -175,7 +180,9 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
                            uint8_t max_regions, mpu_cover_region_t *out)
 {
     umword_t range_end;
-    umword_t align;
+    mpu_cover_region_t best[MPU_COVER_MAX_REGIONS];
+    uint32_t best_waste;
+    int best_count;
 
     if (max_regions == 0 || size == 0)
     {
@@ -188,69 +195,116 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
         return -1;
     }
 
-    /* ---- 基准情况：尝试单 region ---- */
-    if (mpu_try_single(addr, size, &out[0]))
-    {
-        assert(is_power_of_2(out[0].size));
-        assert(out[0].base % out[0].size == 0);
-        assert(out[0].base <= addr);
-        assert(out[0].base + out[0].size >= range_end);
-        return 1;
-    }
+    best_count = -1;
+    best_waste = 0xFFFFFFFFUL;
 
-    if (max_regions == 1)
+    /* ---- 候选 1: 尝试单 region ---- */
     {
-        return -1;
-    }
+        mpu_cover_region_t single;
 
-    /* ---- 在 2 的幂次边界拆分，递归处理 ---- */
-    for (align = 32; align != 0; align <<= 1)
-    {
-        umword_t split = ALIGN(addr, align);
-        umword_t left_sz, right_sz;
-
-        if (split <= addr || split >= range_end)
+        if (mpu_try_single(addr, size, &single))
         {
-            continue;
+            uint32_t waste = mpu_calc_region_waste(&single, addr, range_end);
+
+            best_waste = waste;
+            best_count = 1;
+            best[0]   = single;
         }
+    }
 
-        left_sz  = split - addr;
-        right_sz = range_end - split;
+    /* ---- 候选 2+: 在 2 的幂次边界拆分，递归处理（仅当 max_regions >= 2）---- */
+    if (max_regions >= 2)
+    {
+        umword_t align;
 
-        /* 尝试所有 region 分配方式 */
+        for (align = 32; align != 0; align <<= 1)
         {
-            uint8_t left_n;
+            umword_t split = ALIGN(addr, align);
+            umword_t left_sz, right_sz;
 
-            for (left_n = 1; left_n < max_regions; left_n++)
+            if (split <= addr || split >= range_end)
             {
-                uint8_t right_n = max_regions - left_n;
-                int left_cnt, right_cnt;
+                continue;
+            }
 
-                left_cnt = mpu_decompose_n(addr, left_sz, left_n, out);
-                if (left_cnt <= 0)
-                {
-                    continue;
-                }
+            left_sz  = split - addr;
+            right_sz = range_end - split;
 
-                right_cnt = mpu_decompose_n(split, right_sz, right_n,
-                                             out + left_cnt);
-                if (right_cnt > 0)
+            /* 尝试所有 region 分配方式 */
+            {
+                uint8_t left_n;
+
+                for (left_n = 1; left_n < max_regions; left_n++)
                 {
-                    /* ---- asserts: 所有 region 合法性 ---- */
-                    int total = left_cnt + right_cnt;
+                    uint8_t right_n = (uint8_t)(max_regions - left_n);
+                    mpu_cover_region_t tmp[MPU_COVER_MAX_REGIONS];
+                    int left_cnt, right_cnt;
+                    int total;
+                    uint32_t total_waste;
                     int k;
 
+                    left_cnt = mpu_decompose_n(addr, left_sz, left_n, tmp);
+                    if (left_cnt <= 0)
+                    {
+                        continue;
+                    }
+
+                    right_cnt = mpu_decompose_n(split, right_sz, right_n,
+                                                 tmp + left_cnt);
+                    if (right_cnt <= 0)
+                    {
+                        continue;
+                    }
+
+                    total = left_cnt + right_cnt;
                     assert((uint8_t)total <= max_regions);
+
+                    /* 计算该分解方案的总 waste（相对于完整请求范围） */
+                    total_waste = 0;
                     for (k = 0; k < total; k++)
                     {
-                        assert(is_power_of_2(out[k].size));
-                        assert(out[k].base % out[k].size == 0);
-                        assert(out[k].srd <= 0xFF);
+                        total_waste += mpu_calc_region_waste(&tmp[k],
+                                                              addr, range_end);
                     }
-                    return total;
+
+                    /*
+                     * 更优方案：waste 更少；
+                     * 或 waste 相同但 region 数更少（保留 MPU slot）
+                     */
+                    if (total_waste < best_waste ||
+                        (total_waste == best_waste && total < best_count))
+                    {
+                        best_waste = total_waste;
+                        best_count = total;
+                        for (k = 0; k < total; k++)
+                        {
+                            best[k] = tmp[k];
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /* ---- 输出最优方案 ---- */
+    if (best_count > 0)
+    {
+        int k;
+
+        for (k = 0; k < best_count; k++)
+        {
+            out[k] = best[k];
+        }
+
+        /* ---- asserts: 所有 region 合法性 ---- */
+        assert((uint8_t)best_count <= max_regions);
+        for (k = 0; k < best_count; k++)
+        {
+            assert(is_power_of_2(out[k].size));
+            assert(out[k].base % out[k].size == 0);
+            assert(out[k].srd <= 0xFF);
+        }
+        return best_count;
     }
 
     return -1;
