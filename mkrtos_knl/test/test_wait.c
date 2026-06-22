@@ -68,7 +68,7 @@ static int test_schedule_timeout_basic(void)
 }
 
 /* ================================================================
- * 测试 2: schedule_timeout(0) 永久等待 + wake_up 唤醒
+ * 测试 2: schedule_timeout(WAIT_FOREVER) 永久等待 + wake_up 唤醒
  * ================================================================ */
 
 static wait_queue_t g_wq_forever;
@@ -78,7 +78,7 @@ static volatile mword_t g_forever_ret;
 static void forever_waiter_entry(void *arg)
 {
     (void)arg;
-    g_forever_ret = __wait_event_sleep(&g_wq_forever, 0);
+    g_forever_ret = __wait_event_sleep(&g_wq_forever, WAIT_FOREVER);
     g_forever_woken = 1;
 }
 
@@ -666,7 +666,7 @@ static volatile int g_force_test_done;
 static void force_waiter_entry(void *arg)
 {
     (void)arg;
-    g_force_test_ret = schedule_timeout(0);
+    g_force_test_ret = schedule_timeout(WAIT_FOREVER);
     g_force_test_done = 1;
 }
 

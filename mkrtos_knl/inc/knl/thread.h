@@ -57,8 +57,6 @@ typedef struct thread
 
     slist_head_t del_node; //!< 删除链表节点
 
-    slist_head_t timeout_node;              //!< 全局超时链表节点
-    umword_t wakeup_tick;                   //!< 唤醒tick (0 = 无超时)
     slist_head_t wait_node;                 //!< 同步对象等待链表节点
     int original_prio;                      //!< 优先级继承前的原始优先级
     struct wait_queue *blocking_wq;         //!< 当前阻塞的等待队列 (NULL = 未阻塞)
@@ -119,18 +117,6 @@ void thread_schedule_defer(void);
 void thread_suspend(void);
 int thread_change_prio(thread_t *th, int new_prio);
 int thread_change_self_prio(int new_prio);
-
-/* 超时基础设施 */
-void thread_timeout_init(void);
-void thread_timeout_add(thread_t *th, umword_t timeout_ticks);
-void thread_timeout_del(thread_t *th);
-bool_t thread_timeout_check(void);
-
-/**
- * @brief 获取下一个线程超时的绝对 tick 值（用于 nohz 计算）
- * @return 最早的 wakeup_tick，无超时线程则返回 0
- */
-umword_t thread_timeout_next_tick(void);
 
 typedef void (*thread_deferred_cb_t)(struct thread *th);
 

@@ -116,8 +116,6 @@ static void thread_init_inner(thread_t *th)
     th->magic = THREAD_MAGIC;
     th->status = THREAD_IDLE;
     th->kobj.release = thread_release;
-    slist_init(&th->timeout_node);
-    th->wakeup_tick = 0;
     slist_init(&th->wait_node);
     th->original_prio = th->sche.prio;
     th->blocking_wq = NULL;
@@ -291,125 +289,6 @@ thread_t *thread_get_current(void)
     sc = scheduler_get_current();
 
     return sc->cur_sche ? container_of(sc->cur_sche, thread_t, sche) : NULL;
-}
-
-/* ================================================================
- * 超时基础设施
- * ================================================================ */
-
-static slist_head_t timeout_list;
-
-void thread_timeout_init(void)
-{
-    slist_init(&timeout_list);
-}
-INIT_KOBJ(thread_timeout_init);
-
-/**
- * @brief 将线程加入超时链表（按唤醒 tick 升序排列）
- */
-void thread_timeout_add(thread_t *th, umword_t timeout_ticks)
-{
-    thread_t *entry;
-
-    th->wakeup_tick = sys_tick_cnt_get() + timeout_ticks;
-
-    /* 按 wakeup_tick 升序插入 */
-    slist_foreach(entry, &timeout_list, timeout_node)
-    {
-        if (th->wakeup_tick < entry->wakeup_tick)
-        {
-            /* 插入到 entry 之前 */
-            slist_add(entry->timeout_node.prev, &th->timeout_node);
-            systick_reprogram();
-            return;
-        }
-    }
-    /* 未找到更大的，追加到末尾 */
-    slist_add_append(&timeout_list, &th->timeout_node);
-    systick_reprogram();
-}
-
-/**
- * @brief 将线程从超时链表中移除
- */
-void thread_timeout_del(thread_t *th)
-{
-    if (th->wakeup_tick != 0)
-    {
-        slist_del(&th->timeout_node);
-        slist_init(&th->timeout_node);
-        th->wakeup_tick = 0;
-    }
-}
-
-/**
- * @brief 检查并处理所有已超时的线程（由 SysTick 调用）
- */
-bool_t thread_timeout_check(void)
-{
-    thread_t *th;
-    mword_t status;
-    umword_t now;
-    bool_t need_resched = FALSE;
-    thread_t *cur;
-
-    status = cpulock_lock();
-    now = sys_tick_cnt_get();
-    cur = thread_get_current();
-
-    while (!slist_is_empty(&timeout_list))
-    {
-        th = container_of(slist_first(&timeout_list), thread_t, timeout_node);
-
-        if ((mword_t)(th->wakeup_tick - now) > 0)
-        {
-            /* 链表有序，后续也都未超时 */
-            break;
-        }
-
-        /* 从超时链表移除 */
-        slist_del(&th->timeout_node);
-        slist_init(&th->timeout_node);
-        th->wakeup_tick = 0;
-
-        /* 从互斥锁/等待队列中移除（slist_del 对自循环节点无操作） */
-        slist_del(&th->wait_node);
-        slist_init(&th->wait_node);
-        th->blocking_wq = NULL;
-
-        /* 将线程加入就绪队列 */
-        thread_set_state(th, THREAD_READY);
-        scheduler_add(&th->sche);
-
-        if (cur && thread_get_prio(th) > thread_get_prio(cur))
-        {
-            need_resched |= TRUE;
-        }
-    }
-
-    cpulock_set(status);
-
-    return need_resched;
-}
-
-/**
- * @brief 获取最早超时的 wakeup_tick 值
- *
- * 超时链表按 wakeup_tick 升序排列，第一个节点即为最早的超时。
- * 用于 nohz 计算下一个定时器到期时间。
- *
- * @return 最早的绝对 wakeup_tick，无超时则返回 0
- */
-umword_t thread_timeout_next_tick(void)
-{
-    if (slist_is_empty(&timeout_list))
-    {
-        return 0;
-    }
-    thread_t *first = container_of(slist_first(&timeout_list),
-                                   thread_t, timeout_node);
-    return first->wakeup_tick;
 }
 
 /* ================================================================

@@ -9,9 +9,10 @@
  */
 static inline umword_t time_ms_to_ticks(umword_t ms)
 {
-    if (ms == 0) {
+    if (ms == 0)
         return 0;
-    }
+    if (ms == WAIT_FOREVER)
+        return WAIT_FOREVER;
     umword_t ticks = (ms * CONFIG_SYS_SCHE_HZ) / 1000;
     return (ticks == 0) ? 1 : ticks;
 }
@@ -33,6 +34,8 @@ static inline umword_t time_ticks_to_ms(umword_t ticks)
  */
 static inline umword_t time_ns_to_ticks(uint64_t ns)
 {
+    if (ns == WAIT_FOREVER_NS)
+        return WAIT_FOREVER;
     return (umword_t)(ns / (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 }
 

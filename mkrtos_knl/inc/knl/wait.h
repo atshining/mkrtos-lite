@@ -44,7 +44,7 @@ static inline void wait_queue_init(wait_queue_t *wq)
 /**
  * @brief 阻塞当前线程，最多 @p ticks 个系统 tick
  *
- * @param ticks 等待的 tick 数。0 = 永久等待
+ * @param ticks 等待的 tick 数。0 = 不等待，WAIT_FOREVER = 永久等待
  * @return >0  被外部事件提前唤醒（值无意义）
  * @return 0   超时到期
  * @return -EINTR     被 thread_signal_wakeup 信号唤醒
@@ -58,13 +58,13 @@ mword_t schedule_timeout(umword_t ticks);
 /**
  * @brief 阻塞当前线程，最多 @p timeout_ns 纳秒
  *
- * @param timeout_ns 等待的纳秒数。0 = 永久等待
+ * @param timeout_ns 等待的纳秒数。0 = 不等待，WAIT_FOREVER_NS = 永久等待
  * @return >0  被外部事件提前唤醒时的剩余纳秒数
  * @return 0   超时到期
  * @return -EINTR     被 thread_signal_wakeup 信号唤醒
  * @return -ECANCELED 被 thread_force_wakeup 强制唤醒
  *
- * @note 基于高精度 timer_t，精度为纳秒级。timeout_ns=0 表示永久等待。
+ * @note 基于高精度 timer_t，精度为纳秒级。
  *       必须在线程上下文调用，内部持有 cpulock。
  */
 int64_t schedule_timeout_ns(uint64_t timeout_ns);
@@ -97,7 +97,7 @@ bool_t wake_up_all(wait_queue_t *wq);
  * @brief 内部辅助：将当前线程加入等待队列并阻塞（tick 版本）
  *
  * @param wq            等待队列
- * @param timeout_ticks 超时 tick 数，0 = 无超时
+ * @param timeout_ticks 超时 tick 数，0 = 不等待，WAIT_FOREVER = 永久等待
  * @return 同 schedule_timeout
  */
 mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
@@ -106,7 +106,7 @@ mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks);
  * @brief 内部辅助：将当前线程加入等待队列并阻塞（纳秒版本）
  *
  * @param wq          等待队列
- * @param timeout_ns  超时纳秒数，0 = 无超时
+ * @param timeout_ns  超时纳秒数，0 = 不等待，WAIT_FOREVER_NS = 永久等待
  * @return 同 schedule_timeout_ns
  */
 int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns);
@@ -121,14 +121,27 @@ int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns);
  *
  * @param wq            要等待的队列
  * @param condition     可反复求值的布尔表达式
- * @param timeout_ticks 最大等待 tick 数
+ * @param timeout_ticks 最大等待 tick 数。0=不等待，WAIT_FOREVER=永久等待
  * @return              >0 条件为真，0 超时，<0 异常唤醒
  */
 #define wait_event_timeout(wq, condition, timeout_ticks)         \
     ({                                                           \
-        mword_t __ret = (mword_t)(timeout_ticks);                 \
-        while (!(condition) && __ret > 0)                        \
-            __ret = __wait_event_sleep(wq, (umword_t)__ret);     \
+        mword_t __ret;                                           \
+        umword_t __toval = (umword_t)(timeout_ticks);            \
+        if (__toval == 0) {                                      \
+            /* 不等待：仅检查一次条件 */                            \
+            __ret = (condition) ? 1 : 0;                         \
+        } else if (__toval == WAIT_FOREVER) {                    \
+            /* 永久等待直到条件为真或异常唤醒 */                     \
+            __ret = 1;                                           \
+            while (!(condition) && __ret > 0)                    \
+                __ret = __wait_event_sleep(wq, WAIT_FOREVER);    \
+        } else {                                                 \
+            /* 有限超时，跟踪剩余 tick */                          \
+            __ret = (mword_t)__toval;                            \
+            while (!(condition) && __ret > 0)                    \
+                __ret = __wait_event_sleep(wq, (umword_t)__ret); \
+        }                                                        \
         __ret;                                                   \
     })
 
@@ -144,29 +157,40 @@ int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns);
  *
  * @param wq          要等待的队列
  * @param condition   可反复求值的布尔表达式
- * @param timeout_ns  最大等待纳秒数，0 = 无限等待
+ * @param timeout_ns  最大等待纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return            >0 条件为真，0 超时，<0 异常唤醒
  */
-#define wait_event_timeout_ns(wq, condition, timeout_ns)                 \
-    ({                                                                   \
-        int64_t __ret = 0;                                               \
-        uint64_t __deadline = time_now_ns() + (uint64_t)(timeout_ns);    \
-        while (!(condition)) {                                           \
-            uint64_t __now = time_now_ns();                              \
-            uint64_t __rem = (__deadline > __now)                        \
-                             ? (__deadline - __now) : 0;                 \
-            if (__rem == 0) { __ret = 0; break; }                        \
-            __ret = __wait_event_sleep_ns(wq, __rem);                    \
-            if (__ret <= 0) break;                                       \
-        }                                                                \
-        __ret;                                                           \
+#define wait_event_timeout_ns(wq, condition, timeout_ns)            \
+    ({                                                              \
+        int64_t __ret = 0;                                          \
+        uint64_t __toval = (uint64_t)(timeout_ns);                  \
+        if (__toval == 0) {                                         \
+            /* 不等待：仅检查一次条件 */                               \
+            __ret = (condition) ? 1 : 0;                            \
+        } else if (__toval == WAIT_FOREVER_NS) {                    \
+            /* 永久等待直到条件为真或异常唤醒 */                        \
+            while (!(condition))                                    \
+                __ret = __wait_event_sleep_ns(wq, WAIT_FOREVER_NS); \
+        } else {                                                    \
+            /* 有限超时，基于绝对 deadline 跟踪剩余时间 */              \
+            uint64_t __deadline = time_now_ns() + __toval;          \
+            while (!(condition)) {                                  \
+                uint64_t __now = time_now_ns();                     \
+                uint64_t __rem = (__deadline > __now)               \
+                                 ? (__deadline - __now) : 0;        \
+                if (__rem == 0) { __ret = 0; break; }               \
+                __ret = __wait_event_sleep_ns(wq, __rem);           \
+                if (__ret <= 0) break;                              \
+            }                                                       \
+        }                                                           \
+        __ret;                                                      \
     })
 
 /**
- * @brief 等待条件为真 (无限等待)
+ * @brief 等待条件为真 (永久等待)
  */
 #define wait_event(wq, condition) \
-    wait_event_timeout(wq, condition, 0)
+    wait_event_timeout(wq, condition, WAIT_FOREVER)
 
 /**
  * @brief 向指定线程发送信号唤醒

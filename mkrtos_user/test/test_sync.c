@@ -32,7 +32,7 @@ static int test_mutex_lock_unlock(void)
     int mtx = mutex_create();
     TEST_ASSERT_OK(mtx, "mutex_create");
 
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock");
     TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
     return 0;
@@ -60,7 +60,7 @@ static int test_mutex_trylock_busy(void)
     int mtx = mutex_create();
     TEST_ASSERT_OK(mtx, "mutex_create");
 
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock (first)");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock (first)");
     TEST_ASSERT_ERRNO(mutex_trylock(mtx), EBUSY, "mutex_trylock on held");
     TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
@@ -75,8 +75,8 @@ static int test_mutex_deadlock(void)
     int mtx = mutex_create();
     TEST_ASSERT_OK(mtx, "mutex_create");
 
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock (first)");
-    TEST_ASSERT_ERRNO(mutex_lock(mtx, 0), EDEADLK, "mutex_lock (second, same thread)");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock (first)");
+    TEST_ASSERT_ERRNO(mutex_lock(mtx, WAIT_FOREVER), EDEADLK, "mutex_lock (second, same thread)");
     TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
     return 0;
@@ -95,7 +95,7 @@ static int test_mutex_unlock_not_owner(void)
 
     /* 加锁后由"另一个上下文"解锁 — 单线程中无法测试，
      * 但确保加锁再解锁后，再解锁返回 EPERM */
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock");
     TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
     TEST_ASSERT_ERRNO(mutex_unlock(mtx), EPERM, "mutex_unlock after already unlocked");
 
@@ -113,7 +113,7 @@ static int test_mutex_bad_handle(void)
     for (int i = 0; i < 4; i++)
     {
         int h = bad_handles[i];
-        TEST_ASSERT_ERRNO(mutex_lock(h, 0), EINVAL, "mutex_lock bad handle");
+        TEST_ASSERT_ERRNO(mutex_lock(h, WAIT_FOREVER), EINVAL, "mutex_lock bad handle");
         TEST_ASSERT_ERRNO(mutex_trylock(h), EINVAL, "mutex_trylock bad handle");
         TEST_ASSERT_ERRNO(mutex_unlock(h), EINVAL, "mutex_unlock bad handle");
         TEST_ASSERT_ERRNO(mutex_destroy(h), EINVAL, "mutex_destroy bad handle");
@@ -186,7 +186,7 @@ static int test_sem_wait_post(void)
     TEST_ASSERT_OK(sem, "sem_create");
 
     TEST_ASSERT_EQ(sem_post(sem), 0, "sem_post");
-    TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
     TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
     return 0;
 }
@@ -216,7 +216,7 @@ static int test_sem_overflow(void)
     TEST_ASSERT_ERRNO(sem_post(sem), EOVERFLOW, "sem_post (second, overflow)");
 
     /* wait 消费掉后可以再 post */
-    TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
     TEST_ASSERT_EQ(sem_post(sem), 0, "sem_post (after wait)");
 
     TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
@@ -240,7 +240,7 @@ static int test_sem_post_before_wait(void)
     /* wait 3 次 */
     for (int i = 0; i < 3; i++)
     {
-        TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
+        TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
     }
 
     /* 此时 count 应为 0 */
@@ -260,7 +260,7 @@ static int test_sem_bad_handle(void)
     for (int i = 0; i < 4; i++)
     {
         int h = bad_handles[i];
-        TEST_ASSERT_ERRNO(sem_wait(h, 0), EINVAL, "sem_wait bad handle");
+        TEST_ASSERT_ERRNO(sem_wait(h, WAIT_FOREVER), EINVAL, "sem_wait bad handle");
         TEST_ASSERT_ERRNO(sem_trywait(h), EINVAL, "sem_trywait bad handle");
         TEST_ASSERT_ERRNO(sem_post(h), EINVAL, "sem_post bad handle");
         TEST_ASSERT_ERRNO(sem_destroy(h), EINVAL, "sem_destroy bad handle");
@@ -333,12 +333,12 @@ static int test_sem_get_count(void)
     TEST_ASSERT_EQ(sem_get_count(sem), 3, "sem_get_count after 3 posts");
 
     /* wait 后递减 */
-    TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
     TEST_ASSERT_EQ(sem_get_count(sem), 2, "sem_get_count after 1 wait");
 
     /* 消费完 */
-    TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
-    TEST_ASSERT_EQ(sem_wait(sem, 0), 0, "sem_wait");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem_wait");
     TEST_ASSERT_EQ(sem_get_count(sem), 0, "sem_get_count all consumed");
 
     TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
@@ -354,7 +354,7 @@ static int test_mutex_lock_ns_timeout(void)
     TEST_ASSERT_OK(mtx, "mutex_create");
 
     /* 先锁一次 */
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock (first)");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock (first)");
 
     /* 同线程再加锁，带 100ms (100_000_000ns) 超时 → 死锁检测优先返回 EDEADLK */
     TEST_ASSERT_ERRNO(mutex_lock_ns(mtx, 100000000ULL), EDEADLK,
@@ -407,7 +407,7 @@ static void worker_mutex_contention(void *arg)
 
     for (i = 0; i < ctx->iterations; i++)
     {
-        mutex_lock(ctx->mtx, 0);
+        mutex_lock(ctx->mtx, WAIT_FOREVER);
         ctx->counter++;
         mutex_unlock(ctx->mtx);
     }
@@ -467,7 +467,7 @@ static void worker_producer(void *arg)
 
     for (i = 0; i < ctx->iterations; i++)
     {
-        sem_wait(ctx->sem_empty, 0);
+        sem_wait(ctx->sem_empty, WAIT_FOREVER);
         ctx->value = i * 2 + 1;
         sem_post(ctx->sem_full);
     }
@@ -559,7 +559,7 @@ static int test_mutex_timeout_multithread(void)
     ctx.sem_done  = sem_done;
 
     /* 主线程先加锁 */
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock main");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock main");
 
     /* 创建工作线程 */
     int tid = thread_create(worker_mutex_timeout,
@@ -595,7 +595,7 @@ struct hold_and_exit_ctx {
 static void worker_hold_and_exit(void *arg)
 {
     struct hold_and_exit_ctx *a = (struct hold_and_exit_ctx *)arg;
-    mutex_lock(a->mtx, 0);
+    mutex_lock(a->mtx, WAIT_FOREVER);
     sem_post(a->sem);
     /* 注意：不调用 mutex_unlock，直接退出 */
     thread_exit();
@@ -633,7 +633,7 @@ static int test_mutex_auto_release_on_exit(void)
      * zombie 已被 idle 收割、thread_release 已清理 mutex holder，
      * 因此 lock 应直接成功返回 0。
      */
-    TEST_ASSERT_EQ(mutex_lock(mtx, 0), 0, "mutex_lock after zombie reaped");
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex_lock after zombie reaped");
     TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex_unlock");
 
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");

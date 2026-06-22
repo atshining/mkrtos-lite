@@ -61,7 +61,7 @@ int sem_wait(semaphore_t *sem);
 /**
  * @brief P 操作 — 等待信号量，带超时（毫秒）
  *
- * @param timeout_ms 超时时间 (毫秒)，0 表示永久等待
+ * @param timeout_ms 超时时间 (毫秒)。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-ETIMEDOUT 超时
  */
 int sem_wait_timeout(semaphore_t *sem, umword_t timeout_ms);
@@ -69,7 +69,7 @@ int sem_wait_timeout(semaphore_t *sem, umword_t timeout_ms);
 /**
  * @brief P 操作 — 等待信号量，带纳秒超时
  *
- * @param timeout_ns 超时时间 (纳秒)，0 表示永久等待
+ * @param timeout_ns 超时时间 (纳秒)。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时
  */
 int sem_wait_timeout_ns(semaphore_t *sem, uint64_t timeout_ns);

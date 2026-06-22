@@ -101,7 +101,7 @@ int mq_send(message_queue_t *mq, const void *data);
 /**
  * @brief 发送消息，带超时（毫秒）
  *
- * @param timeout_ms 超时时间（毫秒），0 = 永久等待
+ * @param timeout_ms 超时时间（毫秒）。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EIDRM 队列已销毁
  */
 int mq_send_timeout(message_queue_t *mq, const void *data,
@@ -110,7 +110,7 @@ int mq_send_timeout(message_queue_t *mq, const void *data,
 /**
  * @brief 发送消息，带纳秒超时
  *
- * @param timeout_ns 超时时间（纳秒），0 = 永久等待
+ * @param timeout_ns 超时时间（纳秒）。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EIDRM 队列已销毁
  */
 int mq_send_timeout_ns(message_queue_t *mq, const void *data,
@@ -145,7 +145,7 @@ ssize_t mq_recv(message_queue_t *mq, void *buf);
 /**
  * @brief 接收消息，带超时（毫秒）
  *
- * @param timeout_ms 超时时间（毫秒），0 = 永久等待
+ * @param timeout_ms 超时时间（毫秒）。0=不等待，WAIT_FOREVER=永久等待
  * @return msg_size 成功，-ETIMEDOUT 超时，-EIDRM 队列已销毁
  */
 ssize_t mq_recv_timeout(message_queue_t *mq, void *buf,
@@ -154,7 +154,7 @@ ssize_t mq_recv_timeout(message_queue_t *mq, void *buf,
 /**
  * @brief 接收消息，带纳秒超时
  *
- * @param timeout_ns 超时时间（纳秒），0 = 永久等待
+ * @param timeout_ns 超时时间（纳秒）。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return msg_size 成功，-ETIMEDOUT 超时，-EIDRM 队列已销毁
  */
 ssize_t mq_recv_timeout_ns(message_queue_t *mq, void *buf,

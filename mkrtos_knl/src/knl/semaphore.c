@@ -62,7 +62,7 @@ semaphore_t *sem_create(int initial_count, int max_count)
  * @brief P 操作的内部实现
  *
  * @param sem        信号量
- * @param timeout_ns 超时纳秒数，0 = 永久等待
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时
  */
 static int sem_wait_inner(semaphore_t *sem, uint64_t timeout_ns)
@@ -78,6 +78,13 @@ static int sem_wait_inner(semaphore_t *sem, uint64_t timeout_ns)
         sem->count--;
         cpulock_set(status);
         return 0;
+    }
+
+    /* 非阻塞：资源不足，立即返回 */
+    if (timeout_ns == 0)
+    {
+        cpulock_set(status);
+        return -ETIMEDOUT;
     }
 
     /* 慢速路径：资源不足，需要阻塞等待 */
@@ -142,19 +149,25 @@ static int sem_wait_inner(semaphore_t *sem, uint64_t timeout_ns)
  */
 int sem_wait(semaphore_t *sem)
 {
-    return sem_wait_inner(sem, 0);
+    return sem_wait_inner(sem, WAIT_FOREVER_NS);
 }
 
 /**
  * @brief P 操作 — 等待信号量，带毫秒超时
+ *
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  */
 int sem_wait_timeout(semaphore_t *sem, umword_t timeout_ms)
 {
+    if (timeout_ms == WAIT_FOREVER)
+        return sem_wait_inner(sem, WAIT_FOREVER_NS);
     return sem_wait_inner(sem, MS_TO_NS(timeout_ms));
 }
 
 /**
  * @brief P 操作 — 等待信号量，带纳秒超时
+ *
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  */
 int sem_wait_timeout_ns(semaphore_t *sem, uint64_t timeout_ns)
 {

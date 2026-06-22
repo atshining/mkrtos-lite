@@ -85,10 +85,22 @@ static bool_t timeout_wake_cb(timer_t *tmr, void *arg)
     return __thread_wakeup_common(th, 0);
 }
 
+/**
+ * @brief 判断是否为有限超时（非零且非永久等待）
+ */
+static inline bool_t timeout_is_finite(uint64_t timeout_ns)
+{
+    return (timeout_ns != 0) && (timeout_ns != WAIT_FOREVER_NS);
+}
+
 /* ================================================================
  * schedule_timeout_ns — 阻塞当前线程（纳秒精度）
  *
- * 核心实现。基于高精度 timer_t，timeout_ns=0 表示永久等待。
+ * 核心实现。基于高精度 timer_t。
+ *   timeout_ns = 0            → 不等待，立即返回
+ *   timeout_ns = WAIT_FOREVER_NS → 永久等待
+ *   其他值                      → 有限超时等待
+ *
  * 返回:
  *   >0        剩余纳秒数（正常唤醒）
  *    0        超时到期
@@ -102,13 +114,17 @@ int64_t schedule_timeout_ns(uint64_t timeout_ns)
     uint64_t start_ns;
     mword_t status;
 
+    /* 0 = 不等待，立即返回 */
+    if (timeout_ns == 0)
+        return 0;
+
     status = cpulock_lock();
     start_ns = time_now_ns();
 
     thread_set_state(cur, THREAD_SUSPEND);
     scheduler_del(&cur->sche);
 
-    if (timeout_ns > 0)
+    if (timeout_is_finite(timeout_ns))
     {
         cur->sleep_timer.callback = timeout_wake_cb;
         cur->sleep_timer.arg = NULL;
@@ -119,7 +135,7 @@ int64_t schedule_timeout_ns(uint64_t timeout_ns)
 
     /* ----- 被唤醒 ----- */
 
-    if (timeout_ns > 0)
+    if (timeout_is_finite(timeout_ns))
     {
         timer_stop(&cur->sleep_timer);
     }
@@ -144,7 +160,7 @@ int64_t schedule_timeout_ns(uint64_t timeout_ns)
     }
 
     /* 计算剩余纳秒 */
-    if (timeout_ns > 0)
+    if (timeout_is_finite(timeout_ns))
     {
         uint64_t now_ns = time_now_ns();
         uint64_t elapsed_ns = now_ns - start_ns;
@@ -166,12 +182,19 @@ int64_t schedule_timeout_ns(uint64_t timeout_ns)
 
 /* ================================================================
  * schedule_timeout — 基于 schedule_timeout_ns 的 tick 兼容包装
+ *
+ *   ticks = 0            → 不等待，立即返回
+ *   ticks = WAIT_FOREVER → 永久等待
+ *   其他值                → 有限 tick 等待
  * ================================================================ */
 
 mword_t schedule_timeout(umword_t ticks)
 {
     if (ticks == 0)
-        return (mword_t)schedule_timeout_ns(0);  /* 永久等待，透传 sentinel */
+        return 0;  /* 不等待 */
+
+    if (ticks == WAIT_FOREVER)
+        return (mword_t)schedule_timeout_ns(WAIT_FOREVER_NS);
 
     uint64_t timeout_ns = time_ticks_to_ns(ticks);
     int64_t remaining_ns = schedule_timeout_ns(timeout_ns);
@@ -286,19 +309,33 @@ int64_t __wait_event_sleep_ns(wait_queue_t *wq, uint64_t timeout_ns)
 /* ================================================================
  * __wait_event_sleep — 将当前线程加入等待队列并阻塞（tick 版）
  *
+ *   timeout_ticks = 0            → 不等待，立即返回 -ETIMEDOUT
+ *   timeout_ticks = WAIT_FOREVER → 永久等待
+ *   其他值                        → 有限 tick 等待
+ *
  * 独立实现而非包装 __wait_event_sleep_ns，因为调用方
  * （wait_event_timeout 宏）期望返回值是剩余 tick 数。
  * ================================================================ */
 
 mword_t __wait_event_sleep(wait_queue_t *wq, umword_t timeout_ticks)
 {
-    uint64_t timeout_ns = (timeout_ticks == 0) ? 0 : time_ticks_to_ns(timeout_ticks);
-    int64_t remaining_ns = __wait_event_sleep_ns(wq, timeout_ns);
+    uint64_t timeout_ns;
+    int64_t remaining_ns;
+
+    if (timeout_ticks == 0)
+        return (mword_t)-ETIMEDOUT;  /* 不等待 */
+
+    if (timeout_ticks == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = time_ticks_to_ns(timeout_ticks);
+
+    remaining_ns = __wait_event_sleep_ns(wq, timeout_ns);
 
     if (remaining_ns <= 0)
         return (mword_t)remaining_ns;
 
-    if (timeout_ticks == 0)
+    if (timeout_ticks == WAIT_FOREVER)
         return 1;  /* 永久等待被正常唤醒 */
 
     return (mword_t)time_ns_to_ticks((uint64_t)remaining_ns);

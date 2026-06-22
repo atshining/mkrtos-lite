@@ -11,6 +11,22 @@
 
 #include <syscall.h>
 #include <errno.h>
+#include <stdint.h>
+
+/**
+ * @brief 超时永久等待哨兵值
+ *
+ * 超时参数语义：0 = 不等待（立即返回），WAIT_FOREVER = 永久等待。
+ * 用于 unsigned long 类型的 ms 超时参数。
+ */
+#define WAIT_FOREVER    ((unsigned long)0xFFFFFFFF)
+
+/**
+ * @brief 超时永久等待哨兵值（纳秒版本）
+ *
+ * 用于 unsigned long long 类型的纳秒超时参数。
+ */
+#define WAIT_FOREVER_NS ((unsigned long long)0xFFFFFFFFFFFFFFFF)
 
 /* ================================================================
  * Mutex 操作
@@ -30,7 +46,7 @@ static inline int mutex_create(void)
 /**
  * @brief 锁定互斥锁
  * @param handle     互斥锁句柄
- * @param timeout_ms 超时毫秒数 (0 = 永久等待)
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-1 失败 (errno: EDEADLK 死锁, ETIMEDOUT 超时)
  */
 static inline int mutex_lock(int handle, unsigned long timeout_ms)
@@ -67,7 +83,7 @@ static inline int mutex_unlock(int handle)
 /**
  * @brief 带纳秒超时的锁定互斥锁
  * @param handle     互斥锁句柄
- * @param timeout_ns 超时纳秒数 (0 = 永久等待)
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-1 失败 (errno: EDEADLK, ETIMEDOUT)
  */
 static inline int mutex_lock_ns(int handle, unsigned long long timeout_ns)
@@ -111,7 +127,7 @@ static inline int sem_create(int initial_count, int max_count)
 /**
  * @brief 等待信号量 (P 操作)
  * @param handle     信号量句柄
- * @param timeout_ms 超时毫秒数 (0 = 永久等待)
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  * @return 0 成功，-1 失败 (errno: ETIMEDOUT 超时)
  */
 static inline int sem_wait(int handle, unsigned long timeout_ms)
@@ -124,7 +140,7 @@ static inline int sem_wait(int handle, unsigned long timeout_ms)
 /**
  * @brief 等待信号量 (P 操作)，带纳秒超时
  * @param handle     信号量句柄
- * @param timeout_ns 超时纳秒数 (0 = 永久等待)
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-1 失败 (errno: ETIMEDOUT 超时)
  */
 static inline int sem_wait_ns(int handle, unsigned long long timeout_ns)

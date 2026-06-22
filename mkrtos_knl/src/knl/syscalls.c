@@ -175,7 +175,7 @@ static long sys_mutex_lock(entry_frame_t *entry)
 
     mutex = container_of(kobj, mutex_t, kobj);
 
-    if (timeout_ms == 0)
+    if (timeout_ms == WAIT_FOREVER)
         return mutex_lock(mutex);
     else
         return mutex_lock_timeout(mutex, timeout_ms);
@@ -270,7 +270,7 @@ static long sys_sem_wait(entry_frame_t *entry)
 
     sem = container_of(kobj, semaphore_t, kobj);
 
-    if (timeout_ms == 0)
+    if (timeout_ms == WAIT_FOREVER)
         return sem_wait(sem);
     else
         return sem_wait_timeout(sem, timeout_ms);
@@ -392,7 +392,7 @@ static long sys_sem_wait_ns(entry_frame_t *entry)
  * 让出 CPU 使 idle 线程有机会回收僵尸资源。
  * 基于 schedule_timeout，1 tick = 1ms（CONFIG_SYS_SCHE_HZ=1000）。
  *
- * @param timeout_ms 挂起毫秒数，0 = 立即返回（仅 yield）
+ * @param timeout_ms 挂起毫秒数，0 = 立即返回，WAIT_FOREVER = 永久等待
  * @return >0 被提前唤醒，0 超时到期
  */
 static long sys_sleep_ms(entry_frame_t *entry)

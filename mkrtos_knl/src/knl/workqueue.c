@@ -201,7 +201,7 @@ static void worker_thread_entry(void *arg)
             thread_t *cur = thread_get_current();
             cur->blocking_wq = &wq->worker_wq;
             slist_add_append(&wq->worker_wq.wait_list, &cur->wait_node);
-            schedule_timeout(0);
+            schedule_timeout(WAIT_FOREVER);
 
             if (cur->blocking_wq == &wq->worker_wq)
             {
@@ -434,7 +434,7 @@ void flush_workqueue(workqueue_t *wq)
         thread_t *cur = thread_get_current();
         cur->blocking_wq = &wq->flush_wq;
         slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
-        schedule_timeout(0);
+        schedule_timeout(WAIT_FOREVER);
 
         if (cur->blocking_wq == &wq->flush_wq)
         {
@@ -496,7 +496,7 @@ static void do_destroy_cleanup(workqueue_t *wq)
         {
             cur->blocking_wq = &wq->flush_wq;
             slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
-            schedule_timeout(0);
+            schedule_timeout(WAIT_FOREVER);
 
             if (cur->blocking_wq == &wq->flush_wq)
             {

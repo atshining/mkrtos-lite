@@ -250,22 +250,7 @@ uint64_t time_now_ns(void)
 
 static uint64_t next_event_ns(uint64_t now_ns)
 {
-    uint64_t timer_expiry = timer_next_expiry_ns();
-    uint64_t thread_expiry_ns = 0;
-    uint64_t earliest;
-    umword_t next_tick = thread_timeout_next_tick();
-
-    if (next_tick != 0)
-        thread_expiry_ns = (uint64_t)next_tick * g_tick_period_ns;
-
-    /* 取定时器与线程超时中最早者 */
-    if (timer_expiry == 0)
-        earliest = thread_expiry_ns;
-    else if (thread_expiry_ns == 0)
-        earliest = timer_expiry;
-    else
-        earliest = (timer_expiry < thread_expiry_ns) ? timer_expiry
-                                                      : thread_expiry_ns;
+    uint64_t earliest = timer_next_expiry_ns();
 
 #if CONFIG_TIME_SLICE_TICKS > 0
     /*
@@ -441,11 +426,10 @@ void SysTick_Handler(void)
 
     /*
      * 收集所有子系统的调度需求，ISR 末尾统一切换。
-     * thread_timeout_check / timer_process_expired 返回 TRUE
-     * 表示内部有更高优先级线程被唤醒，需要重新调度。
+     * timer_process_expired 返回 TRUE 表示内部有更高优先级
+     * 线程被唤醒，需要重新调度。
      */
-    bool_t need_sched;
-    need_sched  = thread_timeout_check();
+    bool_t need_sched = FALSE;
 #if IS_ENABLED(CONFIG_HIGH_RES_TIMER)
     need_sched |= timer_process_expired(g_time_ns);
 #endif

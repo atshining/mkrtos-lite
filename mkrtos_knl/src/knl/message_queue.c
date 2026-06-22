@@ -241,6 +241,13 @@ static int mq_send_inner(message_queue_t *mq, const void *data,
         goto do_send;
     }
 
+    /* 非阻塞：队列满，立即返回 */
+    if (timeout_ns == 0)
+    {
+        cpulock_set(status);
+        return -ETIMEDOUT;
+    }
+
     /* 慢速路径：队列满，阻塞等待 */
     wait_add_waiter_prio(&mq->send_wait, cur);
 
@@ -296,12 +303,14 @@ do_send:
 
 int mq_send(message_queue_t *mq, const void *data)
 {
-    return mq_send_inner(mq, data, 0);
+    return mq_send_inner(mq, data, WAIT_FOREVER_NS);
 }
 
 int mq_send_timeout(message_queue_t *mq, const void *data,
                     umword_t timeout_ms)
 {
+    if (timeout_ms == WAIT_FOREVER)
+        return mq_send_inner(mq, data, WAIT_FOREVER_NS);
     return mq_send_inner(mq, data, MS_TO_NS(timeout_ms));
 }
 
@@ -407,6 +416,13 @@ static ssize_t mq_recv_inner(message_queue_t *mq, void *buf,
         return -EIDRM;
     }
 
+    /* 非阻塞：队列空，立即返回 */
+    if (timeout_ns == 0)
+    {
+        cpulock_set(status);
+        return -ETIMEDOUT;
+    }
+
     /* 慢速路径：队列空，阻塞等待 */
     wait_add_waiter_prio(&mq->recv_wait, cur);
 
@@ -464,12 +480,14 @@ do_recv:
 
 ssize_t mq_recv(message_queue_t *mq, void *buf)
 {
-    return mq_recv_inner(mq, buf, 0);
+    return mq_recv_inner(mq, buf, WAIT_FOREVER_NS);
 }
 
 ssize_t mq_recv_timeout(message_queue_t *mq, void *buf,
                         umword_t timeout_ms)
 {
+    if (timeout_ms == WAIT_FOREVER)
+        return mq_recv_inner(mq, buf, WAIT_FOREVER_NS);
     return mq_recv_inner(mq, buf, MS_TO_NS(timeout_ms));
 }
 

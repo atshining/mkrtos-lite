@@ -143,7 +143,7 @@ mutex_t *mutex_create(void)
  * @brief 锁定互斥锁的内部实现
  *
  * @param mutex      互斥锁
- * @param timeout_ns 超时纳秒数，0 = 永久等待
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
 static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
@@ -168,6 +168,13 @@ static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
     {
         cpulock_set(status);
         return -EDEADLK;
+    }
+
+    /* 非阻塞：锁被持有且不是本线程，立即返回 */
+    if (timeout_ns == 0)
+    {
+        cpulock_set(status);
+        return -ETIMEDOUT;
     }
 
     /* 慢速路径：需要阻塞等待 */
@@ -218,19 +225,25 @@ static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
  */
 int mutex_lock(mutex_t *mutex)
 {
-    return mutex_lock_inner(mutex, 0);
+    return mutex_lock_inner(mutex, WAIT_FOREVER_NS);
 }
 
 /**
  * @brief 带毫秒超时的锁定互斥锁
+ *
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
  */
 int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms)
 {
+    if (timeout_ms == WAIT_FOREVER)
+        return mutex_lock_inner(mutex, WAIT_FOREVER_NS);
     return mutex_lock_inner(mutex, MS_TO_NS(timeout_ms));
 }
 
 /**
  * @brief 带纳秒超时的锁定互斥锁
+ *
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
  */
 int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns)
 {

@@ -172,7 +172,7 @@ static int uart_write(void *priv, const uint8_t *buf, size_t len, int flags)
  * @brief UART 读操作 - 支持阻塞/非阻塞模式
  *
  * 阻塞模式：mq_recv 阻塞等待首字节，然后非阻塞批量读取后续字节。
- * 非阻塞模式：mq_recv_timeout_ns(1ns) 非阻塞尝试读取，无数据立即返回。
+ * 非阻塞模式：mq_recv_timeout_ns(0) 非阻塞尝试读取，无数据立即返回。
  *
  * 并发保护由消息队列内部 cpulock 提供，无需额外 spinlock。
  */
@@ -193,7 +193,7 @@ static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
         while (count < len)
         {
             ssize_t ret = mq_recv_timeout_ns(&uart_rx_mq,
-                                              buf + count, (uint64_t)1);
+                                              buf + count, 0);
             if (ret <= 0)
             {
                 break;
@@ -216,7 +216,7 @@ static int uart_read(void *priv, uint8_t *buf, size_t len, int flags)
         /* 批量读取后续已有数据（非阻塞） */
         while (count < len)
         {
-            ret = mq_recv_timeout_ns(&uart_rx_mq, buf + count, (uint64_t)1);
+            ret = mq_recv_timeout_ns(&uart_rx_mq, buf + count, 0);
             if (ret <= 0)
             {
                 break;
@@ -313,7 +313,7 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     {
         uint8_t dummy;
         /* 非阻塞排空消息队列 */
-        while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, (uint64_t)1) > 0)
+        while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 0) > 0)
         {
         }
         return 0;
@@ -350,7 +350,7 @@ static int uart_close(void *priv)
     (void)priv;
 
     /* 非阻塞排空消息队列中残留的未读数据 */
-    while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, (uint64_t)1) > 0)
+    while (mq_recv_timeout_ns(&uart_rx_mq, &dummy, 0) > 0)
     {
     }
 
