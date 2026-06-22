@@ -31,7 +31,7 @@
 
 static void worker_thread_entry(void *arg);
 static bool_t delayed_work_timer_cb(timer_t *tmr, void *arg);
-static void workqueue_release(kobject_t *kobj);
+static bool_t workqueue_release(kobject_t *kobj);
 static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_isr);
 static void do_destroy_cleanup(workqueue_t *wq);
 
@@ -144,10 +144,11 @@ int workqueue_init(workqueue_t *wq, const char *name, int worker_prio, size_t st
  * workqueue_release — kobject 引用计数归零时释放内存（仅动态创建）
  * ================================================================ */
 
-static void workqueue_release(kobject_t *kobj)
+static bool_t workqueue_release(kobject_t *kobj)
 {
     workqueue_t *wq = container_of(kobj, workqueue_t, kobj);
     kmem_free(wq);
+    return FALSE;
 }
 
 /* ================================================================

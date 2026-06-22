@@ -167,3 +167,23 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
     th->sp.ctrl_reg = 0xFFFFFFFD;                   /* 非特权 PSP */
     th->sp.primask  = 0;
 }
+
+/**
+ * @brief 调用线程的延迟回调并清除
+ *
+ * 由 deferred_callback_entry 蹦床在特权 Thread 模式下调用。
+ * 先保存 cb 指针到局部变量，清除字段后再调用 — 防止回调中递归触发。
+ *
+ * @param th 当前线程（调用 thread_get_current() 获取）
+ */
+void deferred_callback_dispatch(thread_t *th)
+{
+    thread_deferred_cb_t cb = th->deferred_cb;
+    if (cb)
+    {
+        th->deferred_cb = NULL;
+        _dmb(ish);
+        cb(th);
+        /* cb 可能调用 thread_exit_arch() 永不返回 */
+    }
+}

@@ -46,7 +46,7 @@ static void idle(void *arg)
          * → thread_schedule() 路径中触发 scheduler.c:170 断言。
          * 待调查 mutex_destroy 内部调度器交互问题后启用。
          */
-        /* task_reap_dead(); */
+        task_reap_dead();
 
         /*
          * WFI 安全条件：

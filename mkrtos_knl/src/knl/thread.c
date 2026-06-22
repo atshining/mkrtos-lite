@@ -54,131 +54,59 @@ static void thread_id_free(int tid)
     cpulock_set(status);
 }
 
-static void thread_release(kobject_t *kobj)
+static bool_t thread_release(kobject_t *kobj)
 {
     thread_t *th = container_of(kobj, thread_t, kobj);
     task_t *tk = th->tk;
+    bool_t need_resched = FALSE;
 
-    /*
-     * 清理线程与所有同步对象的关系（waiter + holder）。
-     * 此时线程已标记 DYING，由 idle 线程在 zombie 回收时调用，
-     * 不会与其他线程竞争。
-     */
-    bool_t is_last_thread = FALSE;
+    /* 线程退出时 wait_node 必须已被 thread_force_wakeup 清理 */
+    assert(slist_is_empty(&th->wait_node));
+
+    /* sleep_timer 是异步的，必须在回收时停止以防竞态 */
+    timer_stop(&th->sleep_timer);
 
     if (tk)
     {
+        /* 释放持有的所有 mutex，唤醒等待者 */
+        need_resched = mutex_cleanup_for_thread(tk, th);
+
+        /* 从 task 的 thread_list 中移除 */
         mword_t status = cpulock_lock();
+        task_detach_thread(tk, th);
 
-        /* 无条件清理自身 wait_node 和定时器 */
-        slist_del(&th->wait_node);
-        slist_init(&th->wait_node);
-        th->blocking_wq = NULL;
-        timer_stop(&th->sleep_timer);
-
-        /* 遍历 task 的 sync_table，处理 holder 角色 */
-        for (int i = 0; i < TASK_SYNC_MAX; i++)
+        /* 若是 task 最后一个线程，释放 task 级资源 */
+        if (slist_is_empty(&tk->thread_list))
         {
-            kobject_t *kobj_sync = tk->sync_table[i];
-
-            if (!kobj_sync)
-                continue;
-
-            if (kobj_sync->kobj_type == MUTEX_KOBJ_TYPE)
-            {
-                mutex_t *mtx = container_of(kobj_sync, mutex_t, kobj);
-
-                if (mtx->holder == th)
-                {
-                    /*
-                     * 异常唤醒所有等待者 → 各等待者从
-                     * schedule_timeout_ns 返回 -ECANCELED。
-                     */
-                    thread_t *waiter;
-
-                    slist_foreach(waiter, &mtx->wait_list, wait_node)
-                    {
-                        thread_force_wakeup(waiter);
-                    }
-                    mtx->holder = NULL;
-                }
-            }
-            else if (kobj_sync->kobj_type == SEMAPHORE_KOBJ_TYPE)
-            {
-                /*
-                 * 信号量无 holder 概念，线程的 waiter 关系
-                 * 已由上方 slist_del(&th->wait_node) 清理。
-                 * 无需额外处理。
-                 */
-            }
+            cpulock_set(status);
+            task_release_if_last(tk);
         }
-
-        slist_del(&th->kobj.task_node);
-        slist_init(&th->kobj.task_node);
-
-        /*
-         * 若为 task 的最后一个线程，释放 task 级用户 RAM。
-         * 必须在移除 task_node 后检查：slist_is_empty 为 TRUE
-         * 表示 thread_list 中无其他线程。
-         */
-        is_last_thread = slist_is_empty(&tk->thread_list);
-
-        cpulock_set(status);
-
-        if (is_last_thread)
+        else
         {
-            if (tk->mem.usp_ram)
-            {
-                mpu_mem_free(tk, tk->mem.usp_ram,
-                             tk->mem.usp_ram_regions, tk->mem.usp_ram_region_count);
-                tk->mem.usp_ram = NULL;
-                tk->mem.usp_ram_size = 0;
-                tk->mem.usp_ram_region_count = 0;
-            }
-
-            /* 标记 task 为 dead，由 idle 线程安全回收剩余资源 */
-            task_mark_dead(tk);
+            cpulock_set(status);
         }
     }
     else
     {
-        /*
-         * 无 task 的线程（如 idle 线程）：仅清理自身。
-         */
+        /* 无 task 的线程（如 idle） */
         mword_t status = cpulock_lock();
-        slist_del(&th->wait_node);
-        slist_init(&th->wait_node);
-        slist_del(&th->kobj.task_node);
-        slist_init(&th->kobj.task_node);
-        th->blocking_wq = NULL;
-        timer_stop(&th->sleep_timer);
+        task_detach_thread(NULL, th);
         cpulock_set(status);
     }
 
+    /* 释放线程私有资源 */
     if (th->k_stack)
-    {
         kmem_free_align(th->k_stack);
-    }
 
     th->usp_bottom = NULL;
     th->usp_size = 0;
-
     thread_id_free(th->tid);
-
     kmem_free_align(th);
 
-    /*
-     * 递减所属 task 的引用计数（对应 task_attach_thread 中的 ref_inc）。
-     * 若 task 引用计数归零则触发 task_release。
-     *
-     * 注意：不在此处调用 kobject_list_remove(&tk->kobj) 销毁 task。
-     * task_t 由全局 kobject_list 持有最终引用，仅在系统重置时释放。
-     * 用户 RAM 已在上方 is_last_thread 路径中通过 mpu_mem_free 回收。
-     */
     if (tk)
-    {
-        kobject_release_dec_and_check(&tk->kobj);
-    }
+        need_resched |= kobject_release_dec_and_check(&tk->kobj);
+
+    return need_resched;
 }
 static void thread_init_inner(thread_t *th)
 {
@@ -194,6 +122,8 @@ static void thread_init_inner(thread_t *th)
     th->original_prio = th->sche.prio;
     th->blocking_wq = NULL;
     th->tk = NULL;
+    th->deferred_cb = NULL;
+    th->in_syscall = 0;
     th->k_stack = NULL;
     th->k_stack_size = 0;
     th->usp_bottom = NULL;
@@ -480,4 +410,61 @@ umword_t thread_timeout_next_tick(void)
     thread_t *first = container_of(slist_first(&timeout_list),
                                    thread_t, timeout_node);
     return first->wakeup_tick;
+}
+
+/* ================================================================
+ * 线程延迟回调
+ * ================================================================ */
+
+/**
+ * @brief 设置线程延迟回调（原子写，cpulock 保护）
+ */
+void thread_deferred_cb_set(thread_t *target, thread_deferred_cb_t cb)
+{
+    mword_t status = cpulock_lock();
+    target->deferred_cb = cb;
+    _dmb(ish);
+    cpulock_set(status);
+}
+
+/**
+ * @brief 延迟回调：调用 thread_exit_arch 退出当前线程
+ */
+static void thread_terminate_cb(thread_t *th)
+{
+    (void)th;
+    thread_exit_arch();
+    __builtin_unreachable();
+}
+
+
+/**
+ * @brief 删除任意线程（包括自身）
+ *
+ * - 目标为自身：设置 deferred_cb 后让出 CPU，下次被调度时在安全点
+ *   （PendSV 重定向或 syscall 返回）执行 thread_exit_arch 退出。
+ * - 目标为其他线程：设置 deferred_cb；若目标阻塞中则强制唤醒。
+ */
+void thread_delete(thread_t *target)
+{
+    assert(target != NULL);
+
+    thread_t *self = thread_get_current();
+
+    if (target == self)
+    {
+        thread_exit_arch();
+        __builtin_unreachable();
+    }
+
+    /* 删除其他线程 */
+    mword_t status = cpulock_lock();
+
+    target->deferred_cb = thread_terminate_cb;
+    _dmb(ish);
+
+    if (thread_get_status(target) & THREAD_SUSPEND)
+        thread_force_wakeup(target);
+
+    cpulock_set(status);
 }

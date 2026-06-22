@@ -471,9 +471,9 @@ static long sys_thread_create(entry_frame_t *entry)
 /**
  * @brief 退出当前线程
  *
- * 若当前线程为主线程（usp_bottom != NULL），将 task 中所有其他线程
- * 标记为 DYING 并送入僵尸队列，确保 task 关闭时无残留线程。
- * 调用 thread_exit_arch() 进入僵尸队列，永不返回。
+ * 若当前线程为主线程（usp_bottom != NULL），通过 thread_delete
+ * 删除 task 中所有其他线程，确保 task 关闭时无残留线程。
+ * 最后调用 thread_delete(self) 退出自身，永不返回。
  */
 static long sys_thread_exit(entry_frame_t *entry)
 {
@@ -483,14 +483,14 @@ static long sys_thread_exit(entry_frame_t *entry)
     (void)entry;
 
     /*
-     * 主线程退出 → task 关闭：将所有其他线程强制送入僵尸队列。
-     * 在退出系统调用的最后一刻执行，确保 task 被彻底清理。
-     * idle 线程回收僵尸时统一释放资源。
+     * 主线程退出 → task 关闭：统一通过 thread_delete 删除所有其他线程。
+     * cpulock 支持嵌套：外层持锁保护 slist_foreach 迭代安全，
+     * thread_delete 内部的 cpulock_lock/set 不影响外层状态。
      */
     if (cur->usp_bottom != NULL && tk)
     {
         thread_t *other;
-        mword_t status = cpulock_lock();
+        mword_t s = cpulock_lock();
 
         slist_foreach(other, &tk->thread_list, kobj.task_node)
         {
@@ -500,35 +500,14 @@ static long sys_thread_exit(entry_frame_t *entry)
             if (thread_get_status(other) & THREAD_IDLE)
                 continue;
 
-            /*
-             * 若在就绪队列中，先移除。
-             * scheduler_del 内部 assert(SUSPEND)，先设状态再调用。
-             */
-            if (thread_get_status(other) & THREAD_READY)
-            {
-                thread_set_state(other, THREAD_SUSPEND);
-                thread_add_state(other, THREAD_DYING);
-                scheduler_del(&other->sche);
-            }
-            else
-            {
-                /* 阻塞中：标记 DYING，从等待队列移除 */
-                thread_set_state(other, THREAD_SUSPEND);
-                thread_add_state(other, THREAD_DYING);
-                slist_del(&other->wait_node);
-                slist_init(&other->wait_node);
-                other->blocking_wq = NULL;
-                timer_stop(&other->sleep_timer);
-            }
-
-            /* 送入僵尸队列，idle 线程统一回收 */
-            sched_defer_cleanup(other);
+            thread_delete(other);
         }
 
-        cpulock_set(status);
+        cpulock_set(s);
     }
 
-    thread_exit_arch();
+    /* 统一通过 thread_delete 退出自身 */
+    thread_delete(cur);
 
     /* never reaches here */
     __builtin_unreachable();
@@ -583,6 +562,15 @@ void syscall_entry(entry_frame_t *entry)
     /* syscall number is in r5 */
     umword_t nr = entry->regs[SC_REG5];
     long ret = -ENOSYS;
+    thread_t *cur = thread_get_current();
+
+    /*
+     * 标记当前线程正在执行系统调用。
+     * 若在此处被 PendSV 抢占，schde_to 检测到 in_syscall > 0
+     * 将跳过重定向，让线程完成 syscall 后在下方安全点处理。
+     */
+    if (cur)
+        cur->in_syscall = 1;
 
     if (nr < ARRARY_LEN(syscall_table) && syscall_table[nr])
     {
@@ -591,4 +579,23 @@ void syscall_entry(entry_frame_t *entry)
 
     /* 返回值写入 r0 */
     entry->ef_hard.rg0[0] = (umword_t)ret;
+
+    /* ================================================================
+     * Post-syscall 延迟回调检查
+     *
+     * 此时 syscall handler 已执行完毕，返回值已写入 ef_hard.rg0[0]，
+     * 处于特权 Thread 模式。若回调调用 thread_exit_arch() 则永不返回；
+     * 若回调返回，正常走 syscall_exit → svc 1 → syscall_ret_user 路径。
+     * ================================================================ */
+    if (cur && cur->deferred_cb)
+    {
+        thread_deferred_cb_t cb = cur->deferred_cb;
+        cur->deferred_cb = NULL;
+        _dmb(ish);
+        cb(cur);
+    }
+
+    /* 离开系统调用：允许 PendSV 重定向路径再次生效 */
+    if (cur)
+        cur->in_syscall = 0;
 }

@@ -10,7 +10,7 @@
 struct kobject;
 typedef struct kobject kobject_t;
 
-typedef void (*kobj_release_t)(kobject_t *kobj);
+typedef bool_t (*kobj_release_t)(kobject_t *kobj);
 
 #define KOBJ_NAME_SIZE 4
 
@@ -58,7 +58,7 @@ static inline void kobject_ref_inc(kobject_t *kobj)
 {
     ref_counter_inc(&kobj->inc);
 }
-void kobject_release_dec_and_check(kobject_t *kobj);
+bool_t kobject_release_dec_and_check(kobject_t *kobj);
 
 void kobject_set_name(kobject_t *kobj, const char *name);
 char *kobject_get_name(kobject_t *kobj);
@@ -87,4 +87,4 @@ static inline void kobject_unlock(kobject_t *kobj, mword_t status)
 void kobject_list_init(void);
 void kobject_list_add_unlock(kobject_t *kobj);
 void kobject_list_add(kobject_t *kobj);
-void kobject_list_remove(kobject_t *kobj);
+bool_t kobject_list_remove(kobject_t *kobj);

@@ -50,6 +50,19 @@ static inline char *task_get_name(task_t *task)
 }
 
 void task_attach_thread(task_t *task, thread_t *th);
+
+/**
+ * @brief 将线程从所属 task 的 thread_list 中移除（需持有 cpulock）
+ */
+void task_detach_thread(task_t *task, thread_t *th);
+
+/**
+ * @brief 若 task 中无剩余线程，释放 task 级资源并标记 dead
+ *
+ * 必须在 task_detach_thread 之后、cpulock 释放前调用。
+ * 释放 usp_ram 和 MPU regions，调用 task_mark_dead。
+ */
+void task_release_if_last(task_t *task);
 static inline char *task_get_current_name(void)
 {
     return kobject_get_name(&thread_get_current()->kobj);

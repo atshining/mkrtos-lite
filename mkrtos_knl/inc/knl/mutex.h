@@ -81,3 +81,12 @@ int mutex_unlock(mutex_t *mutex);
  * @brief 销毁动态创建的互斥锁
  */
 void mutex_destroy(mutex_t *mutex);
+
+/**
+ * @brief 释放线程在 task 中持有的所有互斥锁
+ *
+ * 遍历 task 的 sync_table，对每个被 th 持有的 mutex，
+ * 唤醒所有等待者并将 holder 置 NULL。
+ * 由 thread_release 在 zombie 回收时调用。
+ */
+bool_t mutex_cleanup_for_thread(struct task *tk, struct thread *th);

@@ -93,3 +93,22 @@ PendSV_Handler:
 		DSB
 		ISB
 		BX      LR
+
+	.global deferred_callback_entry
+	.type   deferred_callback_entry, %function
+
+/**
+ * @brief 延迟回调入口蹦床
+ *
+ * PendSV 异常返回后进入此处（特权 Thread MSP）。
+ * R1 = 原始 PC（schde_to 写入 ef_hard.rg0[1]）。
+ *
+ * 调用链：蹦床 → deferred_callback_dispatch(th) → th->deferred_cb(th)
+ * 若回调返回，bx r1 跳回原始 PC；若回调调用 thread_exit_arch，永不返回。
+ */
+deferred_callback_entry:
+		PUSH    {R1, R4-R11, LR}       @ 保存原始 PC (R1) + 被调用者寄存器
+		BL      thread_get_current
+		BL      deferred_callback_dispatch  @ R0 = thread_t*
+		POP     {R1, R4-R11, LR}       @ 恢复上下文
+		BX      R1                      @ 跳转至原始 PC（或被回调修改的地址）

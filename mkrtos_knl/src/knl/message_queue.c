@@ -145,7 +145,7 @@ void mq_deinit(message_queue_t *mq)
 /**
  * @brief 动态创建消息队列
  */
-static void mq_release(kobject_t *kobj)
+static bool_t mq_release(kobject_t *kobj)
 {
     message_queue_t *mq = container_of(kobj, message_queue_t, kobj);
 
@@ -154,6 +154,7 @@ static void mq_release(kobject_t *kobj)
         kmem_free(mq->pool);
     }
     kmem_free(mq);
+    return FALSE;
 }
 
 message_queue_t *mq_create(size_t max_msgs, size_t msg_size)

@@ -110,3 +110,16 @@ static inline void slist_del(slist_head_t *item)
 
 #define slist_next_entry(pos, head, member) \
 	slist_entry((pos)->member.next, typeof(*pos), member)
+
+/**
+ * @brief 安全遍历 — 允许在循环体中删除当前节点
+ *
+ * 循环体执行前将下一个节点预取到 tmp，因此 slist_del(pos) 后迭代器仍能正确推进。
+ * 仅安全于删除当前节点 pos，不保证删除其他节点后迭代正确。
+ */
+#define slist_foreach_safe(pos, tmp, head, member)                      \
+	for (pos = slist_entry((head)->next, typeof(*pos), member),         \
+	     tmp = slist_entry((pos)->member.next, typeof(*pos), member);   \
+	     &(pos)->member != (head);                                       \
+	     pos = tmp,                                                       \
+	     tmp = slist_entry((tmp)->member.next, typeof(*tmp), member))

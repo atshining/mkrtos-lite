@@ -113,7 +113,7 @@ void pid_m_free(pid_m_t *pid_m, pid_t pid)
     mutex_unlock(&pid_m->lock);
 }
 
-static void task_release(kobject_t *kobj)
+static bool_t task_release(kobject_t *kobj)
 {
     task_t *task = container_of(kobj, task_t, kobj);
 
@@ -149,6 +149,7 @@ static void task_release(kobject_t *kobj)
         pid_m_free(&pid_manager, task->pid);
     }
     kmem_free(task);
+    return FALSE;
 }
 static void task_init_inner(task_t *task)
 {
@@ -176,6 +177,40 @@ void task_attach_thread(task_t *task, thread_t *th)
     slist_add_append(&task->thread_list, &th->kobj.task_node);
     kobject_unlock(&task->kobj, status);
 }
+
+/**
+ * @brief 将线程从所属 task 的 thread_list 中移除
+ *
+ * 必须在 cpulock 保护下调用。
+ */
+void task_detach_thread(task_t *task, thread_t *th)
+{
+    (void)task;
+    slist_del(&th->kobj.task_node);
+    slist_init(&th->kobj.task_node);
+}
+
+/**
+ * @brief 若 task 中无剩余线程，释放 task 级资源并标记 dead
+ *
+ * 必须在 task_detach_thread 之后、cpulock 释放前调用。
+ */
+void task_release_if_last(task_t *task)
+{
+    if (!slist_is_empty(&task->thread_list))
+        return;
+
+    if (task->mem.usp_ram)
+    {
+        mpu_mem_free(task, task->mem.usp_ram,
+                     task->mem.usp_ram_regions, task->mem.usp_ram_region_count);
+        task->mem.usp_ram = NULL;
+        task->mem.usp_ram_size = 0;
+        task->mem.usp_ram_region_count = 0;
+    }
+    task_mark_dead(task);
+}
+
 int task_init(task_t *task, int is_lock)
 {
     memset(task, 0, sizeof(task_t));

@@ -10,6 +10,9 @@
 #include <cpulock.h>
 #include <slist.h>
 
+/* 蹦床入口符号（定义在 sche.S） */
+extern void deferred_callback_entry(void);
+
 static slist_head_t zombie_list = SLIST_HEAD_INIT(zombie_list);
 
 /*
@@ -32,6 +35,7 @@ void sched_reap_zombies(void)
 {
     slist_head_t *pos;
     thread_t *th;
+    bool_t need_resched = FALSE;
 
     /*
      * 逐出处理：每次持锁取头部节点，释放后再做清理。
@@ -51,8 +55,12 @@ void sched_reap_zombies(void)
         cpulock_set(s);
 
         th = container_of(pos, thread_t, del_node);
-        kobject_list_remove(&th->kobj);
+        need_resched |= kobject_list_remove(&th->kobj);
     }
+
+    /* 若回收过程中唤醒了更高优先级的线程，主动让出 CPU */
+    if (need_resched)
+        thread_schedule();
 }
 
 sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
@@ -78,6 +86,51 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
     }
     sche->cur_sche = next;
     mpu_switch_to();
+
+    /* ================================================================
+     * 延迟回调重定向
+     *
+     * 若 next_th 有待处理的 deferred_cb，修改其栈帧使 PendSV 异常返回后
+     * 进入 deferred_callback_entry 蹦床（特权 Thread MSP 模式）。
+     *
+     * 用户线程：需将 entry_frame 从用户栈拷贝到内核栈，
+     * 因为 PendSV 内核路径从 knl_sp 恢复 R4-R11。
+     * 内核线程：ef_hard 已在内核栈上，原地修改即可。
+     * ================================================================ */
+    /*
+     * 只有当线程不在系统调用内部时才通过 PendSV 路径重定向。
+     * 若线程正在执行 syscall，推迟到 syscall_entry 末尾的
+     * post-syscall 安全点处理，避免破坏内核数据结构的中间状态。
+     */
+    if (next_th->deferred_cb && !next_th->in_syscall)
+    {
+        int is_user = (next_th->sp.ctrl_reg & 4) != 0;
+
+        if (is_user)
+        {
+            /* 从用户栈拷贝 entry_frame 到内核栈 */
+            entry_frame_t *user_ef = (entry_frame_t *)next_th->sp.user_sp;
+            entry_frame_t *knl_ef  = (entry_frame_t *)(
+                (char *)next_th->sp.knl_sp - sizeof(entry_frame_t));
+            __builtin_memcpy(knl_ef, user_ef, sizeof(entry_frame_t));
+
+            /* R1 = 原始 PC（蹦床通过 bx r1 返回原路径） */
+            knl_ef->ef_hard.rg0[1] = knl_ef->ef_hard.pc;
+            knl_ef->ef_hard.pc      = (umword_t)&deferred_callback_entry;
+
+            /* 强制 PendSV 走内核路径（特权 MSP），确保蹦床可访问内核数据 */
+            next_th->sp.knl_sp   = knl_ef;
+            next_th->sp.ctrl_reg = 0xFFFFFFF9;
+        }
+        else
+        {
+            /* 内核线程：ef_hard 已在内核栈上 */
+            entry_frame_t *ef = (entry_frame_t *)next_th->sp.knl_sp;
+            ef->ef_hard.rg0[1] = ef->ef_hard.pc;
+            ef->ef_hard.pc      = (umword_t)&deferred_callback_entry;
+            /* ctrl_reg 已是 0xFFFFFFF9，无需修改 */
+        }
+    }
 
     return &next_th->sp;
 }

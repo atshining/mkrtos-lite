@@ -31,15 +31,16 @@ void kobject_list_init(void)
     mutex_init(&lock);
 }
 INIT_LOW_HARD(kobject_list_init);
-void kobject_release_dec_and_check(kobject_t *kobj)
+bool_t kobject_release_dec_and_check(kobject_t *kobj)
 {
     if (ref_counter_dec(&kobj->inc) == 1)
     {
         if (kobj->release)
         {
-            kobj->release(kobj);
+            return kobj->release(kobj);
         }
     }
+    return FALSE;
 }
 void kobject_list_add_unlock(kobject_t *kobj)
 {
@@ -56,17 +57,13 @@ void kobject_list_add(kobject_t *kobj)
     kobject_list_add_unlock(kobj);
     kobj_list_unlock();
 }
-void kobject_list_remove(kobject_t *kobj)
+bool_t kobject_list_remove(kobject_t *kobj)
 {
     assert(kobj);
     kobj_list_lock();
-    /*
-     * 无需检测节点是否在链表中：slist_del 对自循环节点（已
-     * 移除或未添加）是安全的 no-op，重复调用不会损坏链表。
-     */
     slist_del(&kobj->node);
     kobj_list_unlock();
-    kobject_release_dec_and_check(kobj);
+    return kobject_release_dec_and_check(kobj);
 }
 
 void kobject_set_name(kobject_t *kobj, const char *name)

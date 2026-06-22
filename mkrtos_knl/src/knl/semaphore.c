@@ -38,10 +38,11 @@ void sem_init(semaphore_t *sem, int initial_count, int max_count)
 /**
  * @brief 动态创建信号量
  */
-static void sem_release(kobject_t *kobj)
+static bool_t sem_release(kobject_t *kobj)
 {
     semaphore_t *sem = container_of(kobj, semaphore_t, kobj);
     kmem_free(sem);
+    return FALSE;
 }
 
 semaphore_t *sem_create(int initial_count, int max_count)

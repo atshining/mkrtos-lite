@@ -10,6 +10,7 @@
  */
 #include <mutex.h>
 #include <thread.h>
+#include <task.h>
 #include <scheduler.h>
 #include <cpulock.h>
 #include <arch.h>
@@ -79,6 +80,9 @@ static void mutex_restore_priority(thread_t *holder)
  */
 static void mutex_demote_priority(mutex_t *mutex, thread_t *holder)
 {
+    if (!holder)
+        return;
+
     thread_t *entry;
     int max_prio = holder->original_prio;
 
@@ -115,10 +119,11 @@ void mutex_init(mutex_t *mutex)
 /**
  * @brief 动态创建互斥锁
  */
-static void mutex_release(kobject_t *kobj)
+static bool_t mutex_release(kobject_t *kobj)
 {
     mutex_t *mutex = container_of(kobj, mutex_t, kobj);
     kmem_free(mutex);
+    return FALSE;
 }
 
 mutex_t *mutex_create(void)
@@ -392,4 +397,40 @@ void mutex_destroy(mutex_t *mutex)
      * mutex_init 初始化的静态互斥锁不应调用 mutex_destroy。
      */
     kobject_list_remove(&mutex->kobj);
+}
+
+/**
+ * @brief 释放线程在 task 中持有的所有互斥锁
+ *
+ * 遍历 task 的 sync_table，对每个被 th 持有的 mutex，
+ * 强制唤醒所有等待者并将 holder 置 NULL。
+ * 由 thread_release 在 zombie 回收时调用。
+ */
+bool_t mutex_cleanup_for_thread(task_t *tk, thread_t *th)
+{
+    bool_t need_resched = FALSE;
+    mword_t status = cpulock_lock();
+
+    for (int i = 0; i < TASK_SYNC_MAX; i++)
+    {
+        kobject_t *kobj_sync = tk->sync_table[i];
+
+        if (!kobj_sync || kobj_sync->kobj_type != MUTEX_KOBJ_TYPE)
+            continue;
+
+        mutex_t *mtx = container_of(kobj_sync, mutex_t, kobj);
+
+        if (mtx->holder == th)
+        {
+            thread_t *waiter, *tmp;
+            slist_foreach_safe(waiter, tmp, &mtx->wait_list, wait_node)
+            {
+                need_resched |= thread_force_wakeup(waiter);
+            }
+            mtx->holder = NULL;
+        }
+    }
+
+    cpulock_set(status);
+    return need_resched;
 }
