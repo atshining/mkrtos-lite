@@ -175,6 +175,7 @@ void run_all_tests(void)
         {
             littlefs_destroy_mount("/data");
             ramblk_reset();
+            vfs_mkdir("/data");
             vfs_mount_ext("/data", "littlefs", "ram0", 0);
         }
 #endif

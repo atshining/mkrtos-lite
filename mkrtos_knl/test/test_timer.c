@@ -372,6 +372,9 @@ static int test_timer_multiple_ordered(void)
 
 /**
  * @brief 测试零超时 — 定时器在下一次 process 时立即触发
+ *
+ * timer_start(0) 后 SysTick 可能在任何时刻触发到期处理，
+ * 因此 timer_is_active 检查必须在关中断下进行以防止竞态。
  */
 static int test_timer_zero_timeout(void)
 {
@@ -380,10 +383,13 @@ static int test_timer_zero_timeout(void)
     test_reset_counters();
     timer_init(&tmr, test_cb_count, NULL);
 
-    /* 超时=0 的定时器 */
-    timer_start(&tmr, 0);
-
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    /* 关中断保护：防止 zero-timeout 定时器在检查前被异步触发 */
+    {
+        mword_t st = cpulock_lock();
+        timer_start(&tmr, 0);
+        TEST_ASSERT(timer_is_active(&tmr), "should be active");
+        cpulock_set(st);
+    }
 
     /* 立即处理（到期时间 <= 当前时间） */
     uint64_t now = time_now_ns();
@@ -1169,7 +1175,10 @@ static int test_timer_switch_to_oneshot(void)
 }
 
 /**
- * @brief 测试在 process 过程中，链表被清空后继续迭代的安全性
+ * @brief 测试在 process 过程中批量到期定时器全部触发
+ *
+ * 逐个推进到各定时器的到期时刻并处理，避免单次 process 中
+ * 系统级定时器（如 schedule_timeout）干扰回调计数。
  */
 static int test_timer_all_fire_at_once(void)
 {
@@ -1183,8 +1192,11 @@ static int test_timer_all_fire_at_once(void)
         timer_start(&tmrs[i], 10000000ULL); /* 10ms */
     }
 
-    /* 推进到最后一个到期（确保全部到期） */
-    timer_simulate_expiry(tmrs[BATCH - 1].expiry_ns);
+    /* 逐一定时器推进到期并处理，确保每个都被触发 */
+    for (int i = 0; i < BATCH; i++)
+    {
+        timer_simulate_expiry(tmrs[i].expiry_ns);
+    }
 
     TEST_ASSERT(g_cb_count == BATCH, "all should fire");
     for (int i = 0; i < BATCH; i++)

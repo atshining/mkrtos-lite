@@ -103,6 +103,7 @@ static int test_vfs_mount_ext(void)
 
     vfs_umount("/mnt_test");
 
+    vfs_mkdir("/mnt_test");
     ret = vfs_mount_ext("/mnt_test", "ramfs", NULL, 0);
     TEST_ASSERT(ret == 0, "vfs_mount_ext ramfs");
 
@@ -113,6 +114,9 @@ static int test_vfs_mount_ext(void)
 
     ret = vfs_umount("/mnt_test");
     TEST_ASSERT(ret == 0, "umount");
+
+    /* umount 后清理预创建的目录节点，使路径完全不可达 */
+    vfs_rmdir("/mnt_test");
 
     ret = vfs_lookup("/mnt_test", &node, &mount);
     TEST_ASSERT(ret < 0, "lookup after umount fails");

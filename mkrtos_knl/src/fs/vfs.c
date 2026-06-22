@@ -194,8 +194,8 @@ int vfs_mount(const char *path, vfs_type_t *fs_type, void *priv, int flags)
         }
     }
 
-    /* 非根挂载：检查目标目录在父文件系统中是否已存在。
-     * 若不存在则拒绝挂载 —— 由外部 (如 fs_init) 负责通过 vfs_mkdir 预创建。
+    /* 非根挂载：确保目标目录在父文件系统中已存在。
+     * 目录必须由外部通过 vfs_mkdir 预创建，否则返回 -ENOENT。
      * 注意: 此检查必须在加 vfs_mount_lock 之前 (vfs_lookup 内部会获取该锁)。 */
     if (strcmp(path, "/") != 0)
     {
@@ -1196,6 +1196,30 @@ int vfs_rename(const char *oldpath, const char *newpath)
     {
         return ret;
     }
+
+    /* 保护挂载点: oldpath 不能是活跃挂载点 */
+    if (strcmp(old_mount->path, oldpath) == 0)
+    {
+        vfs_node_ref_dec(old_node);
+        return -EBUSY;
+    }
+
+    /* 保护挂载点: newpath 不能与已有挂载点路径冲突 */
+    {
+        vfs_mount_t *mnt;
+        mutex_lock(&vfs_mount_lock);
+        slist_foreach(mnt, &vfs_mount_list, node)
+        {
+            if (strcmp(mnt->path, newpath) == 0)
+            {
+                mutex_unlock(&vfs_mount_lock);
+                vfs_node_ref_dec(old_node);
+                return -EBUSY;
+            }
+        }
+        mutex_unlock(&vfs_mount_lock);
+    }
+
     vfs_node_ref_dec(old_node);
 
     /* 提取旧路径和新路径的父目录 */

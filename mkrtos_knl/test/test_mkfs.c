@@ -148,6 +148,7 @@ static int test_format_then_mount(void)
     mock_reset();
 
     /* vfs_mount_ext 在 lfs_mount 失败时自动调用 lfs_format */
+    vfs_mkdir(FMT_MNT_PATH);
     int ret = vfs_mount_ext(FMT_MNT_PATH, "littlefs", "testfmt0", 0);
     TEST_ASSERT(ret == 0, "vfs_mount_ext should auto-format and mount");
 

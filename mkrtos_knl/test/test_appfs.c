@@ -158,6 +158,7 @@ static void ensure_mounted(void)
         mock_reset();
         blkdev_register(&test_appfs_blk);
         /* vfs_mount_ext 内部检测未格式化时自动格式化 */
+        vfs_mkdir(APPFS_MNT_PATH);
         int ret = vfs_mount_ext(APPFS_MNT_PATH, "appfs", "test_appfs0", 0);
         if (ret < 0)
         {
