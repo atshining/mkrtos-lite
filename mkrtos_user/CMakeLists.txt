@@ -42,6 +42,7 @@ set(CRT_SRCS
     ${CMAKE_CURRENT_LIST_DIR}/src/crt/start.c
     ${CMAKE_CURRENT_LIST_DIR}/src/crt/reloc.c
     ${CMAKE_CURRENT_LIST_DIR}/src/crt/errno.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/crt/assert.c
 )
 
 # 内部支持文件

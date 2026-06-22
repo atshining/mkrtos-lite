@@ -31,7 +31,9 @@ add_subdirectory(src/lib)
 add_subdirectory(src/drv)
 add_subdirectory(src/fs)
 add_subdirectory(src/shell)
+if(CONFIG_KNL_TEST)
 add_subdirectory(test)
+endif()
 
 add_executable(mkrtos.elf
    ${deps}
@@ -48,7 +50,7 @@ target_link_libraries(
     drv
     fs
     shell
-    test_knl
+    $<$<BOOL:${CONFIG_KNL_TEST}>:test_knl>
     ${GCC_LIB_PATH}/libgcc.a
     --no-whole-archive
 )
@@ -58,7 +60,9 @@ add_dependencies(mkrtos.elf lib)
 add_dependencies(mkrtos.elf drv)
 add_dependencies(mkrtos.elf fs)
 add_dependencies(mkrtos.elf shell)
+if(CONFIG_KNL_TEST)
 add_dependencies(mkrtos.elf test_knl)
+endif()
 # add_dependencies(mkrtos.elf test)
 
 set_target_properties(mkrtos.elf PROPERTIES 

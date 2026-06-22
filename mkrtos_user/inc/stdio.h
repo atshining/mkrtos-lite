@@ -16,6 +16,10 @@
 extern "C" {
 #endif
 
+/* 常量 */
+#undef EOF
+#define EOF (-1)
+
 /* 基本 I/O 函数声明 (由应用或调试库提供实现) */
 int printf(const char *__restrict, ...);
 int sprintf(char *__restrict, const char *__restrict, ...);

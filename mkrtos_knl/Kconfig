@@ -332,4 +332,20 @@ menu "Shell config"
               [options]     FS-specific parameters
 endmenu
 
+config KNL_TEST
+    bool "Enable kernel built-in test suites"
+    default y
+    help
+        Enable kernel built-in test suites that run on startup
+        and can also be triggered via the shell 'test' command.
+
+        Tests include: thread, mutex, semaphore, mq, timer, wait,
+        workqueue, mm_chain, mpu_mem, chardev, vfs, littlefs,
+        blkdev, mkfs, appfs.
+
+        Disable this option to reduce kernel image size and free
+        memory when testing is not needed (e.g., production builds).
+        Saves approximately 50-200 KB of text depending on which
+        subsystems (VFS, littlefs, blkdev, etc.) are enabled.
+
 endmenu

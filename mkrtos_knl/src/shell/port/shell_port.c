@@ -13,7 +13,9 @@
 #include <boot_info.h>
 #include <console.h>
 #include <arch.h>
+#if IS_ENABLED(CONFIG_KNL_TEST)
 #include <test.h>
+#endif
 #include <vfs.h>
 #include <fcntl.h>
 #include <kmem.h>
@@ -578,6 +580,7 @@ static int cmd_echo(int argc, char *argv[])
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  echo, cmd_echo, print text(echo[text...]));
 
+#if IS_ENABLED(CONFIG_KNL_TEST)
 /**
  * @brief test - 运行内核测试
  */
@@ -596,6 +599,7 @@ static int cmd_test(int argc, char *argv[])
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  test, cmd_test, run kernel test suite);
+#endif
 
 /**
  * @brief free - 打印内核堆内存布局

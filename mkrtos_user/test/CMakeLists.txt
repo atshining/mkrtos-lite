@@ -16,6 +16,16 @@ target_link_libraries(
     PUBLIC
     c
 )
+target_link_directories(
+    test.elf
+    PUBLIC
+    ${GCC_LIB_PATH}
+)
+target_link_libraries(
+    test.elf
+    PUBLIC
+    gcc
+)
 target_include_directories(
     test.elf
     PUBLIC

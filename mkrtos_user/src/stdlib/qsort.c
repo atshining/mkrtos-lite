@@ -219,3 +219,19 @@ void __qsort_r(void *base, size_t nel, size_t width, cmpfun cmp, void *arg)
 }
 
 weak_alias(__qsort_r, qsort_r);
+
+/* ================================================================
+ * qsort — 标准 4 参数接口 (thin wrapper over __qsort_r)
+ * ================================================================ */
+
+typedef int (*cmpfun2)(const void *, const void *);
+
+static int wrapper_cmp(const void *v1, const void *v2, void *cmp)
+{
+	return ((cmpfun2)cmp)(v1, v2);
+}
+
+void qsort(void *base, size_t nel, size_t width, cmpfun2 cmp)
+{
+	__qsort_r(base, nel, width, wrapper_cmp, (void *)cmp);
+}

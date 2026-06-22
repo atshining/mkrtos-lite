@@ -120,6 +120,15 @@ typedef struct test_suite {
     int count;
 } test_suite_t;
 
+/**
+ * @brief 测试统计结果
+ */
+typedef struct test_result {
+    int passed;
+    int failed;
+    int suites;
+} test_result_t;
+
 #define TEST_CASE(fn) { #fn, fn }
 
 /* ================================================================
@@ -128,8 +137,11 @@ typedef struct test_suite {
 
 /**
  * @brief 运行一个测试套件中的所有用例
+ *
+ * @param suite  测试套件
+ * @param total  累计统计 (可为 NULL，表示不需要累计)
  */
-static inline void run_test_suite(const test_suite_t *suite)
+static inline void run_test_suite(const test_suite_t *suite, test_result_t *total)
 {
     int passed = 0, failed = 0;
 
@@ -156,4 +168,11 @@ static inline void run_test_suite(const test_suite_t *suite)
 
     printf("  Result: %d passed, %d failed, %d total\n\n",
            passed, failed, suite->count);
+
+    if (total)
+    {
+        total->passed += passed;
+        total->failed += failed;
+        total->suites++;
+    }
 }
