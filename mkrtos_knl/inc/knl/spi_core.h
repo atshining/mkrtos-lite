@@ -12,10 +12,10 @@
 
 #include <types.h>
 #include <slist.h>
-#include <spinlock.h>
 #include <chardev.h>
 #include <semaphore.h>
 #include <message_queue.h>
+#include <mutex.h>
 
 /* ================================================================
  * SPI 配置结构体
@@ -142,13 +142,15 @@ struct spi_bus
     spi_config_t   config;     //!< 当前硬件配置
     const spi_bus_ops_t *ops;  //!< 硬件操作接口
 
+    /* 同步 */
+    mutex_t        lock;           //!< 互斥锁（保护传输 + 配置修改）
+
     /* 传输状态机（核心层管理） */
-    spinlock_t     lock;       //!< 传输状态锁
     const uint8_t *cur_tx;     //!< 当前传输 TX 缓冲区
     uint8_t       *cur_rx;     //!< 当前传输 RX 缓冲区
     size_t         cur_len;    //!< 当前传输总长度
     size_t         cur_pos;    //!< 当前传输位置
-    bool_t          in_progress; //!< 传输进行中标志
+    bool_t          in_progress; //!< 传输进行中标志（信息性）
     int            irq_mode;   //!< 当前模式：1=中断, 0=轮询
 
     /* 中断模式数据队列 */

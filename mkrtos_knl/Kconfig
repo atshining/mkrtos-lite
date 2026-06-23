@@ -444,6 +444,65 @@ menu "SPI config"
             is 1 byte. Used only in interrupt-driven transfer mode.
 endmenu
 
+menu "I2C config"
+    config I2C
+        bool "Enable I2C subsystem"
+        default n
+        help
+            Enable the I2C (Inter-Integrated Circuit) subsystem.
+            Provides a core bus abstraction with chardev integration
+            (/dev/i2cN). Supports master-mode 7-bit and 10-bit
+            addressing, standard (100 kHz) and fast (400 kHz) speeds.
+            All I2C communication uses the message-based
+            I2C_IOC_TRANSFER ioctl (write/read return -ENOSYS).
+
+    config I2C_INTERRUPT
+        bool "Enable I2C interrupt-driven transfers"
+        depends on I2C
+        default n
+        help
+            Enable interrupt-driven I2C transfers. When disabled,
+            only polling mode is available. When enabled, runtime
+            switching between polling and interrupt mode is supported
+            via I2C_IOC_SET_MODE ioctl.
+
+    config DRV_I2C_STM32
+        bool "STM32F2xx I2C driver"
+        depends on I2C
+        depends on GPIO
+        default n
+        help
+            I2C bus driver for STM32F2xx on-chip I2C peripherals
+            (I2C1, I2C2, I2C3). Each enabled bus is exposed as a
+            character device (/dev/i2c0, /dev/i2c1, /dev/i2c2).
+            GPIO pin configuration is performed through the GPIO
+            subsystem (gpio_core). Supports standard (100 kHz) and
+            fast (400 kHz) modes, 7-bit and 10-bit addressing,
+            and optional interrupt-driven transfers.
+
+    config DRV_I2C_STM32_I2C1
+        bool "Enable I2C1 bus (/dev/i2c0)"
+        depends on DRV_I2C_STM32
+        default n
+        help
+            Enable I2C1 bus. Uses PB6 (SCL), PB7 (SDA) on AF4.
+
+    config DRV_I2C_STM32_I2C2
+        bool "Enable I2C2 bus (/dev/i2c1)"
+        depends on DRV_I2C_STM32
+        default n
+        help
+            Enable I2C2 bus. Uses PB10 (SCL), PB11 (SDA) on AF4.
+
+    config DRV_I2C_STM32_I2C3
+        bool "Enable I2C3 bus (/dev/i2c2)"
+        depends on DRV_I2C_STM32
+        default n
+        help
+            Enable I2C3 bus. Uses PA8 (SCL), PC9 (SDA) on AF4.
+            Note: SCL and SDA are on different GPIO ports.
+endmenu
+
 menu "GPIO config"
     config GPIO
         bool "Enable GPIO subsystem"

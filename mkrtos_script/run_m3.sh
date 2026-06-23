@@ -11,6 +11,6 @@ fi
 qemu-system-arm -machine\
  	$1 -cpu cortex-m3 \
   	-m size=32 -global stm32f2xx-flash.sector-size=4096 \
-	-display sdl -serial stdio -serial pty  \
+	-display sdl -serial stdio \
 	-kernel $PWD/mkrtos_img/out/kernel.img
  

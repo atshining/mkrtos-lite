@@ -15,6 +15,7 @@
 #include <err.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <mutex.h>
 
 /* ================================================================
  * Mock SPI 驱动
@@ -665,21 +666,21 @@ static int test_spi_concurrent_access(void)
 
     mock_bus_ensure_registered();
 
-    /* 手动设置 in_progress 模拟正在传输 */
-    mock_bus.in_progress = TRUE;
+    /* 先占住传输锁，模拟并发场景 */
+    mutex_lock(&mock_bus.lock);
 
-    /* 尝试并发传输应返回 -EBUSY */
-    ret = spi_transfer(&mock_bus, tx_data, NULL, 8, 0);
-    TEST_ASSERT(ret == -EBUSY,
-                "concurrent transfer should return -EBUSY");
+    /* 非阻塞并发传输应返回 -EAGAIN */
+    ret = spi_transfer(&mock_bus, tx_data, NULL, 8, O_NONBLOCK);
+    TEST_ASSERT(ret == -EAGAIN,
+                "nonblocking concurrent transfer should return -EAGAIN");
 
-    /* 清理 */
-    mock_bus.in_progress = FALSE;
+    /* 释放锁 */
+    mutex_unlock(&mock_bus.lock);
 
-    /* 清理后应可正常传输 */
+    /* 释放后应可正常传输 */
     ret = spi_transfer(&mock_bus, tx_data, NULL, 8, 0);
     TEST_ASSERT(ret == 8,
-                "transfer should succeed after clearing in_progress");
+                "transfer should succeed after mutex_unlock");
 
     return 0;
 }
@@ -728,55 +729,45 @@ static int test_spi_config_reject_slave_mode(void)
 }
 
 /**
- * @brief 测试 ioctl 在 in_progress 时返回 EBUSY
- *
- * 覆盖 SET_CONFIG、SET_MODE、TRANSFER 三个命令。
+ * @brief 测试 ioctl 在锁占用时拒绝配置/模式修改（mutex 保护）
  */
 static int test_spi_ioctl_in_progress(void)
 {
     spi_config_t cfg;
-    spi_transfer_t xfer;
     uint8_t tx_buf[4];
-    uint8_t rx_buf[4];
     int mode;
     int ret;
 
     mock_bus_ensure_registered();
 
-    /* 模拟总线正在传输 */
-    mock_bus.in_progress = TRUE;
+    /* 占用 mutex 模拟传输中 */
+    mutex_lock(&mock_bus.lock);
 
-    /* SET_CONFIG 在 in_progress 时应失败 */
+    /* SET_CONFIG 在锁占用时应失败 */
     cfg = mock_bus.config;
     ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == -EBUSY,
-                "SPI_IOC_SET_CONFIG should return -EBUSY when in progress");
+                "SPI_IOC_SET_CONFIG should return -EBUSY when locked");
 
-    /* TRANSFER 在 in_progress 时应失败 */
-    xfer.tx_buf = tx_buf;
-    xfer.rx_buf = rx_buf;
-    xfer.len    = 4;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, &xfer);
-    TEST_ASSERT(ret == -EBUSY,
-                "SPI_IOC_TRANSFER should return -EBUSY when in progress");
+    /* 非阻塞 TRANSFER 在锁占用时返回 -EAGAIN */
+    ret = spi_transfer(&mock_bus, tx_buf, NULL, 4, O_NONBLOCK);
+    TEST_ASSERT(ret == -EAGAIN,
+                "nonblocking transfer should return -EAGAIN when locked");
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-    /* SET_MODE 在 in_progress 时应失败 */
     mode = 1;
     ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
     TEST_ASSERT(ret == -EBUSY,
-                "SPI_IOC_SET_MODE should return -EBUSY when in progress");
+                "SPI_IOC_SET_MODE should return -EBUSY when locked");
 #else
     (void)mode;
 #endif
 
-    /* 清理 */
-    mock_bus.in_progress = FALSE;
-
-    /* 清理后应可正常操作 */
+    /* 释放锁后应可正常操作 */
+    mutex_unlock(&mock_bus.lock);
     ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == 0,
-                "SPI_IOC_SET_CONFIG should succeed after clearing in_progress");
+                "SPI_IOC_SET_CONFIG should succeed after mutex_unlock");
 
     return 0;
 }

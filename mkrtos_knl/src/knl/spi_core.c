@@ -15,7 +15,6 @@
 #include <string.h>
 #include <thread.h>
 #include <util.h>
-#include <cpulock.h>
 #include <auto_call.h>
 
 /**
@@ -80,8 +79,8 @@ int spi_bus_register(spi_bus_t *bus)
         }
     }
 
-    /* 初始化同步对象 */
-    spinlock_init(&bus->lock);
+    /* 初始化 mutex */
+    mutex_init(&bus->lock);
     bus->in_progress = FALSE;
     bus->irq_mode = 0; /* 默认轮询模式 */
 
@@ -181,17 +180,15 @@ static int spi_validate_transfer(spi_bus_t *bus, const uint8_t *tx,
 /* ================================================================
  * 传输逻辑
  *
- * 使用 cpulock（关中断/恢复）而非 spinlock 保护传输状态机：
- * - cpulock_lock / cpulock_set(0) 模式确保传输期间中断始终开启，
- *   即使调用者（如 chardev_ioctl）持有 spinlock 也不例外。
- * - 这允许中断模式的 ISR 在传输期间正常触发。
+ * 使用 mutex_trylock 进行传输互斥：
+ * - mutex_trylock 非阻塞，已被占用时返回 -EBUSY。
+ * - 中断路径：sem_wait 阻塞时自行恢复中断 → ISR 可达。
  * ================================================================ */
 
 int spi_transfer(spi_bus_t *bus, const uint8_t *tx, uint8_t *rx,
                  size_t len, int flags)
 {
     int ret;
-    mword_t s;
 
     ret = spi_validate_transfer(bus, tx, rx, len);
     if (ret < 0)
@@ -199,12 +196,15 @@ int spi_transfer(spi_bus_t *bus, const uint8_t *tx, uint8_t *rx,
         return ret;
     }
 
-    /* 原子检查并设置 in_progress */
-    s = cpulock_lock();
-    if (bus->in_progress)
+    /* 获取传输锁：阻塞模式等待，非阻塞模式 trylock */
+    if (flags & O_NONBLOCK)
     {
-        cpulock_set(s);
-        return -EBUSY;
+        if (mutex_trylock(&bus->lock))
+            return -EAGAIN;
+    }
+    else
+    {
+        mutex_lock(&bus->lock);
     }
 
     bus->in_progress = TRUE;
@@ -213,9 +213,6 @@ int spi_transfer(spi_bus_t *bus, const uint8_t *tx, uint8_t *rx,
     bus->cur_len = len;
     bus->cur_pos = 0;
 
-    /* 强制开启中断 — 传输必须允许 ISR 触发 */
-    cpulock_set(0);
-
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
     if (bus->irq_mode)
     {
@@ -223,48 +220,46 @@ int spi_transfer(spi_bus_t *bus, const uint8_t *tx, uint8_t *rx,
         ret = bus->ops->transfer_start(bus);
         if (ret < 0)
         {
-            s = cpulock_lock();
             bus->in_progress = FALSE;
-            cpulock_set(s);
+            mutex_unlock(&bus->lock);
             return ret;
         }
 
         if (flags & O_NONBLOCK)
         {
-            /* 非阻塞：不等待传输完成，仅启动 */
-            s = cpulock_lock();
             bus->in_progress = FALSE;
-            cpulock_set(s);
+            mutex_unlock(&bus->lock);
             return -EAGAIN;
         }
 
-        /* 阻塞等待传输完成（ISR 通过 sem_post_from_isr 唤醒） */
+        /*
+         * 阻塞等待传输完成。
+         * sem_wait 在线程阻塞时会自行恢复中断 → ISR 可达，
+         * 无需手动操作 cpulock。
+         */
         ret = sem_wait(&bus->transfer_done);
         if (ret < 0)
         {
-            s = cpulock_lock();
             bus->in_progress = FALSE;
-            cpulock_set(s);
+            mutex_unlock(&bus->lock);
             return ret;
         }
 
         /* 传输完成 */
         ret = (int)bus->cur_pos;
-        s = cpulock_lock();
         bus->in_progress = FALSE;
-        cpulock_set(s);
+        mutex_unlock(&bus->lock);
 
         return ret;
     }
 #endif /* CONFIG_SPI_INTERRUPT */
 
-    /* 轮询路径 */
+    /* 轮询路径：直接执行，mutex 保证互斥 */
     (void)flags;
     ret = bus->ops->transfer_poll(bus, tx, rx, len);
 
-    s = cpulock_lock();
     bus->in_progress = FALSE;
-    cpulock_set(s);
+    mutex_unlock(&bus->lock);
 
     return ret;
 }
@@ -410,24 +405,14 @@ static int spi_chardev_read(void *priv, uint8_t *buf, size_t len,
 /**
  * @brief SPI chardev ioctl 操作
  *
- * chardev 框架调用 ioctl 时持有 dev->lock spinlock（中断关闭）。
- * ioctl 回调中禁止执行阻塞操作——以下命令均为非阻塞配置读写。
- *
- * 支持的命令:
- *   SPI_IOC_SET_CONFIG / SPI_IOC_GET_CONFIG — 配置 SPI 参数
- *   SPI_IOC_TRANSFER                    — 全双工传输
- *   SPI_IOC_SET_MODE / SPI_IOC_GET_MODE — 中断/轮询模式切换
- *   SPI_IOC_SET_SPEED / SPI_IOC_GET_SPEED — 速度设置
- *   SPI_IOC_GET_BUS_INFO                — 获取总线状态
+ * 配置修改通过 mutex_trylock 防止与传输并发。
+ * 传输由 spi_transfer 内部管理互斥。
  */
 static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
 {
     spi_bus_t *bus = (spi_bus_t *)priv;
 
-    if (!bus)
-    {
-        return -EINVAL;
-    }
+    if (!bus) return -EINVAL;
 
     switch (cmd)
     {
@@ -436,43 +421,27 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         const spi_config_t *cfg;
 
-        if (!arg)
-        {
-            return -EINVAL;
-        }
-
+        if (!arg) return -EINVAL;
         cfg = (const spi_config_t *)arg;
 
-        /* 仅支持主模式 */
-        if (cfg->mode != 0x0104) /* SPI_Mode_Master */
-        {
-            return -EINVAL;
-        }
+        if (cfg->mode != 0x0104) return -EINVAL; /* SPI_Mode_Master */
 
-        /* 传输中不允许修改配置 */
-        if (bus->in_progress)
-        {
+        if (mutex_trylock(&bus->lock))
             return -EBUSY;
-        }
 
         if (bus->ops && bus->ops->configure)
         {
             int ret = bus->ops->configure(bus, cfg);
-            if (ret < 0)
-            {
-                return ret;
-            }
+            if (ret < 0) { mutex_unlock(&bus->lock); return ret; }
         }
 
         bus->config = *cfg;
+        mutex_unlock(&bus->lock);
         return 0;
     }
 
     case SPI_IOC_GET_CONFIG:
-        if (!arg)
-        {
-            return -EINVAL;
-        }
+        if (!arg) return -EINVAL;
         *(spi_config_t *)arg = bus->config;
         return 0;
 
@@ -481,32 +450,10 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         spi_transfer_t *xfer;
 
-        if (!arg)
-        {
-            return -EINVAL;
-        }
-
+        if (!arg) return -EINVAL;
         xfer = (spi_transfer_t *)arg;
-        if (!xfer->tx_buf && !xfer->rx_buf)
-        {
-            return -EINVAL;
-        }
-        if (xfer->len == 0)
-        {
-            return -EINVAL;
-        }
-
-        /*
-         * 传输中不允许并发传输。
-         *
-         * 注意：chardev_ioctl 持有 dev->lock，中断处于关闭状态。
-         * spi_transfer 内部会通过 cpulock_set(0) 强制开启中断，
-         * 确保传输期间 ISR 能够正常触发。
-         */
-        if (bus->in_progress)
-        {
-            return -EBUSY;
-        }
+        if (!xfer->tx_buf && !xfer->rx_buf) return -EINVAL;
+        if (xfer->len == 0) return -EINVAL;
 
         return spi_transfer(bus, xfer->tx_buf, xfer->rx_buf,
                             xfer->len, bus->dev.flags);
@@ -517,34 +464,22 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         int mode;
 
-        if (!arg)
-        {
-            return -EINVAL;
-        }
-
+        if (!arg) return -EINVAL;
         mode = *(const int *)arg;
-        if (mode != 0 && mode != 1)
-        {
-            return -EINVAL;
-        }
+        if (mode != 0 && mode != 1) return -EINVAL;
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-        /* 传输中不允许切换模式 */
-        if (bus->in_progress)
-        {
+        if (mutex_trylock(&bus->lock))
             return -EBUSY;
-        }
 
         if (bus->ops && bus->ops->set_mode)
         {
             int ret = bus->ops->set_mode(bus, mode);
-            if (ret < 0)
-            {
-                return ret;
-            }
+            if (ret < 0) { mutex_unlock(&bus->lock); return ret; }
         }
 
         bus->irq_mode = mode;
+        mutex_unlock(&bus->lock);
         return 0;
 #else
         (void)mode;
@@ -553,10 +488,7 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case SPI_IOC_GET_MODE:
-        if (!arg)
-        {
-            return -EINVAL;
-        }
+        if (!arg) return -EINVAL;
         *(int *)arg = bus->irq_mode;
         return 0;
 
@@ -565,11 +497,7 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         spi_bus_info_t *info;
 
-        if (!arg)
-        {
-            return -EINVAL;
-        }
-
+        if (!arg) return -EINVAL;
         info = (spi_bus_info_t *)arg;
         info->is_busy = bus->in_progress;
         info->irq_enabled = bus->irq_mode;
@@ -588,10 +516,10 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         spi_config_t new_cfg;
 
-        if (!arg)
-        {
-            return -EINVAL;
-        }
+        if (!arg) return -EINVAL;
+
+        if (mutex_trylock(&bus->lock))
+            return -EBUSY;
 
         new_cfg = bus->config;
         new_cfg.prescaler = *(const uint16_t *)arg;
@@ -599,21 +527,16 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
         if (bus->ops && bus->ops->configure)
         {
             int ret = bus->ops->configure(bus, &new_cfg);
-            if (ret < 0)
-            {
-                return ret;
-            }
+            if (ret < 0) { mutex_unlock(&bus->lock); return ret; }
         }
 
         bus->config.prescaler = new_cfg.prescaler;
+        mutex_unlock(&bus->lock);
         return 0;
     }
 
     case SPI_IOC_GET_SPEED:
-        if (!arg)
-        {
-            return -EINVAL;
-        }
+        if (!arg) return -EINVAL;
         *(uint16_t *)arg = bus->config.prescaler;
         return 0;
 
