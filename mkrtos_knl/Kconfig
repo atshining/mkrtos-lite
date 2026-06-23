@@ -367,4 +367,78 @@ config KNL_TEST
         Saves approximately 50-200 KB of text depending on which
         subsystems (VFS, littlefs, blkdev, etc.) are enabled.
 
+menu "SPI config"
+    config SPI
+        bool "Enable SPI subsystem"
+        default n
+        help
+            Enable the SPI (Serial Peripheral Interface) subsystem.
+            Provides a core bus abstraction with chardev integration
+            (/dev/spiN) and optional interrupt-driven transfers.
+            Currently supports STM32F2xx on-chip SPI peripherals
+            in master mode only.
+
+    config DRV_SPI_STM32
+        bool "STM32F2xx SPI driver"
+        depends on SPI
+        default n
+        help
+            SPI bus driver for STM32F2xx on-chip SPI peripherals
+            (SPI1, SPI2, SPI3). Each enabled bus is exposed as a
+            character device (/dev/spi0, /dev/spi1, /dev/spi2).
+            Supports configurable baud rate, data size (8/16-bit),
+            CPOL/CPHA mode, bit order, and optional interrupt mode.
+
+    config DRV_SPI_STM32_SPI1
+        bool "Enable SPI1 bus (/dev/spi0)"
+        depends on DRV_SPI_STM32
+        default n
+        help
+            Enable SPI1 bus. Uses PA5 (SCK), PA6 (MISO), PA7 (MOSI),
+            PA4 (NSS) on AF5. SPI1 is on APB2.
+
+    config DRV_SPI_STM32_SPI2
+        bool "Enable SPI2 bus (/dev/spi1)"
+        depends on DRV_SPI_STM32
+        default n
+        help
+            Enable SPI2 bus. Uses PB13 (SCK), PB14 (MISO), PB15 (MOSI),
+            PB12 (NSS) on AF5. SPI2 is on APB1.
+
+    config DRV_SPI_STM32_SPI3
+        bool "Enable SPI3 bus (/dev/spi2)"
+        depends on DRV_SPI_STM32
+        default n
+        help
+            Enable SPI3 bus. Uses PB3 (SCK), PB4 (MISO), PB5 (MOSI),
+            PA15 (NSS) on AF6. SPI3 is on APB1.
+
+    config SPI_INTERRUPT
+        bool "Enable SPI interrupt-driven transfers"
+        depends on SPI
+        default n
+        help
+            Enable interrupt-driven SPI transfers (RXNE/TXE/ERR interrupts).
+            When disabled, only polling mode is available.
+            When enabled, runtime switching between polling and interrupt
+            mode is supported via SPI_IOC_SET_MODE ioctl.
+
+    config SPI_RX_BUF_SIZE
+        int "SPI RX buffer size per bus (bytes)"
+        depends on SPI
+        default 256
+        help
+            Number of bytes each SPI bus can buffer in its RX message queue.
+            Increase for high-throughput applications, decrease to save RAM.
+            Each enabled bus allocates (SPI_RX_BUF_SIZE × 1 byte) for RX.
+
+    config SPI_TX_DONE_QUEUE_SIZE
+        int "SPI TX completion queue size per bus"
+        depends on SPI
+        default 32
+        help
+            Number of TX completion signals queued per bus. Each signal
+            is 1 byte. Used only in interrupt-driven transfer mode.
+endmenu
+
 endmenu

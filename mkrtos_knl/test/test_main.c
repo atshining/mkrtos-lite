@@ -54,6 +54,9 @@ extern test_suite_t g_suite_ymodem_pac;
 extern test_suite_t g_suite_ymodem_rx;
 extern test_suite_t g_suite_ymodem_tx;
 #endif
+#if IS_ENABLED(CONFIG_SPI)
+extern test_suite_t spi_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -90,6 +93,9 @@ static const test_suite_t *test_suites[] = {
         &g_suite_ymodem_pac,
         &g_suite_ymodem_rx,
         &g_suite_ymodem_tx,
+#endif
+#if IS_ENABLED(CONFIG_SPI)
+        &spi_test_suite,
 #endif
 };
 
