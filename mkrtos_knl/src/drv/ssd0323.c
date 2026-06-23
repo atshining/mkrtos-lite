@@ -330,9 +330,11 @@ static disp_dev_t ssd0323_dev = {
 /**
  * @brief SSD0323 驱动初始化
  *
- * 查找 SPI1 和 GPIOD，配置通信接口，注册显示设备，
- * 执行 OLED 初始化序列。
- * 优先级 103 (晚于 SPI/GPIO 的 102)。
+ * 查找 SPI1 和 GPIOD，初始化硬件，配置通信接口，
+ * 注册显示设备，执行 OLED 初始化序列并绘制开机画面。
+ *
+ * 优先级 104 (INIT_ONBOOT) — 晚于 GPIO/SPI 驱动注册 (103)，
+ * 确保 spi_bus_find_by_name / gpio_chip_find_by_name 能找到对应设备。
  */
 static void ssd0323_drv_init(void)
 {
@@ -342,62 +344,76 @@ static void ssd0323_drv_init(void)
     ssd0323_spi = spi_bus_find_by_name("spi0");
     if (!ssd0323_spi)
     {
-        return; /* SPI1 未初始化 */
+        return; /* SPI1 未注册 (spi_stm32_init 尚未执行或 SPI1 未使能) */
     }
 
     /* 2. 查找 GPIOD 芯片 */
     ssd0323_gpiod = gpio_chip_find_by_name("gpioD");
     if (!ssd0323_gpiod)
     {
-        return; /* GPIOD 未初始化 */
+        return; /* GPIOD 未注册 (gpio_stm32_init 尚未执行或 GPIOD 未使能) */
     }
 
-    /* 3. 配置 GPIOD pin 10 为推挽输出 */
-    gpio_pin_config_t pin_cfg = {
-        .pin   = 10,
-        .mode  = GPIO_Mode_OUT,
-        .otype = GPIO_OType_PP,
-        .speed = GPIO_Speed_50MHz,
-        .pupd  = GPIO_PuPd_NOPULL,
-        .af    = 0,
-    };
-    ret = ssd0323_gpiod->ops->configure_pin(ssd0323_gpiod, &pin_cfg);
-    if (ret < 0)
+    /* 3. 初始化 SPI1 硬件 (使能时钟、配置 GPIO 引脚、使能 SPI 外设) */
+    if (ssd0323_spi->ops->init)
     {
-        return;
+        ret = ssd0323_spi->ops->init(ssd0323_spi);
+        if (ret < 0)
+        {
+            return;
+        }
     }
 
-    /* 4. 配置 SPI1 (主模式, 8-bit, CPOL=Low, CPHA=1Edge, MSB, Soft NSS) */
-    spi_config_t spi_cfg = {
-        .mode      = SPI_Mode_Master,
-        .direction = SPI_Direction_2Lines_FullDuplex,
-        .data_size = SPI_DataSize_8b,
-        .cpol      = SPI_CPOL_Low,
-        .cpha      = SPI_CPHA_1Edge,
-        .first_bit = SPI_FirstBit_MSB,
-        .prescaler = SPI_BaudRatePrescaler_256,
-        .nss       = SPI_NSS_Soft,
-        .crc_poly  = 0,
-    };
-    ret = ssd0323_spi->ops->configure(ssd0323_spi, &spi_cfg);
-    if (ret < 0)
+    /* 4. 配置 SPI1 为 SSD0323 所需参数 (主模式, 8-bit, CPOL=Low, CPHA=1Edge, MSB, Soft NSS) */
     {
-        return;
+        spi_config_t spi_cfg = {
+            .mode      = SPI_Mode_Master,
+            .direction = SPI_Direction_2Lines_FullDuplex,
+            .data_size = SPI_DataSize_8b,
+            .cpol      = SPI_CPOL_Low,
+            .cpha      = SPI_CPHA_1Edge,
+            .first_bit = SPI_FirstBit_MSB,
+            .prescaler = SPI_BaudRatePrescaler_256,
+            .nss       = SPI_NSS_Soft,
+            .crc_poly  = 0,
+        };
+        ret = ssd0323_spi->ops->configure(ssd0323_spi, &spi_cfg);
+        if (ret < 0)
+        {
+            return;
+        }
     }
 
-    /* 5. 注册显示设备 */
+    /* 5. 配置 GPIOD pin 10 为推挽输出 (OLED D/C# 控制线) */
+    {
+        gpio_pin_config_t pin_cfg = {
+            .pin   = 10,
+            .mode  = GPIO_Mode_OUT,
+            .otype = GPIO_OType_PP,
+            .speed = GPIO_Speed_50MHz,
+            .pupd  = GPIO_PuPd_NOPULL,
+            .af    = 0,
+        };
+        ret = ssd0323_gpiod->ops->configure_pin(ssd0323_gpiod, &pin_cfg);
+        if (ret < 0)
+        {
+            return;
+        }
+    }
+
+    /* 6. 注册显示设备 (注册 chardev /dev/fb0) */
     ret = disp_dev_register(&ssd0323_dev);
     if (ret < 0)
     {
         return;
     }
 
-    /* 6. 执行 OLED 硬件初始化序列 */
+    /* 7. 执行 OLED 硬件初始化序列 (通过 SPI 发送命令) */
     ssd0323_init(&ssd0323_dev);
 
-    /* 7. 绘制开机演示图案并刷新到屏幕 */
-    ssd0323_draw_demo(ssd0323_fb);
+    /* 8. 绘制开机演示图案并刷新到屏幕 */
+    ssd0323_draw_demo(ssd0323_dev.fb);
     ssd0323_flush(&ssd0323_dev, NULL);
 }
 
-INIT_HIGH_HAD(ssd0323_drv_init);
+INIT_ONBOOT(ssd0323_drv_init);
