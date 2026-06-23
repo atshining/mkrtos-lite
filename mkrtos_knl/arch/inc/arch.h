@@ -113,5 +113,8 @@ umword_t systick_isr_count(void);
 void systick_reprogram(void);
 void arch_init(void);
 
+/* Unified panic entry — dumps CmBacktrace diagnostics and halts */
+void mkrtos_panic(uint32_t fault_lr);
+
 extern void *_sstack;
 extern void *_estack;

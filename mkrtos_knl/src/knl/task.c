@@ -159,6 +159,8 @@ static void task_init_inner(task_t *task)
     memset(task->sync_table, 0, sizeof(task->sync_table));
     memset(task->sync_bitmap, 0, sizeof(task->sync_bitmap));
     task_mem_init(&task->mem);
+    task->text_addr = CONFIG_SYS_TEXT_ADDR;
+    task->text_size = CONFIG_SYS_TEXT_SIZE;
 #if IS_ENABLED(CONFIG_VFS)
     vfs_fdtable_init(&task->fdtable);
 #endif

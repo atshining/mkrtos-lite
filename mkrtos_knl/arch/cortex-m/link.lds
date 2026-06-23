@@ -7,6 +7,7 @@ MEMORY
 SECTIONS
 {
   . = ORIGIN(FLASH);
+  _stext = .;
   .text :
   {
       KEEP(*(.isr_vector))

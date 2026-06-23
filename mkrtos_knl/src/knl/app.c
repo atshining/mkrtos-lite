@@ -301,6 +301,8 @@ int app_lunch(const char *name, int argc, char *argv[])
     th->usp_size = app->i.ram_size;
     tk->mem.usp_ram = ram;
     tk->mem.usp_ram_size = app->i.ram_size;
+    tk->text_addr = text_addr;
+    tk->text_size = text_size;
     memcpy(tk->mem.usp_ram_regions, ram_regions,
            (size_t)ram_count * sizeof(region_info_t));
     tk->mem.usp_ram_region_count = ram_count;

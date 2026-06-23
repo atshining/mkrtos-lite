@@ -30,8 +30,6 @@
  #define _CMB_CFG_H_
  
  #include <printk.h>
- #include <thread.h>
- #include <task.h>
  /* print line, must config by user */
  #define cmb_println(...)               printkln(__VA_ARGS__);
  /* enable OS platform */
@@ -39,9 +37,11 @@
  /* OS platform type, must config when CMB_USING_OS_PLATFORM is enable */
  #define CMB_OS_PLATFORM_TYPE           CMB_OS_PLATFORM_MKRTOS
  /* cpu platform type, must config by user */
- #define CMB_CPU_PLATFORM_TYPE          CMB_CPU_ARM_CORTEX_M3/*FIXME:*/
+ #ifndef CMB_CPU_PLATFORM_TYPE
+ #define CMB_CPU_PLATFORM_TYPE          CMB_CPU_ARM_CORTEX_M3
+ #endif
  /* enable dump stack information */
-//  #define CMB_USING_DUMP_STACK_INFO
+ #define CMB_USING_DUMP_STACK_INFO
  /* language of print information */
  #define CMB_PRINT_LANGUAGE             CMB_PRINT_LANGUAGE_ENGLISH
  #endif /* _CMB_CFG_H_ */

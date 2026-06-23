@@ -30,6 +30,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <stdio.h>
+#include <task.h>
 
 #if __STDC_VERSION__ < 199901L
 #error "must be C99 or higher. try to add '-std=c99' to compile parameters"
@@ -160,21 +161,17 @@ void cm_backtrace_init(const char *firmware_name, const char *hardware_ver, cons
     code_start_addr = (uint32_t)__section_begin(CMB_CODE_SECTION_NAME);
     code_size = (uint32_t)__section_end(CMB_CODE_SECTION_NAME) - code_start_addr;
 #elif defined(__GNUC__)
-    // main_stack_start_addr = (uint32_t)(&CMB_CSTACK_BLOCK_START);
-    // main_stack_size = (uint32_t)(&CMB_CSTACK_BLOCK_END) - main_stack_start_addr;
-    // code_start_addr = (uint32_t)(&CMB_CODE_SECTION_START);
-    // code_size = (uint32_t)(&CMB_CODE_SECTION_END) - code_start_addr;
+    main_stack_start_addr = (uint32_t)(&_sstack);
+    main_stack_size = (uint32_t)(&_estack) - main_stack_start_addr;
     code_start_addr = (uint32_t)(CONFIG_SYS_TEXT_ADDR);
     code_size = (uint32_t)(CONFIG_SYS_TEXT_SIZE);
 #else
 #error "not supported compiler"
 #endif
-#if 0
     if (main_stack_size == 0) {
         cmb_println(print_info[PRINT_MAIN_STACK_CFG_ERROR]);
         return;
     }
-#endif
     init_ok = true;
 }
 
@@ -226,15 +223,20 @@ static void get_cur_thread_stack_info(uint32_t *sp, uint32_t *start_addr, size_t
     *start_addr = (uint32_t)ptThread->tx_thread_stack_start;
     *size = ptThread->tx_thread_stack_size;
 #elif (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
-    // thread_t *cur_th = NULL;
-    // cur_th = thread_get_current();
-    // *start_addr = (uint32_t)cur_th->sp.knl_sp;
-    // *size = CONFIG_THREAD_BLOCK_SIZE;
-    // void *mem;
-
-    // mm_space_get_ram_block(&(task_get_current()->mm_space), &mem, size);
-    // *start_addr = (uint32_t)mem;
-    // TODO:
+    {
+        thread_t *cur_th = thread_get_current();
+        /*
+         * If the thread has a user stack (usp_size > 0), it is a user-mode
+         * thread and PSP was active. Otherwise it is a kernel thread using MSP.
+         */
+        if (cur_th->usp_size > 0) {
+            *start_addr = (uint32_t)cur_th->usp_bottom;
+            *size = cur_th->usp_size;
+        } else {
+            *start_addr = (uint32_t)cur_th->k_stack;
+            *size = cur_th->k_stack_size;
+        }
+    }
 #endif
 }
 
@@ -407,6 +409,13 @@ size_t cm_backtrace_call_stack(uint32_t *buffer, size_t size, uint32_t sp)
         {
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
         }
+#if (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
+        else if (thread_get_current() && thread_get_current()->k_stack_size > 0)
+        {
+            /* Kernel thread fault (MSP active, returning to thread mode) */
+            get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
+        }
+#endif
     }
     else
     {
@@ -415,6 +424,13 @@ size_t cm_backtrace_call_stack(uint32_t *buffer, size_t size, uint32_t sp)
         {
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
         }
+#if (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
+        else if (thread_get_current() && thread_get_current()->k_stack_size > 0)
+        {
+            /* Kernel thread running on MSP */
+            get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
+        }
+#endif
 #endif /* CMB_USING_OS_PLATFORM */
     }
 
@@ -465,10 +481,8 @@ static void print_call_stack(uint32_t sp)
 
     for (i = 0; i < cur_depth; i++)
     {
-        // sprintf(call_stack_info + i * (8 + 1), "%08lx",
-        //         (unsigned long)call_stack_buf[i] - (umword_t)(task_get_current()->text_addr));TODO:
         sprintf(call_stack_info + i * (8 + 1), "%08lx",
-                (unsigned long)call_stack_buf[i]);
+                (unsigned long)(call_stack_buf[i] - (umword_t)(task_get_current()->text_addr)));
         call_stack_info[i * (8 + 1) + 8] = ' ';
     }
 
@@ -721,11 +735,6 @@ void cm_backtrace_fault(uint32_t fault_handler_lr, uint32_t fault_handler_sp)
     /* only call once */
     CMB_ASSERT(!on_fault);
 
-#ifdef MKRTOS
-    code_start_addr = 0; // ((umword_t)(task_get_current()->text_addr));TODO:
-    code_size = 0;       // ((umword_t)(task_get_current()->text_size));
-#endif
-
     on_fault = true;
 
     cmb_println("");
@@ -743,6 +752,21 @@ void cm_backtrace_fault(uint32_t fault_handler_lr, uint32_t fault_handler_sp)
         get_cur_thread_stack_info(&tcb_stack_pointer, &stack_start_addr, &stack_size);
 #endif /* CMB_USING_DUMP_STACK_INFO */
     }
+#if (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
+    else if (fault_handler_lr & (1UL << 3))
+    {
+        /*
+         * MSP was active but we are returning to thread mode:
+         * this is a kernel thread fault.
+         * EXC_RETURN bit[3] == 1 → return to thread mode.
+         */
+        cmb_println(print_info[PRINT_FAULT_ON_THREAD], get_cur_thread_name() != NULL ? get_cur_thread_name() : "NO_NAME");
+
+#ifdef CMB_USING_DUMP_STACK_INFO
+        get_cur_thread_stack_info(&tcb_stack_pointer, &stack_start_addr, &stack_size);
+#endif /* CMB_USING_DUMP_STACK_INFO */
+    }
+#endif
     else
     {
         cmb_println(print_info[PRINT_FAULT_ON_HANDLER]);

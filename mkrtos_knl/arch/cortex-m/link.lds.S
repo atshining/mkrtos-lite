@@ -14,6 +14,7 @@ MEMORY
 SECTIONS
 {
   . = ORIGIN(FLASH);
+  _stext = .;        /* define a global symbol at start of code */
   .text :
   {
       KEEP(*(.isr_vector))

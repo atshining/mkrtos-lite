@@ -140,3 +140,19 @@ void arch_init(void)
     // RCC_GetClocksFreq(&RCC_ClocksStatus);
 }
 // INIT_LOW_HARD(arch_init);
+
+/**
+ * @brief Unified system panic entry.
+ *
+ * Dumps full CmBacktrace diagnostics (registers, call stack, fault analysis)
+ * and then halts the system. Call this from any fault handler or unrecoverable
+ * error path.
+ *
+ * @param fault_lr  The LR register value captured at fault handler entry.
+ */
+void mkrtos_panic(uint32_t fault_lr)
+{
+    cm_backtrace_fault(fault_lr, cmb_get_sp());
+    while (1)
+        ;
+}

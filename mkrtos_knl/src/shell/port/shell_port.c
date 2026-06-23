@@ -909,3 +909,11 @@ static int cmd_ymodem(int argc, char *argv[])
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  ymodem, cmd_ymodem, ymodem file transfer(ymodem rx|tx <file>));
 #endif /* CONFIG_YMODEM */
+
+static int cmd_panic(int argc, char *argv[])
+{
+    *(int *)(-1) = 0;  // 故意造空指针异常
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 panic, cmd_panic, panic kennel);

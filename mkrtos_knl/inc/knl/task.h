@@ -37,6 +37,8 @@ typedef struct task
     slist_head_t dead_node;   //!< dead_task_list 节点（独立于 kobj.node）
     task_mem_t mem;           //!< 内存管理
     pid_t pid;                //!< 进程ID
+    umword_t text_addr;       //!< 代码段起始地址（用于 CmBacktrace addr2line）
+    size_t text_size;         //!< 代码段大小
 #if IS_ENABLED(CONFIG_VFS)
     vfs_fdtable_t fdtable;    //!< 文件描述符表
 #endif
