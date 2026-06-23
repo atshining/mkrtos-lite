@@ -20,6 +20,9 @@
 #include <fcntl.h>
 #include <kmem.h>
 #include <string.h>
+#if IS_ENABLED(CONFIG_YMODEM)
+#include <ymodem.h>
+#endif
 
 /* ================================================================
  *  Shell 实例与 I/O
@@ -798,3 +801,111 @@ static int cmd_exec(int argc, char *argv[])
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  exec, cmd_exec, run app.);
+
+#if IS_ENABLED(CONFIG_YMODEM)
+#include <uart.h>
+
+/**
+ * @brief shell 写回调 — 直接输出到 UART（无时间戳）
+ *
+ * ymodem 协议传输期间用于替换 shell->write，
+ * 使用 console_write_raw 直接输出原始字节。
+ */
+static signed short ymodemShellWrite(char *data, unsigned short len)
+{
+    console_write_raw((const uint8_t *)data, (size_t)len);
+    return (signed short)len;
+}
+
+/**
+ * @brief ymodem - Ymodem 文件传输协议
+ *
+ * 用法: ymodem rx <filepath>  接收文件（从串口保存到本地）
+ *       ymodem tx <filepath>  发送文件（从本地通过串口发送）
+ *
+ * 传输期间 console 被挂起，串口由 ymodem 协议独占。
+ */
+static int cmd_ymodem(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    int ret;
+    signed short (*orig_write)(char *, unsigned short);
+
+    if (argc < 3)
+    {
+        shellWriteString(s, "usage: ymodem rx|tx <filepath>\r\n");
+        return -1;
+    }
+
+    /* 保存原始 shell 写回调，挂起 console */
+    orig_write = s->write;
+    console_suspend();
+
+    /* 替换为原始输出回调（绕过 console 时间戳和挂起检查） */
+    s->write = ymodemShellWrite;
+
+    /* 设置接收文件的存放路径为当前工作目录 */
+    ymodem_set_rx_path(cwd);
+
+    if (strcmp(argv[1], "rx") == 0)
+    {
+        /* 清空 UART 接收缓冲 */
+        chardev_ioctl(shell_uart, UART_IOC_FLUSH_RX, NULL);
+
+        ret = ymodem_run_rx(shell_uart);
+
+        /* 恢复 console 输出提示信息 */
+        console_resume();
+        s->write = orig_write;
+
+        if (ret == YMODEM_OK)
+        {
+            shellWriteString(s, "\r\nYmodem receive: SUCCESS\r\n");
+        }
+        else
+        {
+            shellWriteString(s, "\r\nYmodem receive: FAILED\r\n");
+        }
+    }
+    else if (strcmp(argv[1], "tx") == 0)
+    {
+        /* 设置要发送的文件 */
+        if (ymodem_tx_set_file(argv[2]) != YMODEM_OK)
+        {
+            s->write = orig_write;
+            console_resume();
+            shellWriteString(s, "ymodem: failed to set tx file\r\n");
+            return -1;
+        }
+
+        /* 清空 UART 接收缓冲 */
+        chardev_ioctl(shell_uart, UART_IOC_FLUSH_RX, NULL);
+
+        ret = ymodem_run_tx(shell_uart);
+
+        /* 恢复 console 输出提示信息 */
+        console_resume();
+        s->write = orig_write;
+
+        if (ret == YMODEM_OK)
+        {
+            shellWriteString(s, "\r\nYmodem send: SUCCESS\r\n");
+        }
+        else
+        {
+            shellWriteString(s, "\r\nYmodem send: FAILED\r\n");
+        }
+    }
+    else
+    {
+        s->write = orig_write;
+        console_resume();
+        shellWriteString(s, "usage: ymodem rx|tx <filepath>\r\n");
+        return -1;
+    }
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 ymodem, cmd_ymodem, ymodem file transfer(ymodem rx|tx <file>));
+#endif /* CONFIG_YMODEM */

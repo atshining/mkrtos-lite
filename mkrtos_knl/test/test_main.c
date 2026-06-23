@@ -47,6 +47,12 @@ extern test_suite_t mkfs_test_suite;
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_APPFS)
 extern test_suite_t appfs_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_YMODEM)
+extern test_suite_t g_suite_ymodem_crc;
+extern test_suite_t g_suite_ymodem_pac;
+extern test_suite_t g_suite_ymodem_rx;
+extern test_suite_t g_suite_ymodem_tx;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -76,6 +82,12 @@ static const test_suite_t *test_suites[] = {
     #endif
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_BLKDEV) && IS_ENABLED(CONFIG_VFS_APPFS)
         &appfs_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_YMODEM)
+        &g_suite_ymodem_crc,
+        &g_suite_ymodem_pac,
+        &g_suite_ymodem_rx,
+        &g_suite_ymodem_tx,
 #endif
 };
 

@@ -123,6 +123,25 @@ config BOOT_INFO_SUPPORT
     help
         support boot info.
 
+config YMODEM
+    bool "Enable Ymodem protocol support"
+    default n
+    help
+        Ymodem file transfer protocol with rotate-state-machine design.
+        Adds 'ymodem rx|tx <file>' shell command for file transfer over
+        UART. Uses CRC16 verification and supports 128 byte packets.
+        When active, console output is suspended to avoid protocol
+        interference.
+
+config YMODEM_1K_PACKET
+    bool "Support 1024-byte Ymodem data packets"
+    depends on YMODEM
+    default n
+    help
+        Enable support for 1024-byte (STX) data packets in Ymodem protocol.
+        When disabled, only 128-byte (SOH) packets are used, reducing
+        stack allocation (~900 bytes) and heap buffer (~900 bytes).
+        Enable only if you need faster transfers on high-speed links.
 
 menu "APP config"
     config APP_PARAMS_NR
