@@ -39,10 +39,21 @@ static slist_head_t timer_list;
 
 /**
  * @brief 将定时器按 expiry_ns 升序插入链表
+ *
+ * 空链表场景为高频路径（首个定时器插入），单独处理以：
+ * 1. 跳过 slist_foreach 在空链表上的迭代器初始化开销
+ * 2. 避免 slist_entry(head, timer_t, node) 在非嵌入 timer_t 的
+ *    slist_head_t 上的指针运算（虽因 &(pos)->member 运算自抵消
+ *    而在实践中安全，但严格来说未定义行为）
  */
 static void timer_insert_sorted(timer_t *tmr)
 {
     timer_t *entry;
+
+    if (slist_is_empty(&timer_list)) {
+        slist_add_append(&timer_list, &tmr->node);
+        return;
+    }
 
     slist_foreach(entry, &timer_list, node)
     {

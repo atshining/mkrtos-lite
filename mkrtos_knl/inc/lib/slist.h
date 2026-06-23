@@ -98,15 +98,21 @@ static inline void slist_del(slist_head_t *item)
 
 /**
  * @brief 遍历每一个节点获得struct的入口
+ *
+ * @note 条件检测顺序：先检查 !slist_is_empty(head) 再检查迭代终止条件。
+ * 空链表上 slist_entry(head->next, ...) 对非嵌入结构体的 head 做
+ * container_of 在严格意义上属于未定义行为，但因 &(pos)->member 运算
+ * 自抵消（(head - offset) + offset = head），编译器实践中不会产生错误代码。
+ * 将空链表检查放在首位可确保空链表时立即终止，不依赖 &(pos)->member 比较。
  */
 #define slist_foreach(pos, head, member)                        \
 	for (pos = slist_entry((head)->next, typeof(*pos), member); \
-		 &(pos)->member != (head) && !slist_is_empty(head);     \
+		 !slist_is_empty(head) && &(pos)->member != (head);     \
 		 pos = slist_entry((pos)->member.next, typeof(*pos), member))
 
 #define slist_foreach_not_next(pos, head, member)               \
 	for (pos = slist_entry((head)->next, typeof(*pos), member); \
-		 &(pos)->member != (head) && !slist_is_empty(head);)
+		 !slist_is_empty(head) && &(pos)->member != (head);)
 
 #define slist_next_entry(pos, head, member) \
 	slist_entry((pos)->member.next, typeof(*pos), member)

@@ -105,12 +105,27 @@ static void test_reset_counters(void)
  * 重新使能硬件 SysTick。第二次 time_advance_to 确保在 cpulock_set
  * 恢复中断前再次禁用 SysTick，防止硬件 ISR 在两次模拟到期之间
  * 意外触发，干扰 g_time_ns 和定时器状态的确定性。
+ *
+ * @note 使用 time_now_ns() 而非原始 now_ns 参数传递给
+ * timer_process_expired，确保与 g_time_ns 一致。
+ * time_advance_to() 仅当 now_ns > g_time_ns 时才推进时间 —
+ * 若在 test 的 for 循环中 timer_start → systick_arm 已启用了
+ * 硬件 SysTick，ISR 可能在两次调用之间触发并推进 g_time_ns，
+ * 导致 now_ns 参数已经小于真实的 g_time_ns。
+ * 此行为与实际 SysTick ISR 保持一致，后者始终传入 g_time_ns。
  */
 static void timer_simulate_expiry(uint64_t now_ns)
 {
     mword_t status = cpulock_lock();
     time_advance_to(now_ns);
-    timer_process_expired(now_ns);
+    /*
+     * 使用 g_time_ns（time_now_ns 的返回值）作为当前时间，
+     * 而非原始 now_ns 参数。这样即使 time_advance_to 因
+     * now_ns <= g_time_ns 而未推进时间，也能确保
+     * timer_process_expired 使用正确的时间基准。
+     * 这与 SysTick ISR 的行为一致：始终传入 g_time_ns。
+     */
+    timer_process_expired(time_now_ns());
     /*
      * 传入当前时间（等于 g_time_ns），仅用于禁用被回调重新使能的
      * SysTick，不推进时间。
@@ -1326,7 +1341,15 @@ static int test_timer_periodic_stop_restart_cycle(void)
 }
 
 /**
- * @brief 压力测试 — 20 个并发定时器
+ * @brief 压力测试 — 20 个并发定时器在同一 process 中全部触发
+ *
+ * 与 test_timer_all_fire_at_once 不同，本测试一次性推进到最晚到期时刻，
+ * 验证 timer_process_expired 能在单次调用中正确处理大量并发到期定时器。
+ *
+ * 使用 1us 时间余量确保所有定时器明确到期：
+ * 在 timer_start 的 for 循环中，各定时器的到期时间基于不同时刻的
+ * time_now_ns()（因 systick_arm 会更新 g_time_ns），使用最后一个
+ * 定时器的 expiry_ns + 1us 作为模拟时间，消除累积漂移的影响。
  */
 static int test_timer_many_concurrent(void)
 {
@@ -1341,8 +1364,12 @@ static int test_timer_many_concurrent(void)
         timer_start(&tmrs[i], 50000000ULL + (uint64_t)i * 1000000ULL);
     }
 
-    /* 推进到最后一个到期 */
-    timer_simulate_expiry(tmrs[MANY - 1].expiry_ns);
+    /*
+     * 推进到最后一个定时器到期后 1us。
+     * 即使各定时器的 expiry_ns 因 for 循环中 systick_arm 多次更新
+     * g_time_ns 而存在细微差异，此余量也足以覆盖。
+     */
+    timer_simulate_expiry(tmrs[MANY - 1].expiry_ns + 1000ULL);
 
     TEST_ASSERT(g_cb_count == MANY, "all 20 should fire");
     for (int i = 0; i < MANY; i++)

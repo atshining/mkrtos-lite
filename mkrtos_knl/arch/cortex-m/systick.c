@@ -92,6 +92,19 @@ umword_t systick_isr_count(void)
     return g_isr_count;
 }
 
+/**
+ * @brief 推进模拟时间并隔离硬件 SysTick（测试辅助函数）
+ *
+ * 本函数承担两个职责：
+ * 1. 时间推进：若 target_ns > g_time_ns，将 g_time_ns 设置为 target_ns
+ * 2. 硬件隔离：无条件禁用 SysTick 并清除 pending IRQ，
+ *    确保 time_now_ns() 返回纯 g_time_ns 值而不掺杂硬件补偿。
+ *
+ * 职责 2 的存在意味着调用者可通过 time_advance_to(time_now_ns())
+ * 在不推进时间的情况下仅执行硬件隔离 — 这主要用于
+ * timer_process_expired 回调中 timer_start → systick_arm 重新
+ * 使能硬件后，在返回前再次禁用 SysTick。
+ */
 void time_advance_to(uint64_t target_ns)
 {
     if (target_ns > g_time_ns) {
@@ -119,20 +132,31 @@ void time_advance_to(uint64_t target_ns)
 }
 
 /**
- * @brief 将 g_time_ns / sys_tick_cnt 重新同步到硬件 DWT 周期计数器
+ * @brief 将 g_time_ns 重新同步到硬件 DWT 周期计数器，并禁用 SysTick
  *
  * 在测试中 time_advance_to() 会大幅推进 g_time_ns 以模拟定时器超时，
- * 之后需调用本函数以恢复与硬件的真实时间关联。
+ * 之后需调用本函数以：
+ * 1. 禁用硬件 SysTick（防止 ISR 在后续测试中干扰模拟时间）
+ * 2. 清除 pending IRQ（防止在 cpulock_set 恢复中断后立即误触发）
+ * 3. 清零 armed 状态
+ *
+ * 注意：本函数不重置 g_time_ns 或 sys_tick_cnt 的绝对值 —
+ * 定时器测试仅依赖时间差，绝对值不影响测试正确性。
+ * 重置 g_time_ns 到 0 可能导致 time_now_ns() 回绕，
+ * 进而触发 timer_process_expired 中的 64-bit 回绕比较逻辑错误。
+ *
  * 假设 DWT_CYCCNT 自启动后未回绕（< ~35 秒 @ 120 MHz）。
  */
 void time_reset_ns(void)
 {
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
-     * 仅清零 armed 状态，不修改 g_time_ns / sys_tick_cnt。
-     * time_advance_to() 已负责清零 g_systick_armed_ns，
-     * 此处作为防御性补充。
+     * 禁用 SysTick 硬件并清除 pending IRQ，确保在后续测试中
+     * time_now_ns() 直接返回 g_time_ns（不补偿硬件计数器），
+     * 避免模拟时间与硬件时间交错导致的不确定性。
      */
+    SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
+    NVIC_ClearPendingIRQ(SysTick_IRQn);
     g_systick_armed_ns = 0;
 #endif
 }
