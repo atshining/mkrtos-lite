@@ -15,6 +15,7 @@
 #include <mutex.h>
 #include <ref.h>
 #include <fcntl.h>
+#include <poll.h>
 
 /* 基本文件类型 */
 typedef mword_t off_t;
@@ -42,6 +43,7 @@ typedef struct vfs_fs_ops
     int (*readdir)(void *fs_priv, struct vfs_file *file, struct vfs_dirent *dirent);
     off_t (*lseek)(void *fs_priv, struct vfs_file *file, off_t offset, int whence);
     int (*ioctl)(void *fs_priv, struct vfs_file *file, int cmd, void *arg);
+    int (*poll)(void *fs_priv, struct vfs_file *file, int events);
     int (*stat)(void *fs_priv, struct vfs_node *node, struct stat *buf);
     int (*mkdir)(void *fs_priv, struct vfs_node *parent, const char *name);
     int (*rmdir)(void *fs_priv, struct vfs_node *parent, const char *name);
@@ -109,6 +111,7 @@ typedef struct vfs_file
     void *priv;                 /* 文件系统私有数据 */
     ref_counter_t ref;          /* 引用计数 */
     mutex_t lock;               /* 文件锁 (轻量级，仅保护 pos 等字段) */
+    struct slist_head *poll_wq; /* poll() 等待队列指针，NULL = 始终就绪 */
 } vfs_file_t;
 
 /* ================================================================
@@ -217,6 +220,7 @@ ssize_t vfs_read(int fd, uint8_t *buf, size_t len);
 ssize_t vfs_write(int fd, const uint8_t *buf, size_t len);
 off_t vfs_lseek(int fd, off_t offset, int whence);
 int vfs_ioctl(int fd, int cmd, void *arg);
+int vfs_poll(struct pollfd *fds, nfds_t nfds, int timeout_ms);
 int vfs_stat(const char *path, struct stat *buf);
 int vfs_fstat(int fd, struct stat *buf);
 int vfs_readdir(int fd, vfs_dirent_t *dirent);

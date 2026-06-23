@@ -9,6 +9,7 @@
  *
  */
 #include <chardev.h>
+#include <poll.h>
 #include <string.h>
 #include <err.h>
 
@@ -36,6 +37,7 @@ int chardev_register(chardev_t *dev)
     }
 
     spinlock_init(&dev->lock);
+    slist_init(&dev->poll_waiters);
     INIT_SLIST_HEAD(&dev->node);
     slist_add_append(&chardev_list, &dev->node);
 
@@ -166,4 +168,41 @@ chardev_t *chardev_next(chardev_t *dev)
     }
 
     return slist_entry(next, chardev_t, node);
+}
+
+int chardev_poll(chardev_t *dev, int events)
+{
+    if (!dev || !dev->ops)
+        return POLLERR;
+
+    if (dev->ops->poll)
+        return dev->ops->poll(dev->priv, events);
+
+    /* 驱动未实现 poll 回调：默认设备始终可读可写 */
+    return events & (POLLIN | POLLOUT);
+}
+
+bool_t chardev_poll_notify(chardev_t *dev)
+{
+    poll_waiter_t *pw;
+    poll_waiter_t *tmp;
+    bool_t need_resched = FALSE;
+    mword_t s;
+
+    if (!dev)
+        return FALSE;
+
+    s = cpulock_lock();
+
+    slist_foreach_safe(pw, tmp, &dev->poll_waiters, node)
+    {
+        /* 从链表中移除 waiter 并唤醒其线程 */
+        slist_del(&pw->node);
+        if (thread_signal_wakeup(pw->thread))
+            need_resched = TRUE;
+    }
+
+    cpulock_set(s);
+
+    return need_resched;
 }

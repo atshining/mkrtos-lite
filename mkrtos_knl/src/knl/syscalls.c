@@ -5,6 +5,7 @@
 #include <sys/syscall_nr.h>
 #if IS_ENABLED(CONFIG_VFS)
 #include <vfs.h>
+#include <poll.h>
 #endif
 #include <mutex.h>
 #include <semaphore.h>
@@ -117,6 +118,14 @@ static long sys_rename(entry_frame_t *entry)
     const char *newpath = (const char *)(umword_t)SYSCALL_ARG1(entry);
     return vfs_rename(oldpath, newpath);
 }
+
+static long sys_poll(entry_frame_t *entry)
+{
+    struct pollfd *fds = (struct pollfd *)(umword_t)SYSCALL_ARG0(entry);
+    nfds_t nfds = (nfds_t)SYSCALL_ARG1(entry);
+    int timeout_ms = (int)SYSCALL_ARG2(entry);
+    return vfs_poll(fds, nfds, timeout_ms);
+}
 #else
 #define sys_open   NULL
 #define sys_close  NULL
@@ -131,6 +140,7 @@ static long sys_rename(entry_frame_t *entry)
 #define sys_rmdir  NULL
 #define sys_unlink NULL
 #define sys_rename NULL
+#define sys_poll   NULL
 #endif /* CONFIG_VFS */
 
 
@@ -554,7 +564,7 @@ syscall_t *syscall_table[] = {
     sys_unlink,   // 12 SYSCALL_UNLINK
     sys_rename,   // 13 SYSCALL_RENAME
     sys_sleep_ns, // 14 SYSCALL_SLEEP_NS
-    NULL,         // 15
+    sys_poll,     // 15 SYSCALL_POLL
     NULL,         // 16
     NULL,              // 17 SYSCALL_MKFIFO
     sys_thread_create, // 18 SYSCALL_THREAD_CREATE

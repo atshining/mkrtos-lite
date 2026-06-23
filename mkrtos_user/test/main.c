@@ -17,6 +17,7 @@ extern const test_suite_t g_suite_device;
 extern const test_suite_t g_suite_boundary;
 extern const test_suite_t g_suite_thread;
 extern const test_suite_t g_suite_sync;
+extern const test_suite_t g_suite_poll;
 
 /* libc 函数测试套件 */
 extern const test_suite_t g_suite_libc_string;
@@ -63,6 +64,9 @@ int main(int argc, char *argv[])
     usleep(100000);
 
     run_test_suite(&g_suite_sync, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_poll, &total);
     usleep(50000);
 
     /* libc 函数测试 */

@@ -15,6 +15,7 @@
 #include <auto_call.h>
 #include <fcntl.h>
 #include <err.h>
+#include <poll.h>
 
 #include <stm32f2xx_usart.h>
 #include <stm32f2xx_gpio.h>
@@ -65,6 +66,11 @@ static uart_priv_t uart0_priv;
 static uart_config_t uart_cur_config;
 
 /**
+ * @brief UART 设备实例（前向声明，ISR 中 poll 通知需要引用）
+ */
+static chardev_t uart0_dev;
+
+/**
  * @brief UART 中断处理函数
  *
  * 在中断上下文中被调用，读取 USART1 接收到的数据并通过消息队列传递给读侧
@@ -83,6 +89,13 @@ static void uart_irq_handler(irq_entry_t *irq)
         /* 通过消息队列发送字节到读侧。
          * mq 满时返回 -EAGAIN，静默丢弃数据（环形缓冲区已满）。 */
         mq_send_from_isr(&uart_rx_mq, &ch);
+
+        /* 通知 poll() 等待者有数据到达 */
+        if (chardev_poll_notify(&uart0_dev))
+        {
+            /* 唤醒的线程优先级更高，延迟到 PendSV 做上下文切换 */
+            thread_schedule_defer();
+        }
 
         /* 检查并清除溢出错误 */
         if (USART_GetFlagStatus(usart, USART_FLAG_ORE) != RESET)
@@ -358,6 +371,31 @@ static int uart_close(void *priv)
 }
 
 /**
+ * @brief UART poll 操作 — 查询设备就绪状态
+ */
+static int uart_poll(void *priv, int events)
+{
+    int revents = 0;
+
+    (void)priv;
+
+    if (events & POLLIN)
+    {
+        /* RX 消息队列中有数据即就绪 */
+        if (mq_get_count(&uart_rx_mq) > 0)
+            revents |= POLLIN;
+    }
+
+    if (events & POLLOUT)
+    {
+        /* TX 始终就绪（阻塞写为忙等，非阻塞写立即返回） */
+        revents |= POLLOUT;
+    }
+
+    return revents;
+}
+
+/**
  * @brief UART 操作接口
  */
 static const chardev_ops_t uart_ops = {
@@ -366,6 +404,7 @@ static const chardev_ops_t uart_ops = {
     .write = uart_write,
     .read  = uart_read,
     .ioctl = uart_ioctl,
+    .poll  = uart_poll,
 };
 
 /**

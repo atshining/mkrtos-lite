@@ -989,6 +989,21 @@ static int appfs_vfs_format(void *fs_priv, const char *drv_name,
  * vfs_fs_ops_t 实例
  * ================================================================ */
 
+static int appfs_poll(void *fs_priv, vfs_file_t *file, int events)
+{
+    (void)fs_priv;
+
+    if (!file || !file->node)
+        return POLLERR;
+
+    /* 目录不支持 poll */
+    if (file->node->type == VFS_NODE_DIR)
+        return POLLERR;
+
+    /* 普通文件始终可读写 */
+    return events & (POLLIN | POLLOUT);
+}
+
 static const vfs_fs_ops_t appfs_ops = {
     .open         = appfs_vfs_open,
     .close        = appfs_vfs_close,
@@ -997,6 +1012,7 @@ static const vfs_fs_ops_t appfs_ops = {
     .readdir      = appfs_vfs_readdir,
     .lseek        = appfs_vfs_lseek,
     .ioctl        = appfs_vfs_ioctl,
+    .poll         = appfs_poll,
     .stat         = appfs_vfs_stat,
     .mkdir        = appfs_vfs_mkdir,
     .rmdir        = appfs_vfs_rmdir,

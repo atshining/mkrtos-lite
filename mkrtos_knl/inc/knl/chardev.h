@@ -13,6 +13,7 @@
 #include <types.h>
 #include <slist.h>
 #include <spinlock.h>
+#include <wait.h>
 #include <util.h>
 
 /**
@@ -25,6 +26,7 @@ typedef struct chardev_ops
     int (*write)(void *priv, const uint8_t *buf, size_t len, int flags);  //!< 写数据
     int (*read)(void *priv, uint8_t *buf, size_t len, int flags);         //!< 读数据
     int (*ioctl)(void *priv, int cmd, void *arg);                         //!< 控制命令
+    int (*poll)(void *priv, int events);                                   //!< 查询设备就绪状态
 } chardev_ops_t;
 
 /**
@@ -37,6 +39,7 @@ typedef struct chardev
     void *priv;                 //!< 私有数据（如 USART_TypeDef*）
     const chardev_ops_t *ops;   //!< 操作接口
     spinlock_t lock;            //!< 设备锁
+    slist_head_t poll_waiters;  //!< poll() 等待者链表 (poll_waiter_t)
     int flags;                  //!< 打开标志（O_NONBLOCK 等）
 } chardev_t;
 
@@ -132,3 +135,29 @@ chardev_t *chardev_first(void);
  * @return chardev_t* 下一个设备，到达末尾返回 NULL
  */
 chardev_t *chardev_next(chardev_t *dev);
+
+/**
+ * @brief 查询字符设备就绪状态
+ *
+ * 调用驱动的 poll 回调检查设备 I/O 就绪状态。
+ * 若驱动未实现 poll 回调，默认返回 events & (POLLIN | POLLOUT)
+ * （即设备始终就绪）。
+ *
+ * @param dev 设备指针
+ * @param events 请求的事件掩码 (POLLIN / POLLOUT)
+ * @return int 就绪的事件掩码（可包含 POLLERR）
+ */
+int chardev_poll(chardev_t *dev, int events);
+
+/**
+ * @brief 通知 poll 等待者设备有数据到达
+ *
+ * 遍历 dev->poll_waiters 链表，对每个等待者调用
+ * thread_signal_wakeup() 唤醒其所属线程。
+ * ISR 安全（内部持有 cpulock）。
+ *
+ * @param dev 设备指针
+ * @return TRUE  至少有一个等待者被唤醒，需要上下文切换
+ * @return FALSE 无等待者或无需重新调度
+ */
+bool_t chardev_poll_notify(chardev_t *dev);

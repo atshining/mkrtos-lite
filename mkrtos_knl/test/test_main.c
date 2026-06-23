@@ -32,6 +32,7 @@ extern test_suite_t workqueue_test_suite;
 extern test_suite_t timer_test_suite;
 extern test_suite_t wait_test_suite;
 extern test_suite_t mpu_mem_test_suite;
+extern test_suite_t poll_test_suite;
 #if IS_ENABLED(CONFIG_VFS)
 extern test_suite_t vfs_test_suite;
 #endif
@@ -64,6 +65,7 @@ static const test_suite_t *test_suites[] = {
     &mm_chain_test_suite,
     &timer_test_suite,
     &wait_test_suite,
+    &poll_test_suite,
     &mutex_test_suite,
     &semaphore_test_suite,
     &mq_test_suite,

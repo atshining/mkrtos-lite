@@ -13,6 +13,8 @@
 #include <err.h>
 #include <kmem.h>
 #include <thread.h>
+#include <wait.h>
+#include <time.h>
 
 /* ================================================================
  * 全局状态
@@ -1332,6 +1334,212 @@ int vfs_truncate(const char *path, off_t size)
     vfs_node_ref_dec(node);
 
     return ret;
+}
+
+/* ================================================================
+ * poll — I/O 多路复用
+ * ================================================================ */
+
+/**
+ * @brief I/O 多路复用 — 等待多个文件描述符就绪
+ *
+ * 使用 check-then-register 模式，通过 cpulock 保证
+ * 就绪检查和等待队列注册之间的原子性。
+ *
+ * @param fds         pollfd 数组（用户态指针，内核直接访问）
+ * @param nfds        数组元素个数
+ * @param timeout_ms  超时毫秒: -1=永久, 0=非阻塞, >0=超时
+ * @return >=0 就绪 fd 数量, <0 负 errno
+ */
+int vfs_poll(struct pollfd *fds, nfds_t nfds, int timeout_ms)
+{
+    thread_t *cur;
+    task_t *tk;
+    vfs_file_t *file;
+    vfs_node_t *node;
+    int ready_count;
+    uint64_t timeout_ns;
+    int64_t ret;
+    mword_t s;
+    int i;
+
+    /* 预解析数组 */
+    vfs_file_t *files[VFS_FD_MAX];
+    poll_waiter_t waiters[VFS_FD_MAX];
+
+    if (!fds || nfds == 0)
+        return -EINVAL;
+
+    /* 防止栈数组越界：pollfd 数量不能超过 fd 表上限 */
+    if (nfds > VFS_FD_MAX)
+        return -EINVAL;
+
+    cur = thread_get_current();
+    tk = cur ? cur->tk : NULL;
+    if (!tk)
+        return -EINVAL;
+
+    /* 转换超时: POSIX ms → ns */
+    if (timeout_ms < 0)
+        timeout_ns = WAIT_FOREVER_NS;
+    else if (timeout_ms == 0)
+        timeout_ns = 0;
+    else
+        timeout_ns = MS_TO_NS((uint64_t)timeout_ms);
+
+    /* ================================================================
+     * 预解析所有 fd → vfs_file_t*
+     *
+     * 在整个 poll() 调用期间，fd 数组不会被其他线程修改
+     * （fd 表是 task 私有的）。但文件对象可能被另一个线程
+     * 的 close() 释放。为安全起见，我们直接使用 fd 表指针，
+     * 在每次检查时通过 vfs_fd_get() 获取最新状态。
+     * ================================================================ */
+
+    /*
+     * Phase A + B: 在 cpulock 内原子完成 "检查 → 注册"
+     * cpulock 禁用中断，防止 ISR 在检查和注册之间到达数据。
+     */
+    s = cpulock_lock();
+
+    /* Phase A: 检查所有 fd 的就绪状态 */
+    ready_count = 0;
+    for (i = 0; i < (int)nfds; i++)
+    {
+        fds[i].revents = 0;
+        files[i] = NULL;
+
+        if (fds[i].fd < 0)
+            continue;
+
+        file = vfs_fd_get(fds[i].fd);
+        if (!file)
+        {
+            fds[i].revents = POLLNVAL;
+            ready_count++;
+            continue;
+        }
+
+        files[i] = file;
+        node = file->node;
+
+        if (node && node->ops && node->ops->poll)
+        {
+            int revents = node->ops->poll(node->fs_priv, file, fds[i].events);
+            fds[i].revents = (short)(revents & (fds[i].events | POLLERR | POLLHUP));
+        }
+        else
+        {
+            /* 文件系统未实现 poll: 默认始终可读写 */
+            fds[i].revents = (short)(fds[i].events & (POLLIN | POLLOUT));
+        }
+
+        if (fds[i].revents)
+            ready_count++;
+    }
+
+    /* 有 fd 就绪或非阻塞调用 → 立即返回 */
+    if (ready_count > 0 || timeout_ns == 0)
+    {
+        cpulock_set(s);
+        return ready_count;
+    }
+
+    /* Phase B: 无 fd 就绪 → 注册到各设备的 poll_wq（仍在 cpulock 内） */
+    for (i = 0; i < (int)nfds; i++)
+    {
+        /* 仅对有 poll_wq 的 fd 注册 waiter */
+        if (fds[i].fd < 0 || !files[i] || !files[i]->poll_wq)
+            continue;
+
+        slist_init(&waiters[i].node);
+        waiters[i].thread = cur;
+        slist_add_append(files[i]->poll_wq, &waiters[i].node);
+    }
+
+    /*
+     * 注意：此处不释放 cpulock！
+     *
+     * 若在调用 schedule_timeout_ns 之前释放 cpulock，ISR 可能在
+     * 线程被标记为 THREAD_SUSPEND 之前触发 chardev_poll_notify()。
+     * thread_signal_wakeup() 检测到线程不在 SUSPEND 状态会直接返回，
+     * 导致唤醒信号被静默丢弃 —— 线程随后调用 schedule_timeout_ns
+     * 进入 SUSPEND 状态后永远无法被唤醒（若 timeout 为 WAIT_FOREVER_NS）。
+     *
+     * schedule_timeout_ns 内部使用嵌套 cpulock（cpulock 支持嵌套），
+     * 因此此处保持 cpulock 不会导致死锁。
+     * schedule_timeout_ns 返回时 cpulock 状态与此处一致（仍持有锁）。
+     */
+
+    /* ================================================================
+     * Phase C: 阻塞等待
+     *
+     * schedule_timeout_ns() 内部处理 cpulock 嵌套，设 SUSPEND 状态，
+     * 调用 thread_schedule() 切换到其他线程。
+     *
+     * 唤醒来源:
+     *   - chardev_poll_notify() → thread_signal_wakeup() → 返回 -EINTR
+     *   - 超时 → 返回 0
+     *   - thread_force_wakeup() → 返回 -ECANCELED
+     *
+     * 返回时 cpulock 仍由外层的 s 持有。
+     * ================================================================ */
+    ret = schedule_timeout_ns(timeout_ns);
+
+    /* Phase D: 清理 — 从所有 wait queue 中移除 waiter（cpulock 仍持有） */
+    for (i = 0; i < (int)nfds; i++)
+    {
+        if (fds[i].fd < 0 || !files[i] || !files[i]->poll_wq)
+            continue;
+
+        /*
+         * slist_del() 对已在链表外的节点是安全的:
+         * chardev_poll_notify() 唤醒时已调用 slist_del() + slist_init()，
+         * 节点自循环，slist_del 操作无副作用。
+         */
+        slist_del(&waiters[i].node);
+    }
+
+    /* Phase E: 重新检查所有 fd 的就绪状态（cpulock 仍持有） */
+    ready_count = 0;
+    for (i = 0; i < (int)nfds; i++)
+    {
+        fds[i].revents = 0;
+
+        if (fds[i].fd < 0)
+            continue;
+
+        /* 重新获取 file 指针（可能已被关闭） */
+        file = vfs_fd_get(fds[i].fd);
+        if (!file)
+        {
+            fds[i].revents = POLLNVAL;
+            ready_count++;
+            continue;
+        }
+
+        node = file->node;
+        if (node && node->ops && node->ops->poll)
+        {
+            int revents = node->ops->poll(node->fs_priv, file, fds[i].events);
+            fds[i].revents = (short)(revents & (fds[i].events | POLLERR | POLLHUP));
+        }
+        else
+        {
+            fds[i].revents = (short)(fds[i].events & (POLLIN | POLLOUT));
+        }
+
+        if (fds[i].revents)
+            ready_count++;
+    }
+
+    cpulock_set(s);
+
+    /* 异常唤醒（信号/强制），但可能有 fd 就绪，优先返回就绪数 */
+    if (ret < 0 && ready_count == 0)
+        return (int)ret;
+
+    return ready_count;
 }
 
 /* ================================================================

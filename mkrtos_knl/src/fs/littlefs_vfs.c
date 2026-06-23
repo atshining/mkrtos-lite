@@ -909,6 +909,21 @@ static int littlefs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     return (ret < 0) ? ret : 0;
 }
 
+static int littlefs_poll(void *fs_priv, vfs_file_t *file, int events)
+{
+    (void)fs_priv;
+
+    if (!file || !file->node)
+        return POLLERR;
+
+    /* 目录不支持 poll */
+    if (file->node->type == VFS_NODE_DIR)
+        return POLLERR;
+
+    /* 普通文件始终可读写 */
+    return events & (POLLIN | POLLOUT);
+}
+
 static const vfs_fs_ops_t littlefs_ops = {
     .open         = littlefs_open,
     .close        = littlefs_close,
@@ -917,6 +932,7 @@ static const vfs_fs_ops_t littlefs_ops = {
     .readdir      = littlefs_readdir,
     .lseek        = littlefs_lseek,
     .ioctl        = littlefs_ioctl,
+    .poll         = littlefs_poll,
     .stat         = littlefs_stat,
     .mkdir        = littlefs_mkdir,
     .rmdir        = littlefs_rmdir,

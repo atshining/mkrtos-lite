@@ -24,6 +24,7 @@
 #define SYSCALL_UNLINK        12
 #define SYSCALL_RENAME        13
 #define SYSCALL_SLEEP_NS      14
+#define SYSCALL_POLL          15
 #define SYSCALL_MKFIFO        17
 #define SYSCALL_THREAD_CREATE 18
 #define SYSCALL_THREAD_EXIT   19

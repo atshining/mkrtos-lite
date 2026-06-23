@@ -803,6 +803,21 @@ static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     return 0;
 }
 
+static int ramfs_poll(void *fs_priv, vfs_file_t *file, int events)
+{
+    (void)fs_priv;
+
+    if (!file || !file->node)
+        return POLLERR;
+
+    /* 目录不支持 poll */
+    if (file->node->type == VFS_NODE_DIR)
+        return POLLERR;
+
+    /* 普通文件始终可读写 */
+    return events & (POLLIN | POLLOUT);
+}
+
 static const vfs_fs_ops_t ramfs_ops = {
     .open         = ramfs_open,
     .close        = ramfs_close,
@@ -811,6 +826,7 @@ static const vfs_fs_ops_t ramfs_ops = {
     .readdir      = ramfs_readdir,
     .lseek        = ramfs_lseek,
     .ioctl        = ramfs_ioctl,
+    .poll         = ramfs_poll,
     .stat         = ramfs_stat,
     .mkdir        = ramfs_mkdir,
     .rmdir        = ramfs_rmdir,

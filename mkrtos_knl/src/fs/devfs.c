@@ -40,8 +40,13 @@ static int devfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int fla
     /* 对字符设备调用 chardev_open，将 flags 传递给驱动 */
     if (node->type == VFS_NODE_CHARDEV)
     {
-        return chardev_open((chardev_t *)node->priv, flags);
+        chardev_t *cdev = (chardev_t *)node->priv;
+        file->poll_wq = &cdev->poll_waiters;
+        return chardev_open(cdev, flags);
     }
+
+    /* 块设备：暂不支持 poll 通知 */
+    file->poll_wq = NULL;
 
     return 0;
 }
@@ -373,6 +378,29 @@ static int devfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     return -ENOTSUP;
 }
 
+static int devfs_poll(void *fs_priv, vfs_file_t *file, int events)
+{
+    (void)fs_priv;
+
+    if (!file || !file->node)
+        return POLLERR;
+
+    /* 字符设备：委托给 chardev_poll */
+    if (file->node->type == VFS_NODE_CHARDEV)
+    {
+        chardev_t *cdev = (chardev_t *)file->priv;
+        if (!cdev)
+            return POLLERR;
+        return chardev_poll(cdev, events);
+    }
+
+    /* 块设备：始终就绪 */
+    if (file->node->type == VFS_NODE_BLKDEV)
+        return events & (POLLIN | POLLOUT);
+
+    return POLLERR;
+}
+
 static const vfs_fs_ops_t devfs_ops = {
     .open         = devfs_open,
     .close        = devfs_close,
@@ -381,6 +409,7 @@ static const vfs_fs_ops_t devfs_ops = {
     .readdir      = devfs_readdir,
     .lseek        = devfs_lseek,
     .ioctl        = devfs_ioctl,
+    .poll         = devfs_poll,
     .stat         = devfs_stat,
     .mkdir        = devfs_mkdir,
     .rmdir        = devfs_rmdir,
