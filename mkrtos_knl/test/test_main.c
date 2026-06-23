@@ -57,6 +57,9 @@ extern test_suite_t g_suite_ymodem_tx;
 #if IS_ENABLED(CONFIG_SPI)
 extern test_suite_t spi_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_GPIO)
+extern test_suite_t gpio_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -96,6 +99,9 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_SPI)
         &spi_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_GPIO)
+        &gpio_test_suite,
 #endif
 };
 

@@ -441,4 +441,99 @@ menu "SPI config"
             is 1 byte. Used only in interrupt-driven transfer mode.
 endmenu
 
+menu "GPIO config"
+    config GPIO
+        bool "Enable GPIO subsystem"
+        default n
+        help
+            Enable the GPIO (General Purpose Input/Output) subsystem.
+            Provides a core chip abstraction with chardev integration
+            (/dev/gpioA, /dev/gpioB, ...) and optional fast mode for
+            high-frequency pin operations.
+            Currently supports STM32F2xx on-chip GPIO ports.
+
+    config GPIO_FAST_INLINE
+        bool
+        default n
+        help
+            Hidden option selected by GPIO drivers that provide
+            gpio_fast_* inline functions for direct register access.
+            Enables the fast inline path in gpio_core.h.
+
+    config DRV_GPIO_STM32
+        bool "STM32F2xx GPIO driver"
+        depends on GPIO
+        select GPIO_FAST_INLINE
+        default n
+        help
+            GPIO port driver for STM32F2xx on-chip GPIO peripherals
+            (GPIOA through GPIOI). Each enabled port is exposed as a
+            character device (/dev/gpioA, /dev/gpioB, ...).
+            Supports pin mode configuration, read/write/toggle,
+            pull-up/pull-down, and output speed settings.
+
+    config DRV_GPIO_STM32_GPIOA
+        bool "Enable GPIOA port (/dev/gpioA)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOA port (pins 0-15) as /dev/gpioA.
+
+    config DRV_GPIO_STM32_GPIOB
+        bool "Enable GPIOB port (/dev/gpioB)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOB port (pins 0-15) as /dev/gpioB.
+
+    config DRV_GPIO_STM32_GPIOC
+        bool "Enable GPIOC port (/dev/gpioC)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOC port (pins 0-15) as /dev/gpioC.
+
+    config DRV_GPIO_STM32_GPIOD
+        bool "Enable GPIOD port (/dev/gpioD)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOD port (pins 0-15) as /dev/gpioD.
+
+    config DRV_GPIO_STM32_GPIOE
+        bool "Enable GPIOE port (/dev/gpioE)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOE port (pins 0-15) as /dev/gpioE.
+
+    config DRV_GPIO_STM32_GPIOF
+        bool "Enable GPIOF port (/dev/gpioF)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOF port (pins 0-15) as /dev/gpioF.
+
+    config DRV_GPIO_STM32_GPIOG
+        bool "Enable GPIOG port (/dev/gpioG)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOG port (pins 0-15) as /dev/gpioG.
+
+    config DRV_GPIO_STM32_GPIOH
+        bool "Enable GPIOH port (/dev/gpioH)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOH port (pins 0-15) as /dev/gpioH.
+
+    config DRV_GPIO_STM32_GPIOI
+        bool "Enable GPIOI port (/dev/gpioI)"
+        depends on DRV_GPIO_STM32
+        default n
+        help
+            Enable GPIOI port (pins 0-15) as /dev/gpioI.
+endmenu
+
 endmenu
