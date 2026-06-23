@@ -381,13 +381,16 @@ menu "SPI config"
     config DRV_SPI_STM32
         bool "STM32F2xx SPI driver"
         depends on SPI
+        depends on GPIO
         default n
         help
             SPI bus driver for STM32F2xx on-chip SPI peripherals
             (SPI1, SPI2, SPI3). Each enabled bus is exposed as a
             character device (/dev/spi0, /dev/spi1, /dev/spi2).
-            Supports configurable baud rate, data size (8/16-bit),
-            CPOL/CPHA mode, bit order, and optional interrupt mode.
+            GPIO pin configuration is performed through the GPIO
+            subsystem (gpio_core). Supports configurable baud rate,
+            data size (8/16-bit), CPOL/CPHA mode, bit order, and
+            optional interrupt mode.
 
     config DRV_SPI_STM32_SPI1
         bool "Enable SPI1 bus (/dev/spi0)"

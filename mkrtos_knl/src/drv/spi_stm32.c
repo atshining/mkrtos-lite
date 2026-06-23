@@ -2,7 +2,7 @@
  * @file spi_stm32.c
  * @author ATShining (1358745329@qq.com)
  * @brief STM32F2xx SPI 驱动 — 主模式、chardev、可选中断
- * @version 0.1
+ * @version 0.2
  * @date 2024-01-01
  *
  * @copyright Copyright (c) 2024
@@ -10,10 +10,13 @@
  * 支持 SPI1 (/dev/spi0), SPI2 (/dev/spi1), SPI3 (/dev/spi2)。
  * 每个总线通过 Kconfig 独立启用。
  *
+ * GPIO 引脚配置通过 gpio_core 子系统完成，不再直接调用 BSP API。
+ *
  * 中断模式通过 CONFIG_SPI_INTERRUPT 编译期开关 + SPI_IOC_SET_MODE
  * ioctl 运行时切换。默认启动为轮询模式。
  */
 #include <spi_core.h>
+#include <gpio_core.h>
 #include <irq.h>
 #include <auto_call.h>
 #include <util.h>
@@ -22,7 +25,6 @@
 #include <poll.h>
 
 #include <stm32f2xx_spi.h>
-#include <stm32f2xx_gpio.h>
 #include <stm32f2xx_rcc.h>
 #include <misc.h>
 
@@ -51,25 +53,88 @@ static const spi_config_t spi_default_config = {
 };
 
 /* ================================================================
- * GPIO 引脚配置宏
+ * GPIO 引脚描述表（通过 GPIO 子系统配置）
  * ================================================================ */
 
-/**
- * @brief 辅助：配置单个 GPIO 引脚为复用推挽输出
- */
-static void gpio_config_pin(GPIO_TypeDef *port, uint16_t pin,
-                             uint8_t af, GPIOOType_TypeDef otype)
+/** 单个 SPI 引脚的 GPIO 子系统配置描述 */
+typedef struct spi_pin_desc
 {
-    GPIO_InitTypeDef init;
+    uint8_t chip_id;  /**< GPIO 芯片编号 (0=GPIOA, 1=GPIOB, ...) */
+    uint8_t pin;      /**< 引脚编号 (0-15) */
+    uint8_t af;       /**< 复用功能编号 (GPIO_AF_SPIx) */
+} spi_pin_desc_t;
 
-    GPIO_PinAFConfig(port, pin, af);
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
+/** SPI1: PA4(NSS), PA5(SCK), PA6(MISO), PA7(MOSI) — AF5 */
+static const spi_pin_desc_t spi1_pins[] = {
+    { 0, 4,  5 },  /* NSS  */
+    { 0, 5,  5 },  /* SCK  */
+    { 0, 6,  5 },  /* MISO */
+    { 0, 7,  5 },  /* MOSI */
+};
+#endif
 
-    init.GPIO_Pin   = (uint16_t)(1 << pin);
-    init.GPIO_Mode  = GPIO_Mode_AF;
-    init.GPIO_OType = otype;
-    init.GPIO_Speed = GPIO_Speed_50MHz;
-    init.GPIO_PuPd  = GPIO_PuPd_NOPULL;
-    GPIO_Init(port, &init);
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
+/** SPI2: PB12(NSS), PB13(SCK), PB14(MISO), PB15(MOSI) — AF5 */
+static const spi_pin_desc_t spi2_pins[] = {
+    { 1, 12, 5 },  /* NSS  */
+    { 1, 13, 5 },  /* SCK  */
+    { 1, 14, 5 },  /* MISO */
+    { 1, 15, 5 },  /* MOSI */
+};
+#endif
+
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
+/** SPI3: PA15(NSS), PB3(SCK), PB4(MISO), PB5(MOSI) — AF6 */
+static const spi_pin_desc_t spi3_pins[] = {
+    { 0, 15, 6 },  /* NSS  */
+    { 1, 3,  6 },  /* SCK  */
+    { 1, 4,  6 },  /* MISO */
+    { 1, 5,  6 },  /* MOSI */
+};
+#endif
+
+/**
+ * @brief 通过 GPIO 子系统配置 SPI 总线的所有引脚
+ *
+ * 在 stm32_spi_init()（chardev open 回调）中调用，
+ * 此时 GPIO 芯片已由 INIT_HIGH_HAD 注册完毕。
+ *
+ * @param pins      引脚描述数组
+ * @param pin_count 引脚数量（通常为 4）
+ * @return 0 成功，负值失败
+ */
+static int spi_gpio_configure_pins(const spi_pin_desc_t *pins, int pin_count)
+{
+    int i;
+
+    for (i = 0; i < pin_count; i++)
+    {
+        gpio_chip_t *chip;
+        gpio_pin_config_t cfg;
+        int ret;
+
+        chip = gpio_chip_find(pins[i].chip_id);
+        if (!chip || !chip->ops || !chip->ops->configure_pin)
+        {
+            return -ENODEV;
+        }
+
+        cfg.pin   = pins[i].pin;
+        cfg.mode  = 0x02; /* GPIO_Mode_AF  */
+        cfg.otype = 0x00; /* GPIO_OType_PP  */
+        cfg.speed = 0x02; /* GPIO_Speed_50MHz */
+        cfg.pupd  = 0x00; /* GPIO_PuPd_NOPULL */
+        cfg.af    = pins[i].af;
+
+        ret = chip->ops->configure_pin(chip, &cfg);
+        if (ret < 0)
+        {
+            return ret;
+        }
+    }
+
+    return 0;
 }
 
 /* ================================================================
@@ -121,26 +186,18 @@ static void stm32_spi_irq_handler(irq_entry_t *irq)
     {
         uint8_t data = spi_core_isr_tx(bus);
 
-        /* 始终发送 spi_core_isr_tx 返回的字节（可能是数据或占位 0xFF） */
         SPI_I2S_SendData(spi, data);
 
-        /* 传输完成 → 禁用 TXE 中断，避免重复触发 */
         if (bus->cur_pos >= bus->cur_len)
         {
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, DISABLE);
         }
     }
 
-    /* ERR：错误中断（溢出、模式错误等） */
+    /* ERR：错误中断 */
     if (SPI_I2S_GetITStatus(spi, SPI_I2S_IT_ERR) != RESET)
     {
-        /* 读取状态寄存器并清除错误标志 */
         SPI_I2S_ClearITPendingBit(spi, SPI_I2S_IT_ERR);
-
-        /*
-         * 错误恢复：读取 DR 清空残留数据，禁用 TXE 中断，
-         * 通知等待线程传输失败。
-         */
         (void)SPI_I2S_ReceiveData(spi);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, DISABLE);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, DISABLE);
@@ -181,7 +238,10 @@ static void stm32_spi_apply_config(SPI_TypeDef *spi, const spi_config_t *cfg)
 }
 
 /**
- * @brief 硬件初始化
+ * @brief 硬件初始化（chardev open 回调）
+ *
+ * 配置 GPIO 引脚（通过 gpio_core 子系统）→ 使能 SPI 时钟 →
+ * 应用硬件配置 → 恢复中断状态（若曾启用）。
  */
 static int stm32_spi_init(spi_bus_t *bus)
 {
@@ -190,6 +250,46 @@ static int stm32_spi_init(spi_bus_t *bus)
     if (!spi)
     {
         return -EINVAL;
+    }
+
+    /* 通过 GPIO 子系统配置 SPI 引脚 */
+    {
+        const spi_pin_desc_t *pins = NULL;
+        int pin_count = 0;
+        int ret;
+
+        switch (bus->bus_id)
+        {
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
+        case 0:
+            pins = spi1_pins;
+            pin_count = (int)ARRARY_LEN(spi1_pins);
+            break;
+#endif
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
+        case 1:
+            pins = spi2_pins;
+            pin_count = (int)ARRARY_LEN(spi2_pins);
+            break;
+#endif
+#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
+        case 2:
+            pins = spi3_pins;
+            pin_count = (int)ARRARY_LEN(spi3_pins);
+            break;
+#endif
+        default:
+            return -EINVAL;
+        }
+
+        if (pins)
+        {
+            ret = spi_gpio_configure_pins(pins, pin_count);
+            if (ret < 0)
+            {
+                return ret;
+            }
+        }
     }
 
     /* 使能 SPI 外设时钟 */
@@ -208,7 +308,7 @@ static int stm32_spi_init(spi_bus_t *bus)
         return -EINVAL;
     }
 
-    /* 应用默认配置 */
+    /* 应用当前配置 */
     stm32_spi_apply_config(spi, &bus->config);
 
     /* 如果已处于中断模式，恢复中断配置 */
@@ -243,11 +343,9 @@ static void stm32_spi_deinit(spi_bus_t *bus)
         return;
     }
 
-    /* 禁用 SPI 外设 */
     SPI_Cmd(spi, DISABLE);
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-    /* 释放中断资源 */
     if (spi_irq_allocated[bus->bus_id])
     {
         int irq_inx = get_spi_irq_inx(bus->bus_id);
@@ -263,7 +361,6 @@ static void stm32_spi_deinit(spi_bus_t *bus)
     }
 #endif
 
-    /* 禁用 RCC 时钟以省电 */
     switch (bus->bus_id)
     {
     case 0:
@@ -287,12 +384,7 @@ static int stm32_spi_configure(spi_bus_t *bus, const spi_config_t *cfg)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
-    if (!spi)
-    {
-        return -EINVAL;
-    }
-
-    if (!cfg)
+    if (!spi || !cfg)
     {
         return -EINVAL;
     }
@@ -303,8 +395,6 @@ static int stm32_spi_configure(spi_bus_t *bus, const spi_config_t *cfg)
 
 /**
  * @brief 轮询模式传输
- *
- * 逐字节阻塞发送/接收。等待 TXE 标志写入数据，等待 RXNE 标志读取数据。
  */
 static int stm32_spi_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
                                     uint8_t *rx, size_t len)
@@ -319,22 +409,16 @@ static int stm32_spi_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
 
     for (i = 0; i < len; i++)
     {
-        /* 等待发送缓冲区空 */
         while (SPI_I2S_GetFlagStatus(spi, SPI_I2S_FLAG_TXE) == RESET)
         {
-            /* 忙等 */
         }
 
-        /* 发送字节（若无数据则发 0xFF） */
         SPI_I2S_SendData(spi, tx ? tx[i] : 0xFF);
 
-        /* 等待接收数据就绪 */
         while (SPI_I2S_GetFlagStatus(spi, SPI_I2S_FLAG_RXNE) == RESET)
         {
-            /* 忙等 */
         }
 
-        /* 读取接收字节 */
         uint16_t data = SPI_I2S_ReceiveData(spi);
         if (rx)
         {
@@ -347,26 +431,15 @@ static int stm32_spi_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
 
-/**
- * @brief 启动中断模式传输
- *
- * 使能 TXE、RXNE、ERR 中断，第一个 TXE 中断将触发首字节发送。
- */
 static int stm32_spi_transfer_start(spi_bus_t *bus)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
-    if (!spi)
+    if (!spi || !spi_irq_allocated[bus->bus_id])
     {
         return -EINVAL;
     }
 
-    if (!spi_irq_allocated[bus->bus_id])
-    {
-        return -EINVAL;
-    }
-
-    /* 使能 TX 中断 — TXE 立即置位（缓冲区为空），触发首字节发送 */
     SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, ENABLE);
     SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, ENABLE);
     SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, ENABLE);
@@ -374,12 +447,6 @@ static int stm32_spi_transfer_start(spi_bus_t *bus)
     return 0;
 }
 
-/**
- * @brief 切换中断/轮询模式
- *
- * 中断模式：分配 IRQ、使能 NVIC、配置 SPI 中断源
- * 轮询模式：禁用 SPI 中断、释放 IRQ
- */
 static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
@@ -398,10 +465,9 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
 
     if (irq_mode)
     {
-        /* 切换到中断模式 */
         if (spi_irq_allocated[bus->bus_id])
         {
-            return 0; /* 已处于中断模式 */
+            return 0;
         }
 
         if (!irq_alloc(irq_inx, bus, stm32_spi_irq_handler))
@@ -411,17 +477,15 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
 
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, ENABLE);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, ENABLE);
-        /* TXE 在 transfer_start 时按需使能 */
 
         irq_enable(irq_inx);
         spi_irq_allocated[bus->bus_id] = TRUE;
     }
     else
     {
-        /* 切换到轮询模式 */
         if (!spi_irq_allocated[bus->bus_id])
         {
-            return 0; /* 已处于轮询模式 */
+            return 0;
         }
 
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, DISABLE);
@@ -493,56 +557,6 @@ static uint8_t spi2_tx_done_mq_pool[SPI2_TX_DONE_SIZE * 1];
 #endif /* CONFIG_DRV_SPI_STM32_SPI3 */
 
 /* ================================================================
- * GPIO 初始化辅助
- * ================================================================ */
-
-/**
- * @brief 初始化 SPI1 GPIO 引脚
- *
- * SPI1: PA5(SCK), PA6(MISO), PA7(MOSI), PA4(NSS) — AF5
- */
-static void spi1_gpio_init(void)
-{
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
-
-    gpio_config_pin(GPIOA, GPIO_PinSource5, GPIO_AF_SPI1, GPIO_OType_PP);  /* SCK  */
-    gpio_config_pin(GPIOA, GPIO_PinSource6, GPIO_AF_SPI1, GPIO_OType_PP);  /* MISO */
-    gpio_config_pin(GPIOA, GPIO_PinSource7, GPIO_AF_SPI1, GPIO_OType_PP);  /* MOSI */
-    gpio_config_pin(GPIOA, GPIO_PinSource4, GPIO_AF_SPI1, GPIO_OType_PP);  /* NSS  */
-}
-
-/**
- * @brief 初始化 SPI2 GPIO 引脚
- *
- * SPI2: PB13(SCK), PB14(MISO), PB15(MOSI), PB12(NSS) — AF5
- */
-static void spi2_gpio_init(void)
-{
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOB, ENABLE);
-
-    gpio_config_pin(GPIOB, GPIO_PinSource13, GPIO_AF_SPI2, GPIO_OType_PP); /* SCK  */
-    gpio_config_pin(GPIOB, GPIO_PinSource14, GPIO_AF_SPI2, GPIO_OType_PP); /* MISO */
-    gpio_config_pin(GPIOB, GPIO_PinSource15, GPIO_AF_SPI2, GPIO_OType_PP); /* MOSI */
-    gpio_config_pin(GPIOB, GPIO_PinSource12, GPIO_AF_SPI2, GPIO_OType_PP); /* NSS  */
-}
-
-/**
- * @brief 初始化 SPI3 GPIO 引脚
- *
- * SPI3: PB3(SCK), PB4(MISO), PB5(MOSI), PA15(NSS) — AF6
- */
-static void spi3_gpio_init(void)
-{
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOB, ENABLE);
-    RCC_AHB1PeriphClockCmd(RCC_AHB1Periph_GPIOA, ENABLE);
-
-    gpio_config_pin(GPIOB, GPIO_PinSource3,  GPIO_AF_SPI3, GPIO_OType_PP); /* SCK  */
-    gpio_config_pin(GPIOB, GPIO_PinSource4,  GPIO_AF_SPI3, GPIO_OType_PP); /* MISO */
-    gpio_config_pin(GPIOB, GPIO_PinSource5,  GPIO_AF_SPI3, GPIO_OType_PP); /* MOSI */
-    gpio_config_pin(GPIOA, GPIO_PinSource15, GPIO_AF_SPI3, GPIO_OType_PP); /* NSS  */
-}
-
-/* ================================================================
  * 单个总线初始化
  * ================================================================ */
 
@@ -561,7 +575,6 @@ static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
     bus->irq_mode = 0;
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-    /* 初始化消息队列 */
     (void)mq_init(&bus->rx_mq, rx_pool, rx_pool_size,
                   rx_pool_size, 1);
     (void)mq_init(&bus->tx_done_mq, tx_done_pool, tx_done_pool_size,
@@ -584,29 +597,25 @@ static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
 /**
  * @brief STM32 SPI 驱动总初始化
  *
- * 对所有 Kconfig 启用的 SPI 总线进行初始化。
- * 使用 INIT_HIGH_HAD（103）级别，早于 spi_core_init（104），
- * 确保总线在 chardev 注册前已创建。
+ * 仅注册总线实例，GPIO 引脚配置延迟到 chardev open 时完成，
+ * 以避免与 GPIO 子系统的 INIT_HIGH_HAD 产生顺序依赖。
  */
 static void spi_stm32_init(void)
 {
 
 #if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
-    spi1_gpio_init();
     spi_bus_init_one(&spi0_bus, 0, "spi0", SPI1,
                       spi0_rx_mq_pool, sizeof(spi0_rx_mq_pool),
                       spi0_tx_done_mq_pool, sizeof(spi0_tx_done_mq_pool));
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
-    spi2_gpio_init();
     spi_bus_init_one(&spi1_bus, 1, "spi1", SPI2,
                       spi1_rx_mq_pool, sizeof(spi1_rx_mq_pool),
                       spi1_tx_done_mq_pool, sizeof(spi1_tx_done_mq_pool));
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
-    spi3_gpio_init();
     spi_bus_init_one(&spi2_bus, 2, "spi2", SPI3,
                       spi2_rx_mq_pool, sizeof(spi2_rx_mq_pool),
                       spi2_tx_done_mq_pool, sizeof(spi2_tx_done_mq_pool));
