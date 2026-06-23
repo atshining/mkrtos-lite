@@ -7,10 +7,10 @@ if [ -z "$1" ]; then
 else  
 	echo "$1" 
 fi
-#-d guest_errors
+#
 qemu-system-arm -machine\
  	$1 -cpu cortex-m3 \
   	-m size=32 -global stm32f2xx-flash.sector-size=4096 \
-	-display sdl -serial stdio -serial pty  \
+	-display sdl -serial stdio -serial pty -d guest_errors  \
 	-kernel $PWD/mkrtos_img/out/kernel.img
  

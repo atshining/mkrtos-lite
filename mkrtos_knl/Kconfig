@@ -536,4 +536,29 @@ menu "GPIO config"
             Enable GPIOI port (pins 0-15) as /dev/gpioI.
 endmenu
 
+menu "Display config"
+    config DISP
+        bool "Enable Display subsystem"
+        default n
+        help
+            Enable the display (framebuffer) subsystem.
+            Provides a lightweight framebuffer abstraction with
+            chardev integration (/dev/fbN), dirty-rectangle
+            tracking for efficient partial updates, and support
+            for multiple display devices with name collision
+            detection.
+
+    config DRV_SSD0323
+        bool "SSD0323 OLED driver (netduino2)"
+        depends on DISP && SPI && GPIO
+        default n
+        help
+            SSD0323 OLED display driver for the netduino2 board.
+            The display is 128x64 pixels, 4-bit grayscale (Osram
+            Pictiva), connected to SPI1 and GPIOD pin 10 (D/C#).
+
+            This driver is only functional on the netduino2 QEMU
+            machine (-M netduino2 -display sdl).
+endmenu
+
 endmenu
