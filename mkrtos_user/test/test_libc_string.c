@@ -59,7 +59,7 @@ static int test_memmove_overlap_backward(void)
 
 static int test_memset_basic(void)
 {
-    char buf[16];
+    char buf[16] = {0};  /* 栈缓冲区须初始化为零 */
     void *ret = memset(buf, 'A', 10);
     TEST_ASSERT(ret == buf, "memset return value");
     TEST_ASSERT_EQ(buf[0], 'A', "memset first byte");

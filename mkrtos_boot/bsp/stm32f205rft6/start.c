@@ -3,25 +3,26 @@
 #include <util.h>
 #include <boot_info.h>
 
+#define FLASH_TOTAL_BLOCKS (CONFIG_SYS_TEXT_SIZE / 4096)
 //! 内核镜像的开始地址
 #define KERNEL_IMG_START_ADDR (CONFIG_SYS_TEXT_ADDR + CONFIG_BOOTSTRAP_TEXT_SIZE)
 
 /*
- * Flash 分区表 (STM32F205RFT6, 768KB Flash, block_size=4KB, 共192块)
+ * Flash 分区表 (STM32F205RFT6: 768KB Flash, QEMU: 1MB Flash, block_size=4KB)
  *
- * Flash 物理布局 (QEMU: 统一 4KB 扇区 × 192):
- *   Block 0-3:    4×4KB = 16KB   Bootloader
- *   Block 4-131:  128×4KB=512KB  Kernel
- *   Block 132-187: 56×4KB=224KB  AppFS
- *   Block 188-191: 4×4KB=16KB    LittleFS
+ * Flash 物理布局 (统一 4KB 扇区):
+ *   Block 0-3:      4×4KB = 16KB   Bootloader
+ *   Block 4-131:    128×4KB=512KB  Kernel
+ *   Block 132-187:  56×4KB=224KB  AppFS
+ *   Block 188+:     剩余空间        LittleFS
  *
  * 分区定义 (单位: 4KB block):
  *   boot:      4 blocks   (16KB)
  *   kernel:    128 blocks (512KB, CONFIG_KNL_TEXT_SIZE)
- *   appfs:     56 blocks  (224KB, CONFIG_APPFS_TEXT_SIZE)
- *   littlefs:  4 blocks   (16KB, 剩余空间)
+ *   appfs:     CONFIG_APPFS_TEXT_SIZE / 4096 blocks
+ *   littlefs:  剩余空间
  *
- * 总计: 4 + 128 + 56 + 4 = 192 blocks = 768KB
+ * 总块数由 CONFIG_SYS_TEXT_SIZE / 4096 决定（QEMU 1MB=256 块，真实芯片 768KB=192 块）
  */
 
 static boot_info_t boot_info = {
@@ -57,7 +58,7 @@ static boot_info_t boot_info = {
             {
                 .name       = "flash0",
                 .block_size = 4096,         /* 4KB 统一逻辑块 */
-                .block_count = 192,         /* 768KB / 4KB = 192 */
+                .block_count = FLASH_TOTAL_BLOCKS,         /* CONFIG_SYS_TEXT_SIZE / 4096 */
                 .read_size  = 1,            /* 内存映射，字节粒度读 */
                 .write_size = 4,            /* STM32 按字（4B）编程 */
                 .dev_idx    = 0,
@@ -89,7 +90,7 @@ static boot_info_t boot_info = {
                 .name        = "littlefs",
                 .dev_idx     = 0,
                 .start_block = (CONFIG_KNL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 4096,
-                .block_count = 192 - (CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_KNL_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 4096,
+                .block_count = FLASH_TOTAL_BLOCKS - (CONFIG_BOOTSTRAP_TEXT_SIZE + CONFIG_KNL_TEXT_SIZE + CONFIG_APPFS_TEXT_SIZE) / 4096,
             }
         },
         .part_num = 4,

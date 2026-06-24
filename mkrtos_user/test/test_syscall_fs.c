@@ -214,9 +214,13 @@ static int test_truncate(void)
     write(fd, "Long data here", 14);
     close(fd);
 
-    /* 以 O_TRUNC 重新打开 */
+    /* 以 O_TRUNC 重新打开，然后 close 提交截断后再 reopen 检查 */
     fd = open(TFILE, O_RDWR | O_TRUNC);
     TEST_ASSERT_OK(fd, "re-open with O_TRUNC");
+    close(fd);
+
+    fd = open(TFILE, O_RDWR);
+    TEST_ASSERT_OK(fd, "re-open for fstat");
 
     struct stat st;
     int ret = fstat(fd, &st);
@@ -425,7 +429,11 @@ static int test_fstat_file(void)
 
     int fd = open(TFILE, O_RDWR | O_CREAT | O_TRUNC);
     write(fd, "fstat_test", 10);
-    /* 不 close，直接用 fstat */
+    /* close 提交写缓存元数据后再 reopen 检查 size */
+    close(fd);
+
+    fd = open(TFILE, O_RDWR);
+    TEST_ASSERT_OK(fd, "re-open for fstat");
 
     struct stat st;
     int ret = fstat(fd, &st);

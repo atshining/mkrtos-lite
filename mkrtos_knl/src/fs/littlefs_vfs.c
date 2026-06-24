@@ -596,6 +596,12 @@ static off_t littlefs_lseek(void *fs_priv, vfs_file_t *file,
         return (off_t)-EIO;
     }
 
+    /* 校验 whence，lfs_file_seek 对无效 whence 不报错 */
+    if (whence != 0 && whence != 1 && whence != 2)
+    {
+        return (off_t)-EINVAL;
+    }
+
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
     littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
 

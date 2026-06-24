@@ -52,6 +52,19 @@
 _Static_assert(MPU_COVER_MAX_REGIONS >= 3,
                "MPU_COVER_MAX_REGIONS must be >= 3 (theoretical min for any range)");
 
+/*
+ * 静态存储：替代 mpu_decompose_n 栈上的 best[] 和 tmp[] 大数组。
+ *
+ * 每个递归深度需要独立的 best（最优候选缓存）和 tmp（子递归输出）。
+ * 最大深度 = MPU_DECOMPOSE_MAX_DEPTH = CONFIG_REGION_NUM（默认 8），
+ * 共节省约 192 字节/层 × 8 层 ≈ 1.5 KB 内核栈空间。
+ *
+ * 线程安全：mpu_decompose_n 仅在单线程上下文（task 创建/exec）
+ * 中调用，且递归是深度优先的，同一深度仅有一个活跃调用。
+ */
+static mpu_cover_region_t decomp_best[MPU_DECOMPOSE_MAX_DEPTH + 1][MPU_COVER_MAX_REGIONS];
+static mpu_cover_region_t decomp_tmp[MPU_DECOMPOSE_MAX_DEPTH + 1][MPU_COVER_MAX_REGIONS];
+
 /* ================================================================
  * 核心算法：单 region 覆盖判定
  * ================================================================ */
@@ -216,7 +229,7 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
                            mpu_cover_region_t *out)
 {
     umword_t range_end;
-    mpu_cover_region_t best[MPU_COVER_MAX_REGIONS];
+    mpu_cover_region_t * const best = decomp_best[depth];
     uint32_t best_waste;
     int best_count;
 
@@ -291,7 +304,7 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
                 for (left_n = 1; left_n < max_regions; left_n++)
                 {
                     uint8_t right_n = (uint8_t)(max_regions - left_n);
-                    mpu_cover_region_t tmp[MPU_COVER_MAX_REGIONS];
+                    mpu_cover_region_t * const tmp = decomp_tmp[depth];
                     int left_cnt, right_cnt;
                     int total;
                     uint32_t total_waste;
@@ -1098,6 +1111,19 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
         for (ck = 0; ck < *count_out; ck++)
         {
             /* region_info_t 与 mpu_cover_region_t 一致性 */
+            if (regions_out[ck].start_addr != (umword_t)ptr)
+            {
+                printk("mpu_mem_alloc: region[%u/%u] start_addr mismatch: "
+                       "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
+                       "block_size=0x%lx, slot=%u)\n",
+                       ck, *count_out,
+                       (unsigned long)regions_out[ck].start_addr,
+                       (unsigned long)ptr,
+                       (unsigned long)regions_out[ck].size,
+                       (unsigned long)regions_out[ck].block_start_addr,
+                       (unsigned long)regions_out[ck].block_size,
+                       regions_out[ck].slot);
+            }
             assert(regions_out[ck].start_addr == (umword_t)ptr);
             assert(regions_out[ck].size == (umword_t)size);
             assert(is_power_of_2(regions_out[ck].block_size));
@@ -1234,6 +1260,23 @@ int mpu_region_protect(struct task *task, umword_t addr, size_t size,
         uint8_t ck;
         for (ck = 0; ck < *count_out; ck++)
         {
+            /*
+             * 在断言前显式检查并输出调试信息，帮助定位 mpu_region_protect
+             * 中 region 数据不一致的根因（例如栈溢出或 cover.count 异常）。
+             */
+            if (regions_out[ck].start_addr != addr)
+            {
+                printk("mpu_region_protect: region[%u/%u] start_addr mismatch: "
+                       "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
+                       "block_size=0x%lx, slot=%u)\n",
+                       ck, *count_out,
+                       (unsigned long)regions_out[ck].start_addr,
+                       (unsigned long)addr,
+                       (unsigned long)regions_out[ck].size,
+                       (unsigned long)regions_out[ck].block_start_addr,
+                       (unsigned long)regions_out[ck].block_size,
+                       regions_out[ck].slot);
+            }
             assert(regions_out[ck].start_addr == addr);
             assert(regions_out[ck].size == (umword_t)size);
             assert(is_power_of_2(regions_out[ck].block_size));
