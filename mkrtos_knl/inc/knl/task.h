@@ -80,6 +80,7 @@ task_t *task_create(void);
 int task_sync_alloc(task_t *task, kobject_t *kobj);
 void task_sync_free(task_t *task, int handle);
 kobject_t *task_sync_get(task_t *task, int handle);
+int sync_close(task_t *task, int handle);
 void task_sync_cleanup(task_t *task);
 
 /* dead task 回收（由 idle 线程调用） */

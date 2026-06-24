@@ -20,6 +20,8 @@
 #include <fcntl.h>
 #include <kmem.h>
 #include <string.h>
+#include <sync_name.h>
+#include <ref.h>
 #if IS_ENABLED(CONFIG_YMODEM)
 #include <ymodem.h>
 #endif
@@ -912,8 +914,55 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
 
 static int cmd_panic(int argc, char *argv[])
 {
+    (void)argc;
+    (void)argv;
     *(int *)(-1) = 0;  // 故意造空指针异常
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  panic, cmd_panic, panic kennel);
+
+/* ================================================================
+ * sync 命令 — 列出所有命名同步对象
+ * ================================================================ */
+
+static bool_t cmd_sync_foreach_cb(const char *name, enum knl_obj_type type,
+                                  kobject_t *kobj, int ref_count, void *arg)
+{
+    Shell *s = (Shell *)arg;
+    const char *type_str;
+
+    (void)kobj;
+
+    switch (type) {
+    case MUTEX_KOBJ_TYPE:        type_str = "mutex      "; break;
+    case SEMAPHORE_KOBJ_TYPE:    type_str = "semaphore  "; break;
+    case MESSAGE_QUEUE_KOBJ_TYPE:type_str = "mq         "; break;
+    default:                     type_str = "unknown    "; break;
+    }
+
+    shellPrint(s, "%-12s %-20s %d\r\n", type_str, name, ref_count);
+    return TRUE;
+}
+
+static int cmd_sync(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    (void)argc;
+    (void)argv;
+
+    if (sync_name_is_empty())
+    {
+        shellWriteString(s, "No named sync objects.\r\n");
+        return 0;
+    }
+
+    shellWriteString(s, "Type         Name                 RefCount\r\n");
+    shellWriteString(s, "--------     ----------------     --------\r\n");
+    sync_name_foreach(cmd_sync_foreach_cb, s);
+
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 sync, cmd_sync,
+                 list named sync objects (mutex/sem/mq));

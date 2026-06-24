@@ -8,6 +8,7 @@
 
 #include "test_fw.h"
 #include <sync.h>
+#include <string.h>
 
 /* ================================================================
  * Mutex 测试
@@ -642,6 +643,501 @@ static int test_mutex_auto_release_on_exit(void)
 }
 
 /* ================================================================
+ * 命名同步对象测试（跨进程共享基础）
+ * ================================================================ */
+
+/**
+ * @brief 创建命名 mutex，验证 lock/unlock，sync_close 释放
+ */
+static int test_mutex_named_create_close(void)
+{
+    int mtx = mutex_create_named("ut_mtx1");
+    TEST_ASSERT_OK(mtx, "mutex_create_named");
+
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "lock named mutex");
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "unlock named mutex");
+
+    TEST_ASSERT_EQ(sync_close(mtx), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief open 已存在的命名 mutex，验证是同一个对象
+ */
+static int test_mutex_named_open(void)
+{
+    int mtx1 = mutex_create_named("ut_mtx2");
+    TEST_ASSERT_OK(mtx1, "create named mutex");
+
+    /* 以"另一个进程"身份打开同一个命名 mutex */
+    int mtx2 = mutex_open_named("ut_mtx2");
+    TEST_ASSERT_OK(mtx2, "open named mutex");
+
+    /* mtx1 加锁，mtx2 trylock 应失败（同一对象） */
+    TEST_ASSERT_EQ(mutex_lock(mtx1, WAIT_FOREVER), 0, "lock via mtx1");
+    TEST_ASSERT_ERRNO(mutex_trylock(mtx2), EBUSY, "trylock via mtx2 busy");
+    TEST_ASSERT_EQ(mutex_unlock(mtx1), 0, "unlock via mtx1");
+
+    TEST_ASSERT_EQ(sync_close(mtx1), 0, "sync_close mtx1");
+    TEST_ASSERT_EQ(sync_close(mtx2), 0, "sync_close mtx2");
+    return 0;
+}
+
+/**
+ * @brief open 不存在的名称 → ENOENT
+ */
+static int test_mutex_named_open_nonexist(void)
+{
+    TEST_ASSERT_ERRNO(mutex_open_named("nonexistent_mtx"), ENOENT,
+                      "open nonexistent");
+    return 0;
+}
+
+/**
+ * @brief sync_get_refcount 查询引用计数
+ */
+static int test_mutex_named_refcount(void)
+{
+    int mtx = mutex_create_named("ut_mtx_ref");
+    TEST_ASSERT_OK(mtx, "create named mutex");
+
+    /* 刚创建：kobj_list(1) + name(1) + handle(1) = 3 */
+    int ref = sync_get_refcount(mtx);
+    TEST_ASSERT(ref >= 3, "refcount >= 3 after create");
+
+    /* 打开第二个 handle */
+    int mtx2 = mutex_open_named("ut_mtx_ref");
+    TEST_ASSERT_OK(mtx2, "open named mutex");
+
+    ref = sync_get_refcount(mtx);
+    TEST_ASSERT(ref >= 4, "refcount >= 4 after open");
+
+    TEST_ASSERT_EQ(sync_close(mtx2), 0, "sync_close mtx2");
+
+    /* 无效 handle 查询 → EINVAL */
+    TEST_ASSERT_ERRNO(sync_get_refcount(999), EINVAL, "refcount bad handle");
+
+    TEST_ASSERT_EQ(sync_close(mtx), 0, "sync_close mtx");
+    return 0;
+}
+
+/**
+ * @brief 创建命名 semaphore，验证 wait/post
+ */
+static int test_sem_named_create_close(void)
+{
+    int sem = sem_create_named("ut_sem1", 2, 5);
+    TEST_ASSERT_OK(sem, "sem_create_named");
+
+    TEST_ASSERT_EQ(sem_get_count(sem), 2, "initial count 2");
+
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "wait #1");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "wait #2");
+    TEST_ASSERT_EQ(sem_get_count(sem), 0, "count 0");
+
+    TEST_ASSERT_EQ(sem_post(sem), 0, "post #1");
+    TEST_ASSERT_EQ(sem_get_count(sem), 1, "count 1");
+
+    TEST_ASSERT_EQ(sync_close(sem), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief open 已存在的命名 semaphore
+ */
+static int test_sem_named_open(void)
+{
+    int sem1 = sem_create_named("ut_sem2", 1, 3);
+    TEST_ASSERT_OK(sem1, "create named sem");
+
+    int sem2 = sem_open_named("ut_sem2");
+    TEST_ASSERT_OK(sem2, "open named sem");
+
+    /* 通过 sem1 P 操作，sem2 查询 count（同一对象） */
+    TEST_ASSERT_EQ(sem_wait(sem1, WAIT_FOREVER), 0, "wait via sem1");
+    TEST_ASSERT_EQ(sem_get_count(sem2), 0, "get_count via sem2");
+
+    /* 通过 sem2 V 操作 */
+    TEST_ASSERT_EQ(sem_post(sem2), 0, "post via sem2");
+    TEST_ASSERT_EQ(sem_get_count(sem1), 1, "get_count via sem1");
+
+    TEST_ASSERT_EQ(sync_close(sem1), 0, "sync_close sem1");
+    TEST_ASSERT_EQ(sync_close(sem2), 0, "sync_close sem2");
+    return 0;
+}
+
+/**
+ * @brief 创建命名消息队列，验证 send/recv
+ */
+static int test_mq_named_create_send_recv(void)
+{
+    int mq = mq_create_named("ut_mq1", 8, 64);
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    /* 发送 */
+    char msg[64] = "hello mq!";
+    TEST_ASSERT_EQ(mq_send(mq, msg, WAIT_FOREVER), 0, "mq_send");
+    TEST_ASSERT_EQ(mq_get_count(mq), 1, "count 1");
+
+    /* 接收 */
+    char buf[64] = {0};
+    int n = mq_recv(mq, buf, WAIT_FOREVER);
+    TEST_ASSERT(n > 0, "mq_recv returns bytes");
+    TEST_ASSERT(strncmp(buf, "hello mq!", 64) == 0, "data integrity");
+    TEST_ASSERT_EQ(mq_get_count(mq), 0, "count 0");
+
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief open 已存在的命名消息队列，跨 handle 收发
+ */
+static int test_mq_named_open(void)
+{
+    int mq1 = mq_create_named("ut_mq2", 4, sizeof(int));
+    TEST_ASSERT_OK(mq1, "create named mq");
+
+    int mq2 = mq_open_named("ut_mq2");
+    TEST_ASSERT_OK(mq2, "open named mq");
+
+    /* 通过 mq1 发送，通过 mq2 接收 */
+    int val = 0xDEAD;
+    TEST_ASSERT_EQ(mq_send(mq1, &val, WAIT_FOREVER), 0, "send via mq1");
+
+    int buf = 0;
+    int n = mq_recv(mq2, &buf, WAIT_FOREVER);
+    TEST_ASSERT(n > 0, "recv via mq2 returns bytes");
+    TEST_ASSERT_EQ(buf, 0xDEAD, "data integrity cross handle");
+
+    TEST_ASSERT_EQ(sync_close(mq1), 0, "sync_close mq1");
+    TEST_ASSERT_EQ(sync_close(mq2), 0, "sync_close mq2");
+    return 0;
+}
+
+/**
+ * @brief 非阻塞 mq_send/mq_recv
+ */
+static int test_mq_try_send_recv(void)
+{
+    int mq = mq_create_named("ut_mq_try", 1, sizeof(int));
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    /* try_send 成功 */
+    int val = 1;
+    TEST_ASSERT_EQ(mq_try_send(mq, &val), 0, "mq_try_send ok");
+
+    /* 队列满，try_send 失败 */
+    TEST_ASSERT_ERRNO(mq_try_send(mq, &val), EAGAIN, "mq_try_send full");
+
+    /* try_recv 成功 */
+    int buf = 0;
+    int n = mq_try_recv(mq, &buf);
+    TEST_ASSERT(n > 0, "mq_try_recv returns bytes");
+    TEST_ASSERT_EQ(buf, 1, "data");
+
+    /* 队列空，try_recv 失败 */
+    TEST_ASSERT_ERRNO(mq_try_recv(mq, &buf), EAGAIN, "mq_try_recv empty");
+
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief mq_get_count 查询
+ */
+static int test_mq_get_count_api(void)
+{
+    int mq = mq_create_named("ut_mq_cnt", 4, sizeof(int));
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    TEST_ASSERT_EQ(mq_get_count(mq), 0, "count init 0");
+
+    int v = 42;
+    mq_send(mq, &v, WAIT_FOREVER);
+    mq_send(mq, &v, WAIT_FOREVER);
+    TEST_ASSERT_EQ(mq_get_count(mq), 2, "count 2");
+
+    int buf;
+    mq_recv(mq, &buf, WAIT_FOREVER);
+    TEST_ASSERT_EQ(mq_get_count(mq), 1, "count 1");
+
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief 无效 handle 操作 MQ → EINVAL
+ */
+static int test_mq_bad_handle(void)
+{
+    int bad_handles[] = { -1, 999, 16, 100 };
+    int dummy = 0;
+
+    for (int i = 0; i < 4; i++)
+    {
+        int h = bad_handles[i];
+        TEST_ASSERT_ERRNO(mq_send(h, &dummy, WAIT_FOREVER), EINVAL, "mq_send bad");
+        TEST_ASSERT_ERRNO(mq_try_send(h, &dummy), EINVAL, "mq_try_send bad");
+        TEST_ASSERT_ERRNO(mq_recv(h, &dummy, WAIT_FOREVER), EINVAL, "mq_recv bad");
+        TEST_ASSERT_ERRNO(mq_try_recv(h, &dummy), EINVAL, "mq_try_recv bad");
+        TEST_ASSERT_ERRNO(mq_get_count(h), EINVAL, "mq_get_count bad");
+    }
+
+    return 0;
+}
+
+/**
+ * @brief 带超时的 mq_send/mq_recv（满/空队列）
+ */
+static int test_mq_send_recv_timeout(void)
+{
+    int mq = mq_create_named("ut_mq_timeout", 1, sizeof(int));
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    /* 填满队列 */
+    int v = 7;
+    TEST_ASSERT_EQ(mq_send(mq, &v, WAIT_FOREVER), 0, "fill queue");
+
+    /* 发送超时（队列满，超时 10ms） */
+    TEST_ASSERT_ERRNO(mq_send(mq, &v, 10), ETIMEDOUT, "mq_send timeout");
+
+    /* 接收 */
+    int buf;
+    int n = mq_recv(mq, &buf, WAIT_FOREVER);
+    TEST_ASSERT(n > 0, "recv returns bytes");
+
+    /* 接收超时（队列空，超时 10ms） */
+    TEST_ASSERT_ERRNO(mq_recv(mq, &buf, 10), ETIMEDOUT, "mq_recv timeout");
+
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close");
+    return 0;
+}
+
+/**
+ * @brief 命名对象跨类型隔离：同名 mutex 和 sem 不冲突
+ */
+static int test_named_type_isolation(void)
+{
+    int mtx = mutex_create_named("cross_type");
+    TEST_ASSERT_OK(mtx, "mutex_create_named");
+
+    int sem = sem_create_named("cross_type", 0, 1);
+    TEST_ASSERT_OK(sem, "sem_create_named same name different type");
+
+    /* mutex 正常操作 */
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "mutex lock");
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "mutex unlock");
+
+    /* sem 正常操作 */
+    TEST_ASSERT_EQ(sem_post(sem), 0, "sem post");
+    TEST_ASSERT_EQ(sem_wait(sem, WAIT_FOREVER), 0, "sem wait");
+
+    TEST_ASSERT_EQ(sync_close(mtx), 0, "sync_close mtx");
+    TEST_ASSERT_EQ(sync_close(sem), 0, "sync_close sem");
+    return 0;
+}
+
+/**
+ * @brief sync_close 后 handle 失效：lock 应返回 EINVAL
+ */
+static int test_sync_close_invalidates_handle(void)
+{
+    int mtx = mutex_create_named("ut_mtx_close");
+    TEST_ASSERT_OK(mtx, "mutex_create_named");
+
+    TEST_ASSERT_EQ(sync_close(mtx), 0, "sync_close");
+
+    /* close 后 handle 失效 */
+    TEST_ASSERT_ERRNO(mutex_lock(mtx, WAIT_FOREVER), EINVAL, "lock after close");
+    TEST_ASSERT_ERRNO(mutex_trylock(mtx), EINVAL, "trylock after close");
+    TEST_ASSERT_ERRNO(mutex_unlock(mtx), EINVAL, "unlock after close");
+
+    return 0;
+}
+
+/**
+ * @brief mutex_destroy 强制销毁命名对象并清空名称
+ */
+static int test_mutex_destroy_named_cleans_name(void)
+{
+    int mtx = mutex_create_named("ut_mtx_destroy");
+    TEST_ASSERT_OK(mtx, "mutex_create_named");
+
+    /* 再 open 一个 handle — 模拟另一个进程引用 */
+    int mtx2 = mutex_open_named("ut_mtx_destroy");
+    TEST_ASSERT_OK(mtx2, "second handle");
+
+    /* destroy 第一个 handle → 强制销毁 + 解除名称 */
+    TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy named");
+
+    /* 名称已被清除，再 open 应该返回 ENOENT */
+    TEST_ASSERT_ERRNO(mutex_open_named("ut_mtx_destroy"), ENOENT,
+                      "open after destroy");
+
+    /* 第二个 handle 也无效了（对象已销毁） */
+    TEST_ASSERT_ERRNO(mutex_lock(mtx2, WAIT_FOREVER), EINVAL,
+                      "lock mtx2 after destroy");
+
+    return 0;
+}
+
+/**
+ * @brief 命名 mutex 多线程竞争（两个线程通过不同 handle 共享同一个命名 mutex）
+ */
+struct named_mtx_ctx {
+    int mtx_handle;
+    volatile int counter;
+    int sem_done;
+    int iterations;
+};
+
+static void worker_named_mutex(void *arg)
+{
+    struct named_mtx_ctx *ctx = (struct named_mtx_ctx *)arg;
+    for (int i = 0; i < ctx->iterations; i++) {
+        mutex_lock(ctx->mtx_handle, WAIT_FOREVER);
+        ctx->counter++;
+        mutex_unlock(ctx->mtx_handle);
+    }
+    sem_post(ctx->sem_done);
+    thread_exit();
+}
+
+static int test_named_mutex_multithread_shared(void)
+{
+    int mtx = mutex_create_named("ut_mtx_shared");
+    TEST_ASSERT_OK(mtx, "mutex_create_named");
+
+    /* 打开第二个 handle — 模拟另一个进程 */
+    int mtx2 = mutex_open_named("ut_mtx_shared");
+    TEST_ASSERT_OK(mtx2, "second handle via open");
+
+    int sem = sem_create(0, 2);
+    TEST_ASSERT_OK(sem, "sem_create");
+
+    struct named_mtx_ctx ctx;
+    ctx.mtx_handle = mtx;  /* 线程 1 用原始 handle */
+    ctx.counter = 0;
+    ctx.sem_done = sem;
+    ctx.iterations = 1000;
+
+    int t1 = thread_create(worker_named_mutex,
+                           g_sync_stacks[0], WORKER_STACK_SIZE, &ctx);
+    TEST_ASSERT_OK(t1, "thread_create worker1");
+
+    /* 线程 2 用 mtx2 handle — 应该和 mtx 是同一个底层 mutex */
+    struct named_mtx_ctx ctx2;
+    ctx2.mtx_handle = mtx2;
+    ctx2.counter = -1; /* unused, shared via ctx.counter */
+    ctx2.sem_done = sem;
+    ctx2.iterations = 1000;
+
+    int t2 = thread_create(worker_named_mutex,
+                           g_sync_stacks[2], WORKER_STACK_SIZE, &ctx2);
+    TEST_ASSERT_OK(t2, "thread_create worker2");
+
+    /* 等待两个线程完成 */
+    TEST_ASSERT_EQ(sem_wait(sem, 5000), 0, "sem_wait worker1");
+    TEST_ASSERT_EQ(sem_wait(sem, 5000), 0, "sem_wait worker2");
+
+    TEST_ASSERT_EQ(ctx.counter, 2000, "counter == 2000 (two handles, one mutex)");
+
+    TEST_ASSERT_EQ(sync_close(mtx), 0, "sync_close mtx");
+    TEST_ASSERT_EQ(sync_close(mtx2), 0, "sync_close mtx2");
+    TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy");
+    return 0;
+}
+
+/**
+ * @brief 命名 MQ 多线程生产者-消费者（通过不同 handle 操作同一队列）
+ */
+struct named_mq_pc_ctx {
+    int mq_handle;
+    int sem_done;
+    int count;
+};
+
+static void worker_named_mq_producer(void *arg)
+{
+    struct named_mq_pc_ctx *ctx = (struct named_mq_pc_ctx *)arg;
+    for (int i = 0; i < ctx->count; i++) {
+        int val = i + 1;
+        mq_send(ctx->mq_handle, &val, WAIT_FOREVER);
+    }
+    sem_post(ctx->sem_done);
+    thread_exit();
+}
+
+static int test_named_mq_multithread_producer_consumer(void)
+{
+    int mq = mq_create_named("ut_mq_pc", 8, sizeof(int));
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    /* 消费者用 open 的第二个 handle */
+    int mq2 = mq_open_named("ut_mq_pc");
+    TEST_ASSERT_OK(mq2, "mq_open_named for consumer");
+
+    int sem_done = sem_create(0, 1);
+    TEST_ASSERT_OK(sem_done, "sem_create");
+
+    struct named_mq_pc_ctx ctx;
+    ctx.mq_handle = mq;
+    ctx.sem_done = sem_done;
+    ctx.count = 100;
+
+    int t = thread_create(worker_named_mq_producer,
+                          g_sync_stacks[0], WORKER_STACK_SIZE, &ctx);
+    TEST_ASSERT_OK(t, "thread_create producer");
+
+    /* 消费者通过 mq2 handle 接收 */
+    int sum = 0;
+    for (int i = 0; i < 100; i++) {
+        int buf = 0;
+        int n = mq_recv(mq2, &buf, 5000);
+        TEST_ASSERT(n > 0, "consumer recv");
+        sum += buf;
+    }
+
+    /* sum = 1+2+...+100 = 5050 */
+    TEST_ASSERT_EQ(sum, 5050, "sum should be 5050");
+
+    TEST_ASSERT_EQ(sem_wait(sem_done, 2000), 0, "sem_wait producer done");
+
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close mq");
+    TEST_ASSERT_EQ(sync_close(mq2), 0, "sync_close mq2");
+    TEST_ASSERT_EQ(sem_destroy(sem_done), 0, "sem_destroy");
+    return 0;
+}
+
+/**
+ * @brief 创建 16 个命名对象后第 17 个应返回 ENOMEM
+ */
+static int test_named_handle_exhaustion(void)
+{
+    int handles[17];
+    char name_buf[32];
+    int i;
+
+    /* 填满 handle 表 (16 个) */
+    for (i = 0; i < 16; i++) {
+        snprintf(name_buf, sizeof(name_buf), "ut_exh_%d", i);
+        handles[i] = mutex_create_named(name_buf);
+        TEST_ASSERT_OK(handles[i], "named mutex create");
+    }
+
+    /* 第 17 个应失败 */
+    TEST_ASSERT_ERRNO(mutex_create_named("ut_exh_17"), ENOMEM,
+                      "17th named create ENOMEM");
+
+    /* 释放所有 */
+    for (i = 0; i < 16; i++) {
+        TEST_ASSERT_EQ(sync_close(handles[i]), 0, "sync_close in loop");
+    }
+    return 0;
+}
+
+/* ================================================================
  * 测试用例和套件
  * ================================================================ */
 
@@ -673,6 +1169,31 @@ static const test_case_t sync_tests[] = {
     TEST_CASE(test_sem_producer_consumer),
     TEST_CASE(test_mutex_timeout_multithread),
     TEST_CASE(test_mutex_auto_release_on_exit),
+    /* 命名 mutex */
+    TEST_CASE(test_mutex_named_create_close),
+    TEST_CASE(test_mutex_named_open),
+    TEST_CASE(test_mutex_named_open_nonexist),
+    TEST_CASE(test_mutex_named_refcount),
+    /* 命名 semaphore */
+    TEST_CASE(test_sem_named_create_close),
+    TEST_CASE(test_sem_named_open),
+    /* 命名 message queue */
+    TEST_CASE(test_mq_named_create_send_recv),
+    TEST_CASE(test_mq_named_open),
+    TEST_CASE(test_mq_try_send_recv),
+    TEST_CASE(test_mq_get_count_api),
+    TEST_CASE(test_mq_bad_handle),
+    TEST_CASE(test_mq_send_recv_timeout),
+    /* 跨类型隔离 */
+    TEST_CASE(test_named_type_isolation),
+    /* close / destroy 语义 */
+    TEST_CASE(test_sync_close_invalidates_handle),
+    TEST_CASE(test_mutex_destroy_named_cleans_name),
+    /* 多线程命名对象 */
+    TEST_CASE(test_named_mutex_multithread_shared),
+    TEST_CASE(test_named_mq_multithread_producer_consumer),
+    /* handle 耗尽 */
+    TEST_CASE(test_named_handle_exhaustion),
 };
 
 const test_suite_t g_suite_sync = {

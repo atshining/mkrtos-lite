@@ -10,6 +10,7 @@
  */
 #include <test.h>
 #include <semaphore.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <kmem.h>
 #include <arch.h>
@@ -437,6 +438,65 @@ static int test_sem_wait_timeout_ns(void)
 }
 
 /* ================================================================
+ * 测试 J: 命名信号量
+ * ================================================================ */
+
+/**
+ * @brief 创建命名信号量，验证基本 wait/post
+ */
+static int test_sem_named_create(void)
+{
+    bool_t existed = FALSE;
+    semaphore_t *sem = sem_create_named("test_sem", 2, 5, &existed);
+
+    TEST_ASSERT(sem != NULL, "named sem create");
+    TEST_ASSERT(existed == FALSE, "newly created should not exist");
+    TEST_ASSERT(sem_get_count(sem) == 2, "initial count should be 2");
+
+    /* P 操作 */
+    TEST_ASSERT(sem_wait(sem) == 0, "first wait");
+    TEST_ASSERT(sem_get_count(sem) == 1, "count after first wait");
+    TEST_ASSERT(sem_wait(sem) == 0, "second wait");
+    TEST_ASSERT(sem_get_count(sem) == 0, "count after second wait");
+
+    /* V 操作 */
+    TEST_ASSERT(sem_post(sem) == 0, "post");
+    TEST_ASSERT(sem_get_count(sem) == 1, "count after post");
+
+    /* 清理 */
+    sync_name_unregister("test_sem", SEMAPHORE_KOBJ_TYPE);
+    sem_destroy(sem);
+
+    return 0;
+}
+
+/**
+ * @brief 同名创建信号量返回已存在对象
+ */
+static int test_sem_named_reopen(void)
+{
+    bool_t existed = FALSE;
+    semaphore_t *sem1, *sem2;
+
+    sem1 = sem_create_named("test_sem2", 1, 3, &existed);
+    TEST_ASSERT(sem1 != NULL, "first named sem");
+    TEST_ASSERT(existed == FALSE, "should be new");
+
+    sem2 = sem_create_named("test_sem2", 99, 99, &existed);
+    TEST_ASSERT(sem2 != NULL, "second named sem");
+    TEST_ASSERT(existed == TRUE, "should be existing");
+    TEST_ASSERT(sem1 == sem2, "same pointer");
+    /* 注意：第二次应该返回已存在的信号量，忽略 new count 参数 */
+    TEST_ASSERT(sem_get_count(sem1) == 1, "count should be from first creation");
+    TEST_ASSERT(sem_get_count(sem2) == 1, "count should be same");
+
+    sync_name_unregister("test_sem2", SEMAPHORE_KOBJ_TYPE);
+    sem_destroy(sem1);
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -453,6 +513,8 @@ static test_case_t semaphore_tests[] = {
     {"max_count", test_sem_max_count},
     {"destroy_wakes_waiter", test_sem_destroy_wake},
     {"wait_timeout_ns", test_sem_wait_timeout_ns},
+    {"named_create", test_sem_named_create},
+    {"named_reopen", test_sem_named_reopen},
 };
 
 test_suite_t semaphore_test_suite = {

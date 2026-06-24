@@ -51,8 +51,15 @@
 #define SYS_sem_wait_ns   SYSCALL_SEM_WAIT_NS
 #define SYS_sleep_ns      SYSCALL_SLEEP_NS
 #define SYS_poll          SYSCALL_POLL
-#define SYS_thread_create SYSCALL_THREAD_CREATE
-#define SYS_thread_exit   SYSCALL_THREAD_EXIT
+#define SYS_thread_create      SYSCALL_THREAD_CREATE
+#define SYS_thread_exit        SYSCALL_THREAD_EXIT
+#define SYS_sync_create_named  SYSCALL_SYNC_CREATE_NAMED
+#define SYS_sync_open_named    SYSCALL_SYNC_OPEN_NAMED
+#define SYS_sync_close         SYSCALL_SYNC_CLOSE
+#define SYS_mq_send            SYSCALL_MQ_SEND
+#define SYS_mq_recv            SYSCALL_MQ_RECV
+#define SYS_mq_get_count       SYSCALL_MQ_GET_COUNT
+#define SYS_sync_get_refcount  SYSCALL_SYNC_GET_REFCOUNT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

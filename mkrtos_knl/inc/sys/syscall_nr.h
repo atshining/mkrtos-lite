@@ -40,4 +40,11 @@
 #define SYSCALL_SEM_DESTROY   29
 #define SYSCALL_SEM_GET_COUNT 30
 #define SYSCALL_MUTEX_LOCK_NS 31
-#define SYSCALL_SEM_WAIT_NS   32
+#define SYSCALL_SEM_WAIT_NS          32
+#define SYSCALL_SYNC_CREATE_NAMED    33  /** arg0=type(0=mutex,1=sem,2=mq), arg1=name, arg2=extra1, arg3=extra2 */
+#define SYSCALL_SYNC_OPEN_NAMED      34  /** arg0=type, arg1=name */
+#define SYSCALL_SYNC_CLOSE           35  /** arg0=handle */
+#define SYSCALL_MQ_SEND              36  /** arg0=handle, arg1=data, arg2=timeout_lo, arg3=timeout_hi */
+#define SYSCALL_MQ_RECV              37  /** arg0=handle, arg1=buf,  arg2=timeout_lo, arg3=timeout_hi */
+#define SYSCALL_MQ_GET_COUNT         38  /** arg0=handle */
+#define SYSCALL_SYNC_GET_REFCOUNT    39  /** arg0=handle */

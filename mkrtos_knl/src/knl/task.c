@@ -13,6 +13,8 @@
 #endif
 #include <mutex.h>
 #include <semaphore.h>
+#include <message_queue.h>
+#include <sync_name.h>
 #include <mpu_mem.h>
 
 static pid_m_t pid_manager;
@@ -350,6 +352,30 @@ kobject_t *task_sync_get(task_t *task, int handle)
 }
 
 /**
+ * @brief 释放同步对象 handle（仅释放本进程引用，不销毁对象）
+ *
+ * 与 mutex_destroy/sem_destroy 的区别：
+ * - sync_close 仅调用 task_sync_free，释放本进程对 kobject 的引用。
+ * - 对象在所有引用者释放后才由 release 回调自动销毁。
+ * - 适用于命名对象的优雅释放。
+ *
+ * @param task   当前 task
+ * @param handle 同步对象 handle
+ * @return 0 成功，-EINVAL handle 无效
+ */
+int sync_close(task_t *task, int handle)
+{
+    kobject_t *kobj;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj)
+        return -EINVAL;
+
+    task_sync_free(task, handle);
+    return 0;
+}
+
+/**
  * @brief 清理 task 的所有残留同步对象（task 销毁时调用）
  *
  * 直接扫描 sync_table，无需额外的链表结构。
@@ -374,6 +400,12 @@ void task_sync_cleanup(task_t *task)
             task->sync_table[i] = NULL;
 
             /*
+             * ★ 先解除命名绑定（若有），防止悬空命名。
+             * 未命名对象无条目，此调用为空操作。
+             */
+            sync_name_unregister_for_kobj(kobj);
+
+            /*
              * 销毁内核对象（唤醒等待者 + kobject_list_remove 减引用）
              * 再减一次对应 task_sync_alloc 中的 kobject_ref_inc
              */
@@ -381,6 +413,8 @@ void task_sync_cleanup(task_t *task)
                 mutex_destroy((mutex_t *)kobj);
             else if (type == SEMAPHORE_KOBJ_TYPE)
                 sem_destroy((semaphore_t *)kobj);
+            else if (type == MESSAGE_QUEUE_KOBJ_TYPE)
+                mq_destroy((message_queue_t *)kobj);
 
             kobject_release_dec_and_check(kobj);
         }

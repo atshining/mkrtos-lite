@@ -9,6 +9,9 @@
 #endif
 #include <mutex.h>
 #include <semaphore.h>
+#include <message_queue.h>
+#include <sync_name.h>
+#include <ref.h>
 #include <task.h>
 #include <thread.h>
 #include <wait.h>
@@ -245,6 +248,9 @@ static long sys_mutex_destroy(entry_frame_t *entry)
 
     mutex = container_of(kobj, mutex_t, kobj);
 
+    /* 先解除名称绑定（若有），防止悬空命名 */
+    sync_name_unregister_for_kobj(kobj);
+
     /* 先从 task 的 handle 表移除（减 task 引用），再销毁内核对象 */
     task_sync_free(task, handle);
     mutex_destroy(mutex);
@@ -346,6 +352,9 @@ static long sys_sem_destroy(entry_frame_t *entry)
 
     sem = container_of(kobj, semaphore_t, kobj);
 
+    /* 先解除名称绑定（若有），防止悬空命名 */
+    sync_name_unregister_for_kobj(kobj);
+
     /* 先从 task 的 handle 表移除，再销毁内核对象 */
     task_sync_free(task, handle);
     sem_destroy(sem);
@@ -407,6 +416,207 @@ static long sys_sem_wait_ns(entry_frame_t *entry)
 
     sem = container_of(kobj, semaphore_t, kobj);
     return sem_wait_timeout_ns(sem, timeout_ns);
+}
+
+/* ================================================================
+ * 命名同步对象系统调用
+ * ================================================================ */
+
+/**
+ * @brief 创建命名同步对象
+ *
+ * @param type  0=mutex, 1=semaphore, 2=message_queue
+ * @param name  名称指针（用户态字符串）
+ * @param arg1  semaphore: initial_count; mq: max_msgs
+ * @param arg2  semaphore: max_count;    mq: msg_size
+ * @return >=0 handle，<0 负 errno
+ */
+static long sys_sync_create_named(entry_frame_t *entry)
+{
+    int type = (int)SYSCALL_ARG0(entry);
+    const char *name = (const char *)(umword_t)SYSCALL_ARG1(entry);
+    int arg1 = (int)SYSCALL_ARG2(entry);
+    int arg2 = (int)SYSCALL_ARG3(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj = NULL;
+    bool_t existed = FALSE;
+    int handle;
+
+    if (!name)
+        return -EINVAL;
+
+    switch (type) {
+    case 0: { /* mutex */
+        mutex_t *m = mutex_create_named(name, &existed);
+        if (!m)
+            return -ENOMEM;
+        kobj = &m->kobj;
+        break;
+    }
+    case 1: { /* semaphore */
+        semaphore_t *s = sem_create_named(name, arg1, arg2, &existed);
+        if (!s)
+            return -ENOMEM;
+        kobj = &s->kobj;
+        break;
+    }
+    case 2: { /* message queue */
+        message_queue_t *q = mq_create_named(name, (size_t)arg1,
+                                              (size_t)arg2, &existed);
+        if (!q)
+            return -ENOMEM;
+        kobj = &q->kobj;
+        break;
+    }
+    default:
+        return -EINVAL;
+    }
+
+    handle = task_sync_alloc(task, kobj);
+    if (handle < 0)
+    {
+        /*
+         * 清理策略取决于对象来源：
+         * - 已存在：仅释放 lookup 时增加的引用
+         * - 新创建：移除名称注册 + 全局列表条目
+         */
+        if (existed)
+        {
+            kobject_release_dec_and_check(kobj);
+        }
+        else
+        {
+            sync_name_unregister_for_kobj(kobj);
+            kobject_list_remove(kobj);
+        }
+        return handle;
+    }
+
+    return handle;
+}
+
+/**
+ * @brief 通过名称打开已有同步对象
+ *
+ * @param type 0=mutex, 1=semaphore, 2=message_queue
+ * @param name 名称指针（用户态字符串）
+ * @return >=0 handle，-ENOENT 未找到，-ENOMEM handle 表满
+ */
+static long sys_sync_open_named(entry_frame_t *entry)
+{
+    int type = (int)SYSCALL_ARG0(entry);
+    const char *name = (const char *)(umword_t)SYSCALL_ARG1(entry);
+    task_t *task = task_get_current();
+    enum knl_obj_type ktype;
+    kobject_t *kobj;
+    int handle;
+
+    if (!name)
+        return -EINVAL;
+
+    switch (type) {
+    case 0: ktype = MUTEX_KOBJ_TYPE;        break;
+    case 1: ktype = SEMAPHORE_KOBJ_TYPE;    break;
+    case 2: ktype = MESSAGE_QUEUE_KOBJ_TYPE;break;
+    default: return -EINVAL;
+    }
+
+    kobj = sync_name_lookup(name, ktype);
+    if (!kobj)
+        return -ENOENT;
+
+    handle = task_sync_alloc(task, kobj);
+    if (handle < 0)
+    {
+        /* 释放 lookup 时获取的引用 */
+        kobject_release_dec_and_check(kobj);
+        return handle;
+    }
+
+    return handle;
+}
+
+/**
+ * @brief 释放同步对象 handle（优雅释放，不销毁底层对象）
+ */
+static long sys_sync_close(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+
+    return sync_close(task, handle);
+}
+
+/**
+ * @brief 查询同步对象引用计数
+ */
+static long sys_sync_get_refcount(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj)
+        return -EINVAL;
+
+    return (long)ref_counter_val(&kobj->inc);
+}
+
+/* ================================================================
+ * 消息队列用户态系统调用
+ * ================================================================ */
+
+static long sys_mq_send(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    const void *data = (const void *)(umword_t)SYSCALL_ARG1(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
+                        | ((uint64_t)SYSCALL_ARG3(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    message_queue_t *mq;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+        return -EINVAL;
+
+    mq = container_of(kobj, message_queue_t, kobj);
+    return mq_send_timeout_ns(mq, data, timeout_ns);
+}
+
+static long sys_mq_recv(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    void *buf = (void *)(umword_t)SYSCALL_ARG1(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
+                        | ((uint64_t)SYSCALL_ARG3(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    message_queue_t *mq;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+        return -EINVAL;
+
+    mq = container_of(kobj, message_queue_t, kobj);
+    ssize_t ret = mq_recv_timeout_ns(mq, buf, timeout_ns);
+    return (long)ret;
+}
+
+static long sys_mq_get_count(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    message_queue_t *mq;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+        return -EINVAL;
+
+    mq = container_of(kobj, message_queue_t, kobj);
+    return (long)mq_get_count(mq);
 }
 
 /* ================================================================
@@ -580,8 +790,15 @@ syscall_t *syscall_table[] = {
     sys_sem_post,      // 28 SYSCALL_SEM_POST
     sys_sem_destroy,   // 29 SYSCALL_SEM_DESTROY
     sys_sem_get_count, // 30 SYSCALL_SEM_GET_COUNT
-    sys_mutex_lock_ns, // 31 SYSCALL_MUTEX_LOCK_NS
-    sys_sem_wait_ns,   // 32 SYSCALL_SEM_WAIT_NS
+    sys_mutex_lock_ns,       // 31 SYSCALL_MUTEX_LOCK_NS
+    sys_sem_wait_ns,         // 32 SYSCALL_SEM_WAIT_NS
+    sys_sync_create_named,   // 33 SYSCALL_SYNC_CREATE_NAMED
+    sys_sync_open_named,     // 34 SYSCALL_SYNC_OPEN_NAMED
+    sys_sync_close,          // 35 SYSCALL_SYNC_CLOSE
+    sys_mq_send,             // 36 SYSCALL_MQ_SEND
+    sys_mq_recv,             // 37 SYSCALL_MQ_RECV
+    sys_mq_get_count,        // 38 SYSCALL_MQ_GET_COUNT
+    sys_sync_get_refcount,   // 39 SYSCALL_SYNC_GET_REFCOUNT
 };
 
 /* ================================================================

@@ -41,6 +41,18 @@ void mutex_init(mutex_t *mutex);
 mutex_t *mutex_create(void);
 
 /**
+ * @brief 创建/打开命名互斥锁（跨进程共享）
+ *
+ * 若 @p name 已注册为 mutex 类型，则返回已存在的 mutex（引用计数+1），
+ * 并通过 @p existed 告知调用者。
+ *
+ * @param name    名称（最多 31 字符），用作全局标识
+ * @param existed 输出：TRUE=对象已存在（打开），FALSE=新创建（可用于失败清理判断）
+ * @return 成功返回互斥锁指针，失败返回 NULL
+ */
+mutex_t *mutex_create_named(const char *name, bool_t *existed);
+
+/**
  * @brief 锁定互斥锁 (无超时，永久等待)
  *
  * @return 0 成功，-EDEADLK 死锁

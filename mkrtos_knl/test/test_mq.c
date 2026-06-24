@@ -15,6 +15,7 @@
  */
 #include <test.h>
 #include <message_queue.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <kmem.h>
 #include <arch.h>
@@ -658,6 +659,68 @@ static int test_mq_free_slots(void)
 }
 
 /* ================================================================
+ * 测试 O: 命名消息队列
+ * ================================================================ */
+
+/**
+ * @brief 创建命名消息队列，验证基本收发
+ */
+static int test_mq_named_create(void)
+{
+    bool_t existed = FALSE;
+    message_queue_t *mq = mq_create_named("test_mq", 4, sizeof(int), &existed);
+
+    TEST_ASSERT(mq != NULL, "named mq create");
+    TEST_ASSERT(existed == FALSE, "newly created should not exist");
+    TEST_ASSERT(mq_get_count(mq) == 0, "initial count should be 0");
+
+    /* 发送/接收消息 */
+    int send_val = 42;
+    int recv_val = 0;
+    TEST_ASSERT(mq_send(mq, &send_val) == 0, "mq send");
+    TEST_ASSERT(mq_get_count(mq) == 1, "count after send");
+    TEST_ASSERT(mq_recv(mq, &recv_val) == (ssize_t)sizeof(int), "mq recv");
+    TEST_ASSERT(recv_val == 42, "data integrity");
+    TEST_ASSERT(mq_get_count(mq) == 0, "count after recv");
+
+    /* 清理 */
+    sync_name_unregister("test_mq", MESSAGE_QUEUE_KOBJ_TYPE);
+    mq_destroy(mq);
+
+    return 0;
+}
+
+/**
+ * @brief 同名创建消息队列返回已存在对象
+ */
+static int test_mq_named_reopen(void)
+{
+    bool_t existed = FALSE;
+    message_queue_t *mq1, *mq2;
+
+    mq1 = mq_create_named("test_mq2", 4, sizeof(int), &existed);
+    TEST_ASSERT(mq1 != NULL, "first named mq");
+    TEST_ASSERT(existed == FALSE, "should be new");
+
+    mq2 = mq_create_named("test_mq2", 99, 999, &existed);
+    TEST_ASSERT(mq2 != NULL, "second named mq");
+    TEST_ASSERT(existed == TRUE, "should be existing");
+    TEST_ASSERT(mq1 == mq2, "same pointer");
+
+    /* 通过 mq1 发送，mq2 接收 — 验证是同一个队列 */
+    int val = 99;
+    TEST_ASSERT(mq_send(mq1, &val) == 0, "send via mq1");
+    int buf = 0;
+    TEST_ASSERT(mq_recv(mq2, &buf) == (ssize_t)sizeof(int), "recv via mq2");
+    TEST_ASSERT(buf == 99, "data integrity across handles");
+
+    sync_name_unregister("test_mq2", MESSAGE_QUEUE_KOBJ_TYPE);
+    mq_destroy(mq1);
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -676,6 +739,8 @@ static test_case_t mq_tests[] = {
     {"producer_consumer", test_mq_producer_consumer},
     {"free_slots", test_mq_free_slots},
     {"static_deinit_wake", test_mq_static_deinit_wake},
+    {"named_create", test_mq_named_create},
+    {"named_reopen", test_mq_named_reopen},
 };
 
 test_suite_t mq_test_suite = {

@@ -16,6 +16,7 @@
  * - 等待队列严格按线程优先级降序排列。
  */
 #include <message_queue.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <scheduler.h>
 #include <cpulock.h>
@@ -188,6 +189,45 @@ message_queue_t *mq_create(size_t max_msgs, size_t msg_size)
     mq->pool_is_external = FALSE;
     mq->kobj.release = mq_release;
     kobject_list_add(&mq->kobj);
+    return mq;
+}
+
+/**
+ * @brief 创建/打开命名消息队列（跨进程共享）
+ */
+message_queue_t *mq_create_named(const char *name, size_t max_msgs,
+                                  size_t msg_size, bool_t *existed)
+{
+    kobject_t *existing;
+    message_queue_t *mq;
+
+    if (!name)
+        return NULL;
+
+    /* 若同名 mq 已存在，直接返回 */
+    existing = sync_name_lookup(name, MESSAGE_QUEUE_KOBJ_TYPE);
+    if (existing)
+    {
+        if (existed)
+            *existed = TRUE;
+        return container_of(existing, message_queue_t, kobj);
+    }
+
+    /* 创建新 mq */
+    mq = mq_create(max_msgs, msg_size);
+    if (!mq)
+        return NULL;
+
+    /* 注册名称 → kobject 映射 */
+    if (sync_name_register(name, &mq->kobj, MESSAGE_QUEUE_KOBJ_TYPE) < 0)
+    {
+        /* 注册失败：销毁对象 */
+        kobject_list_remove(&mq->kobj);
+        return NULL;
+    }
+
+    if (existed)
+        *existed = FALSE;
     return mq;
 }
 

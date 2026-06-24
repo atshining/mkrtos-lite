@@ -50,6 +50,21 @@ void sem_init(semaphore_t *sem, int initial_count, int max_count);
 semaphore_t *sem_create(int initial_count, int max_count);
 
 /**
+ * @brief 创建/打开命名信号量（跨进程共享）
+ *
+ * 若 @p name 已注册为 semaphore 类型，则返回已存在的信号量（引用计数+1），
+ * 并通过 @p existed 告知调用者。
+ *
+ * @param name           名称（最多 31 字符），用作全局标识
+ * @param initial_count  初始计数值
+ * @param max_count      最大计数值
+ * @param existed        输出：TRUE=对象已存在，FALSE=新创建
+ * @return 成功返回信号量指针，失败返回 NULL
+ */
+semaphore_t *sem_create_named(const char *name, int initial_count, int max_count,
+                               bool_t *existed);
+
+/**
  * @brief P 操作 — 等待信号量 (无超时，永久等待)
  *
  * 若 count > 0 则递减并立即返回，否则阻塞当前线程直到被 post 唤醒。

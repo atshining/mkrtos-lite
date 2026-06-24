@@ -9,6 +9,7 @@
  *
  */
 #include <semaphore.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <scheduler.h>
 #include <cpulock.h>
@@ -55,6 +56,45 @@ semaphore_t *sem_create(int initial_count, int max_count)
     sem_init(sem, initial_count, max_count);
     sem->kobj.release = sem_release;
     kobject_list_add(&sem->kobj);
+    return sem;
+}
+
+/**
+ * @brief 创建/打开命名信号量（跨进程共享）
+ */
+semaphore_t *sem_create_named(const char *name, int initial_count, int max_count,
+                               bool_t *existed)
+{
+    kobject_t *existing;
+    semaphore_t *sem;
+
+    if (!name)
+        return NULL;
+
+    /* 若同名 semaphore 已存在，直接返回 */
+    existing = sync_name_lookup(name, SEMAPHORE_KOBJ_TYPE);
+    if (existing)
+    {
+        if (existed)
+            *existed = TRUE;
+        return container_of(existing, semaphore_t, kobj);
+    }
+
+    /* 创建新 semaphore */
+    sem = sem_create(initial_count, max_count);
+    if (!sem)
+        return NULL;
+
+    /* 注册名称 → kobject 映射 */
+    if (sync_name_register(name, &sem->kobj, SEMAPHORE_KOBJ_TYPE) < 0)
+    {
+        /* 注册失败：销毁对象 */
+        kobject_list_remove(&sem->kobj);
+        return NULL;
+    }
+
+    if (existed)
+        *existed = FALSE;
     return sem;
 }
 

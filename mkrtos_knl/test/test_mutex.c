@@ -10,6 +10,7 @@
  */
 #include <test.h>
 #include <mutex.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <wait.h>
 #include <kmem.h>
@@ -351,6 +352,73 @@ static int test_mutex_contention(void)
 }
 
 /* ================================================================
+ * 测试 H: 命名互斥锁（跨进程共享基础）
+ * ================================================================ */
+
+/**
+ * @brief 创建命名互斥锁，验证基本加锁/解锁
+ */
+static int test_mutex_named_create(void)
+{
+    bool_t existed = FALSE;
+    mutex_t *mtx = mutex_create_named("test_mtx", &existed);
+
+    TEST_ASSERT(mtx != NULL, "named mutex create");
+    TEST_ASSERT(existed == FALSE, "newly created should not exist");
+
+    /* 加锁 */
+    int ret = mutex_lock(mtx);
+    TEST_ASSERT(ret == 0, "named mutex lock");
+
+    /* 解锁 */
+    ret = mutex_unlock(mtx);
+    TEST_ASSERT(ret == 0, "named mutex unlock");
+
+    /* 清理：解除名称绑定 + 销毁 */
+    sync_name_unregister("test_mtx", MUTEX_KOBJ_TYPE);
+    mutex_destroy(mtx);
+
+    return 0;
+}
+
+/**
+ * @brief 同名创建返回已存在对象
+ */
+static int test_mutex_named_reopen(void)
+{
+    bool_t existed = FALSE;
+    mutex_t *mtx1, *mtx2;
+
+    /* 第一次创建 */
+    mtx1 = mutex_create_named("test_mtx2", &existed);
+    TEST_ASSERT(mtx1 != NULL, "first named create");
+    TEST_ASSERT(existed == FALSE, "first should be new");
+
+    /* 第二次创建 — 应该返回同一个对象 */
+    mtx2 = mutex_create_named("test_mtx2", &existed);
+    TEST_ASSERT(mtx2 != NULL, "second named create");
+    TEST_ASSERT(existed == TRUE, "second should be existing");
+    TEST_ASSERT(mtx1 == mtx2, "same pointer for same name");
+
+    /* 通过 mtx1 加锁，mtx2 应该看到已锁定 */
+    int ret = mutex_lock(mtx1);
+    TEST_ASSERT(ret == 0, "lock via mtx1");
+
+    ret = mutex_trylock(mtx2);
+    TEST_ASSERT(ret == -EBUSY, "trylock via mtx2 should be busy");
+
+    /* 解锁 */
+    ret = mutex_unlock(mtx1);
+    TEST_ASSERT(ret == 0, "unlock via mtx1");
+
+    /* 清理 */
+    sync_name_unregister("test_mtx2", MUTEX_KOBJ_TYPE);
+    mutex_destroy(mtx1);
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -364,6 +432,8 @@ static test_case_t mutex_tests[] = {
     {"timeout_state", test_mutex_timeout_state},
     {"priority_inheritance", test_mutex_priority_inheritance},
     {"contention", test_mutex_contention},
+    {"named_create", test_mutex_named_create},
+    {"named_reopen", test_mutex_named_reopen},
 };
 
 test_suite_t mutex_test_suite = {

@@ -71,6 +71,21 @@ bool_t mq_init(message_queue_t *mq, void *pool, size_t pool_size,
 message_queue_t *mq_create(size_t max_msgs, size_t msg_size);
 
 /**
+ * @brief 创建/打开命名消息队列（跨进程共享）
+ *
+ * 若 @p name 已注册为 message_queue 类型，则返回已存在的队列（引用计数+1），
+ * 并通过 @p existed 告知调用者。
+ *
+ * @param name     名称（最多 31 字符），用作全局标识
+ * @param max_msgs 最大消息数量
+ * @param msg_size 每条消息的固定字节数（必须 > 0）
+ * @param existed  输出：TRUE=对象已存在，FALSE=新创建
+ * @return 成功返回消息队列指针，失败返回 NULL
+ */
+message_queue_t *mq_create_named(const char *name, size_t max_msgs,
+                                  size_t msg_size, bool_t *existed);
+
+/**
  * @brief 销毁动态创建的消息队列
  *
  * 唤醒所有等待的收发线程（返回 -EIDRM），释放内部分配的缓冲区和结构体。

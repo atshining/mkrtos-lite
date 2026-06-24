@@ -9,6 +9,7 @@
  *
  */
 #include <mutex.h>
+#include <sync_name.h>
 #include <thread.h>
 #include <task.h>
 #include <scheduler.h>
@@ -136,6 +137,44 @@ mutex_t *mutex_create(void)
     mutex_init(mutex);
     mutex->kobj.release = mutex_release;
     kobject_list_add(&mutex->kobj);
+    return mutex;
+}
+
+/**
+ * @brief 创建/打开命名互斥锁（跨进程共享）
+ */
+mutex_t *mutex_create_named(const char *name, bool_t *existed)
+{
+    kobject_t *existing;
+    mutex_t *mutex;
+
+    if (!name)
+        return NULL;
+
+    /* 若同名 mutex 已存在，直接返回 */
+    existing = sync_name_lookup(name, MUTEX_KOBJ_TYPE);
+    if (existing)
+    {
+        if (existed)
+            *existed = TRUE;
+        return container_of(existing, mutex_t, kobj);
+    }
+
+    /* 创建新 mutex */
+    mutex = mutex_create();
+    if (!mutex)
+        return NULL;
+
+    /* 注册名称 → kobject 映射 */
+    if (sync_name_register(name, &mutex->kobj, MUTEX_KOBJ_TYPE) < 0)
+    {
+        /* 注册失败：销毁对象 */
+        kobject_list_remove(&mutex->kobj);
+        return NULL;
+    }
+
+    if (existed)
+        *existed = FALSE;
     return mutex;
 }
 

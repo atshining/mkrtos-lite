@@ -60,9 +60,9 @@ static inline int mutex_lock(int handle, unsigned long timeout_ms)
     else
         timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
 
-    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
-    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
-    long r = __syscall(SYS_mutex_lock_ns, handle, _lo, _hi);
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_mutex_lock_ns, handle, t_lo, t_hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
@@ -99,9 +99,9 @@ static inline int mutex_unlock(int handle)
  */
 static inline int mutex_lock_ns(int handle, unsigned long long timeout_ns)
 {
-    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
-    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
-    long r = __syscall(SYS_mutex_lock_ns, handle, _lo, _hi);
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_mutex_lock_ns, handle, t_lo, t_hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
@@ -152,9 +152,9 @@ static inline int sem_wait(int handle, unsigned long timeout_ms)
     else
         timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
 
-    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
-    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
-    long r = __syscall(SYS_sem_wait_ns, handle, _lo, _hi);
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_sem_wait_ns, handle, t_lo, t_hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
@@ -167,9 +167,9 @@ static inline int sem_wait(int handle, unsigned long timeout_ms)
  */
 static inline int sem_wait_ns(int handle, unsigned long long timeout_ns)
 {
-    long _lo = (long)(timeout_ns & 0xFFFFFFFFULL);
-    long _hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
-    long r = __syscall(SYS_sem_wait_ns, handle, _lo, _hi);
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_sem_wait_ns, handle, t_lo, t_hi);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
@@ -218,6 +218,198 @@ static inline int sem_destroy(int handle)
 static inline int sem_get_count(int handle)
 {
     long r = __syscall(SYS_sem_get_count, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/* ================================================================
+ * 命名同步对象操作（跨进程共享）
+ * ================================================================ */
+
+/**
+ * @brief 创建/打开命名互斥锁（跨进程共享）
+ * @param name 名称（最多 31 字符）
+ * @return >=0 handle，-1 失败 (errno: ENOMEM)
+ */
+static inline int mutex_create_named(const char *name)
+{
+    long r = __syscall4(SYS_sync_create_named, 0, (long)name, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 打开已存在的命名互斥锁
+ * @param name 名称
+ * @return >=0 handle，-1 失败 (errno: ENOENT)
+ */
+static inline int mutex_open_named(const char *name)
+{
+    long r = __syscall(SYS_sync_open_named, 0, (long)name, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 创建/打开命名信号量（跨进程共享）
+ * @param name           名称（最多 31 字符）
+ * @param initial_count  初始计数值
+ * @param max_count      最大计数值
+ * @return >=0 handle，-1 失败 (errno: ENOMEM)
+ */
+static inline int sem_create_named(const char *name, int initial_count, int max_count)
+{
+    long r = __syscall4(SYS_sync_create_named, 1, (long)name,
+                        initial_count, max_count);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 打开已存在的命名信号量
+ * @param name 名称
+ * @return >=0 handle，-1 失败 (errno: ENOENT)
+ */
+static inline int sem_open_named(const char *name)
+{
+    long r = __syscall(SYS_sync_open_named, 1, (long)name, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 创建/打开命名消息队列（跨进程共享）
+ * @param name     名称（最多 31 字符）
+ * @param max_msgs 最大消息数
+ * @param msg_size 每条消息的固定字节数（必须 > 0）
+ * @return >=0 handle，-1 失败 (errno: ENOMEM)
+ */
+static inline int mq_create_named(const char *name, size_t max_msgs, size_t msg_size)
+{
+    long r = __syscall4(SYS_sync_create_named, 2, (long)name,
+                        (long)max_msgs, (long)msg_size);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 打开已存在的命名消息队列
+ * @param name 名称
+ * @return >=0 handle，-1 失败 (errno: ENOENT)
+ */
+static inline int mq_open_named(const char *name)
+{
+    long r = __syscall(SYS_sync_open_named, 2, (long)name, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 释放同步对象 handle（优雅释放，不销毁底层对象）
+ *
+ * 仅释放本进程对同步对象的引用。底层对象在所有引用者释放后才自动销毁。
+ * 可用于命名和匿名对象。对于命名对象，推荐使用此函数而非 destroy。
+ *
+ * @param handle 同步对象句柄
+ * @return 0 成功，-1 失败 (errno: EINVAL)
+ */
+static inline int sync_close(int handle)
+{
+    long r = __syscall(SYS_sync_close, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 查询同步对象引用计数
+ * @param handle 同步对象句柄
+ * @return >=0 引用计数，-1 失败
+ */
+static inline int sync_get_refcount(int handle)
+{
+    long r = __syscall(SYS_sync_get_refcount, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/* ================================================================
+ * 消息队列用户态操作
+ * ================================================================ */
+
+/**
+ * @brief 发送消息到消息队列
+ * @param handle     消息队列句柄
+ * @param data       数据缓冲区（至少 msg_size 字节）
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @return 0 成功，-1 失败 (errno: ETIMEDOUT, EIDRM)
+ */
+static inline int mq_send(int handle, const void *data, unsigned long timeout_ms)
+{
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall4(SYS_mq_send, handle, (long)data, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试发送消息（非阻塞）
+ * @param handle 消息队列句柄
+ * @param data   数据缓冲区
+ * @return 0 成功，-1 失败 (errno: EAGAIN)
+ */
+static inline int mq_try_send(int handle, const void *data)
+{
+    return mq_send(handle, data, 0);
+}
+
+/**
+ * @brief 从消息队列接收消息
+ * @param handle     消息队列句柄
+ * @param buf        接收缓冲区（至少 msg_size 字节）
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @return >0 读取字节数，-1 失败 (errno: ETIMEDOUT, EIDRM)
+ */
+static inline int mq_recv(int handle, void *buf, unsigned long timeout_ms)
+{
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall4(SYS_mq_recv, handle, (long)buf, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试接收消息（非阻塞）
+ * @param handle 消息队列句柄
+ * @param buf    接收缓冲区
+ * @return >0 读取字节数，-1 失败 (errno: EAGAIN)
+ */
+static inline int mq_try_recv(int handle, void *buf)
+{
+    return mq_recv(handle, buf, 0);
+}
+
+/**
+ * @brief 查询消息队列当前消息数
+ * @param handle 消息队列句柄
+ * @return >=0 消息数，-1 失败
+ */
+static inline int mq_get_count(int handle)
+{
+    long r = __syscall(SYS_mq_get_count, handle, 0, 0);
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
