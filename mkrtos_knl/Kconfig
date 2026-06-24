@@ -623,4 +623,45 @@ menu "Display config"
             machine (-M netduino2 -display sdl).
 endmenu
 
+menu "Input config"
+    config INPUT
+        bool "Enable Input subsystem"
+        default n
+        help
+            Enable the Input subsystem for input devices (touchscreen,
+            keyboard, mouse, etc.). Input devices are exposed as
+            /dev/inputN and deliver input_event structures via read().
+            Events follow the Linux input model with EV_SYN/EV_KEY/
+            EV_ABS/EV_REL types.
+
+    config DRV_GT911
+        bool "GT911 I2C touchscreen driver (netduino2)"
+        depends on INPUT && I2C && GPIO
+        default n
+        help
+            GT911 capacitive touch controller driver for the netduino2
+            board (QEMU emulation). The GT911 is connected to I2C1 at
+            address 0x5D, with INT pin on GPIOB pin 0.
+
+            Touch events use the MT (Multi-Touch) protocol with
+            ABS_MT_POSITION_X/Y and ABS_MT_TRACKING_ID events,
+            mapping to the OLED 128x64 display resolution.
+
+            Default mode is polling (50ms interval). Enable
+            DRV_GT911_INTERRUPT for EXTI-driven mode.
+
+    config DRV_GT911_INTERRUPT
+        bool "Use EXTI interrupt mode for GT911"
+        depends on DRV_GT911
+        default n
+        help
+            Enable EXTI (external interrupt) driven mode for GT911
+            instead of polling. When the GT911 INT pin (GPIOB pin 0)
+            asserts low, a falling-edge interrupt triggers the data
+            read via I2C in workqueue context.
+
+            When disabled, polling mode is used (50ms interval),
+            which is simpler but less responsive.
+endmenu
+
 endmenu

@@ -66,6 +66,12 @@ extern test_suite_t disp_test_suite;
 #if IS_ENABLED(CONFIG_I2C)
 extern test_suite_t i2c_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_INPUT)
+extern test_suite_t input_test_suite;
+#endif
+#if IS_ENABLED(CONFIG_INPUT) && IS_ENABLED(CONFIG_DISP)
+extern test_suite_t touch_draw_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -114,6 +120,12 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_I2C)
         &i2c_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_INPUT)
+        &input_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_INPUT) && IS_ENABLED(CONFIG_DISP)
+        &touch_draw_test_suite,
 #endif
 };
 
@@ -199,6 +211,10 @@ void run_all_tests(void)
         {
             timer_subsys_reset();
             time_reset_ns();
+#if IS_ENABLED(CONFIG_DRV_GT911) && !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+            extern void gt911_poll_timer_restart(void);
+            gt911_poll_timer_restart();
+#endif
         }
 
         /*
