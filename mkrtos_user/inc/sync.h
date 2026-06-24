@@ -366,7 +366,11 @@ static inline int mq_send(int handle, const void *data, unsigned long timeout_ms
  */
 static inline int mq_try_send(int handle, const void *data)
 {
-    return mq_send(handle, data, 0);
+    int r = mq_send(handle, data, 0);
+    /* mq_send 超时=0 时返回 ETIMEDOUT，转为 POSIX EAGAIN */
+    if (r < 0 && errno == ETIMEDOUT)
+        errno = EAGAIN;
+    return r;
 }
 
 /**
@@ -399,7 +403,11 @@ static inline int mq_recv(int handle, void *buf, unsigned long timeout_ms)
  */
 static inline int mq_try_recv(int handle, void *buf)
 {
-    return mq_recv(handle, buf, 0);
+    int r = mq_recv(handle, buf, 0);
+    /* mq_recv 超时=0 时返回 ETIMEDOUT，转为 POSIX EAGAIN */
+    if (r < 0 && errno == ETIMEDOUT)
+        errno = EAGAIN;
+    return r;
 }
 
 /**
