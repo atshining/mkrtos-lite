@@ -17,6 +17,7 @@
 #include <wait.h>
 #include <cpulock.h>
 #include <time.h>
+#include <posix_timer.h>
 #if IS_ENABLED(CONFIG_RTC)
 #include <rtc.h>
 #include <arch.h>
@@ -770,7 +771,7 @@ static long sys_thread_exit(entry_frame_t *entry)
  * 移植自 musl libc 1.2.6 — __tm_to_secs.c。
  * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
  */
-static long long rtc_to_epoch(const rtc_time_t *rt)
+long long rtc_to_epoch(const rtc_time_t *rt)
 {
     int is_leap;
     long long year = (long long)rt->tm_year; /* tm_year = year - 1900 (musl 原生格式) */
@@ -842,7 +843,7 @@ static long long rtc_to_epoch(const rtc_time_t *rt)
  * 移植自 musl libc 1.2.6 — __secs_to_tm.c。
  * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
  */
-static int epoch_to_rtc(long long t, rtc_time_t *rt)
+int epoch_to_rtc(long long t, rtc_time_t *rt)
 {
     /* 2000-03-01 (mod 400 year, immediately after feb29) */
 #define LEAPOCH (946684800LL + 86400LL * (31 + 29))
@@ -983,6 +984,156 @@ static long sys_clock_settime(entry_frame_t *entry)
 #endif /* CONFIG_RTC */
 
 /* ================================================================
+ * POSIX 定时器系统调用
+ * ================================================================ */
+
+/**
+ * @brief sys_timer_create — 创建 POSIX 定时器
+ *
+ * arg0: clock_id (CLOCK_REALTIME=0, CLOCK_MONOTONIC=1)
+ * @return >=0 handle，<0 负 errno
+ */
+static long sys_timer_create(entry_frame_t *entry)
+{
+    int clock_id = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    posix_timer_t *pt;
+    int handle;
+
+    pt = posix_timer_create(clock_id);
+    if (!pt)
+        return -EINVAL;
+
+    handle = task_sync_alloc(task, &pt->kobj);
+    if (handle < 0)
+    {
+        /* 句柄表满: 清理定时器 */
+        kobject_list_remove(&pt->kobj);
+        return handle;
+    }
+
+    return handle;
+}
+
+/**
+ * @brief sys_timer_settime — 设置/武装定时器
+ *
+ * arg0: handle
+ * arg1: flags (0 或 TIMER_ABSTIME)
+ * arg2: const struct itimerspec *value
+ * arg3: struct itimerspec *ovalue (可为 NULL)
+ */
+static long sys_timer_settime(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    int flags = (int)SYSCALL_ARG1(entry);
+    const struct itimerspec *value = (const struct itimerspec *)(umword_t)SYSCALL_ARG2(entry);
+    struct itimerspec *ovalue = (struct itimerspec *)(umword_t)SYSCALL_ARG3(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    posix_timer_t *pt;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+        return -EINVAL;
+
+    pt = container_of(kobj, posix_timer_t, kobj);
+    return posix_timer_settime(pt, flags, value, ovalue);
+}
+
+/**
+ * @brief sys_timer_gettime — 获取定时器剩余时间
+ *
+ * arg0: handle
+ * arg1: struct itimerspec *curr
+ */
+static long sys_timer_gettime(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    struct itimerspec *curr = (struct itimerspec *)(umword_t)SYSCALL_ARG1(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    posix_timer_t *pt;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+        return -EINVAL;
+
+    pt = container_of(kobj, posix_timer_t, kobj);
+    return posix_timer_gettime(pt, curr);
+}
+
+/**
+ * @brief sys_timer_delete — 删除定时器
+ *
+ * arg0: handle
+ */
+static long sys_timer_delete(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    posix_timer_t *pt;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+        return -EINVAL;
+
+    pt = container_of(kobj, posix_timer_t, kobj);
+
+    /* 释放 handle */
+    task_sync_free(task, handle);
+
+    return posix_timer_delete(pt);
+}
+
+/**
+ * @brief sys_timer_getoverrun — 查询超限计数
+ *
+ * arg0: handle
+ * @return >=0 超限次数，<0 负 errno
+ */
+static long sys_timer_getoverrun(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    posix_timer_t *pt;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+        return -EINVAL;
+
+    pt = container_of(kobj, posix_timer_t, kobj);
+    return posix_timer_getoverrun(pt);
+}
+
+/**
+ * @brief sys_timer_wait — 阻塞等待定时器到期
+ *
+ * arg0: handle
+ * arg1: timeout_lo (低 32 位)
+ * arg2: timeout_hi (高 32 位)
+ * @return 0 成功收到通知，<0 负 errno
+ */
+static long sys_timer_wait(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
+                        | ((uint64_t)SYSCALL_ARG2(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    posix_timer_t *pt;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+        return -EINVAL;
+
+    pt = container_of(kobj, posix_timer_t, kobj);
+    return posix_timer_wait(pt, timeout_ns);
+}
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1034,6 +1185,12 @@ syscall_t *syscall_table[] = {
     NULL,                    // 40
     NULL,                    // 41
 #endif
+    sys_timer_create,        // 42 SYSCALL_TIMER_CREATE
+    sys_timer_settime,       // 43 SYSCALL_TIMER_SETTIME
+    sys_timer_gettime,       // 44 SYSCALL_TIMER_GETTIME
+    sys_timer_delete,        // 45 SYSCALL_TIMER_DELETE
+    sys_timer_getoverrun,    // 46 SYSCALL_TIMER_GETOVERRUN
+    sys_timer_wait,          // 47 SYSCALL_TIMER_WAIT
 };
 
 /* ================================================================

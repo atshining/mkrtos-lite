@@ -213,3 +213,119 @@ size_t strftime(char *s, size_t max, const char *fmt, const struct tm *tm);
  * 若 TZ 未设置，使用 CONFIG_TZ_DEFAULT_OFFSET 编译常量。
  */
 void tzset(void);
+
+/* ================================================================
+ * POSIX 定时器接口 (timer_create/settime/gettime/delete/getoverrun)
+ *
+ * 基于内核高精度软件定时器，通过系统调用实现。
+ *
+ * 通知机制:
+ * - 本 RTOS 无 POSIX 信号，提供 timer_wait() 扩展函数替代。
+ * - timer_wait() 阻塞等待定时器到期，每次到期消耗一个通知计数。
+ * - 也可通过 timer_gettime() 轮询检查定时器状态。
+ * ================================================================ */
+
+/** POSIX 定时器句柄类型 */
+typedef int timer_t;
+
+/**
+ * @brief 创建 POSIX 定时器
+ * @param clock_id  CLOCK_REALTIME 或 CLOCK_MONOTONIC
+ * @param sevp      通知事件 (本实现不支持，必须为 NULL)
+ * @param timer_id  输出: 定时器句柄
+ * @return 0 成功，-1 失败 (errno: EINVAL)
+ */
+static inline int timer_create(clockid_t clock_id, void *sevp,
+                                timer_t *timer_id)
+{
+    (void)sevp;
+    long r = __syscall(SYS_timer_create, clock_id, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    *timer_id = (timer_t)r;
+    return 0;
+}
+
+/**
+ * @brief 设置/武装定时器
+ *
+ * 若 value->it_value 为 {0,0}，则解除武装（不影响定时器对象）。
+ *
+ * @param timer_id  定时器句柄
+ * @param flags     0 或 TIMER_ABSTIME
+ * @param value     新的定时器规格
+ * @param ovalue    输出旧的定时器规格 (可为 NULL)
+ * @return 0 成功，-1 失败
+ */
+static inline int timer_settime(timer_t timer_id, int flags,
+                                 const struct itimerspec *value,
+                                 struct itimerspec *ovalue)
+{
+    long r = __syscall4(SYS_timer_settime, timer_id, flags,
+                        (long)value, (long)ovalue);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 获取定时器剩余时间
+ * @param timer_id  定时器句柄
+ * @param curr      输出当前定时器规格
+ * @return 0 成功，-1 失败
+ */
+static inline int timer_gettime(timer_t timer_id, struct itimerspec *curr)
+{
+    long r = __syscall(SYS_timer_gettime, timer_id, (long)curr, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 删除定时器
+ *
+ * 停止定时器，唤醒所有等待者，释放资源。
+ *
+ * @param timer_id  定时器句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int timer_delete(timer_t timer_id)
+{
+    long r = __syscall(SYS_timer_delete, timer_id, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 查询超限计数（查询后清零）
+ *
+ * 对于周期定时器，若前次到期通知未被消耗，后续到期会累积超限计数。
+ *
+ * @param timer_id  定时器句柄
+ * @return >=0 超限次数，-1 失败
+ */
+static inline int timer_getoverrun(timer_t timer_id)
+{
+    long r = __syscall(SYS_timer_getoverrun, timer_id, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 阻塞等待定时器到期通知（mkrtos-lite 扩展，非 POSIX）
+ *
+ * 由于本 RTOS 无 POSIX 信号，提供此函数替代通知机制。
+ * 每次定时器到期累积一个内部计数：
+ * - 若在到期前调用 → 阻塞直到到期或超时
+ * - 若在到期后调用 → 立即返回（消耗累积的计数）
+ *
+ * @param timer_id   定时器句柄
+ * @param timeout_ns 等待超时纳秒数，0=不等待，WAIT_FOREVER_NS=永久等待
+ * @return 0 成功收到通知，-1 失败 (errno: ETIMEDOUT, EIDRM, EINVAL)
+ */
+static inline int timer_wait(timer_t timer_id, unsigned long long timeout_ns)
+{
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_timer_wait, timer_id, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}

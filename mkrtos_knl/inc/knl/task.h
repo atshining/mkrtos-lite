@@ -26,7 +26,7 @@ typedef struct pid_m
 } pid_m_t;
 
 #ifndef CONFIG_TASK_SYNC_MAX
-#define CONFIG_TASK_SYNC_MAX 16
+#define CONFIG_TASK_SYNC_MAX 32
 #endif
 #define TASK_SYNC_MAX CONFIG_TASK_SYNC_MAX
 

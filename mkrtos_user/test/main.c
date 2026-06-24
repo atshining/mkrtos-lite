@@ -33,6 +33,9 @@ extern const test_suite_t g_suite_libc_malloc;
 extern const test_suite_t g_suite_libc_stdio;
 extern const test_suite_t g_suite_libc_math;
 
+/* POSIX 定时器测试套件 */
+extern const test_suite_t g_suite_posix_timer;
+
 /* ================================================================
  * 主入口
  * ================================================================ */
@@ -98,6 +101,9 @@ int main(int argc, char *argv[])
     usleep(50000);
 
     run_test_suite(&g_suite_libc_math, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_posix_timer, &total);
     usleep(50000);
 
     /* 测试总结 */

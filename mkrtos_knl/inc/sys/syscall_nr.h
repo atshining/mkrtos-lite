@@ -50,3 +50,9 @@
 #define SYSCALL_SYNC_GET_REFCOUNT    39  /** arg0=handle */
 #define SYSCALL_CLOCK_GETTIME        40  /** arg0=clock_id, arg1=struct timespec* */
 #define SYSCALL_CLOCK_SETTIME        41  /** arg0=clock_id, arg1=const struct timespec* */
+#define SYSCALL_TIMER_CREATE         42  /** arg0=clock_id */
+#define SYSCALL_TIMER_SETTIME        43  /** arg0=handle, arg1=flags, arg2=const struct itimerspec*, arg3=struct itimerspec* */
+#define SYSCALL_TIMER_GETTIME        44  /** arg0=handle, arg1=struct itimerspec* */
+#define SYSCALL_TIMER_DELETE         45  /** arg0=handle */
+#define SYSCALL_TIMER_GETOVERRUN     46  /** arg0=handle */
+#define SYSCALL_TIMER_WAIT           47  /** arg0=handle, arg1=timeout_lo, arg2=timeout_hi */

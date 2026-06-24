@@ -175,6 +175,17 @@ struct timespec {
 };
 
 /**
+ * @brief POSIX 定时器规格 — 用于 timer_settime / timer_gettime
+ */
+struct itimerspec {
+    struct timespec it_interval;  /**< 定时器周期 (0 = 单次) */
+    struct timespec it_value;     /**< 首次到期时间 */
+};
+
+/** timer_settime flags: 使用绝对时间 */
+#define TIMER_ABSTIME  1
+
+/**
  * @brief 挂起当前线程指定纳秒数（底层系统调用封装）
  *
  * 64 位纳秒值通过两个 32 位参数传递给内核。

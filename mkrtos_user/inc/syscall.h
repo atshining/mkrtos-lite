@@ -62,6 +62,12 @@
 #define SYS_sync_get_refcount  SYSCALL_SYNC_GET_REFCOUNT
 #define SYS_clock_gettime      SYSCALL_CLOCK_GETTIME
 #define SYS_clock_settime      SYSCALL_CLOCK_SETTIME
+#define SYS_timer_create       SYSCALL_TIMER_CREATE
+#define SYS_timer_settime      SYSCALL_TIMER_SETTIME
+#define SYS_timer_gettime      SYSCALL_TIMER_GETTIME
+#define SYS_timer_delete       SYSCALL_TIMER_DELETE
+#define SYS_timer_getoverrun   SYSCALL_TIMER_GETOVERRUN
+#define SYS_timer_wait         SYSCALL_TIMER_WAIT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

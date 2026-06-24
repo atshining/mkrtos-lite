@@ -84,6 +84,29 @@ int rtc_read_time(rtc_time_t *t);
  */
 int rtc_write_time(const rtc_time_t *t);
 
+/**
+ * @brief rtc_time_t → Unix epoch 秒数转换
+ *
+ * 移植自 musl libc 1.2.6 — __year_to_secs + __month_to_secs。
+ * 返回从 1970-01-01 00:00:00 UTC 起的秒数。
+ *
+ * @param rt RTC 时间（tm_mon 为 1-12）
+ * @return epoch 秒数
+ */
+long long rtc_to_epoch(const rtc_time_t *rt);
+
+/**
+ * @brief Unix epoch 秒数 → rtc_time_t 转换
+ *
+ * 移植自 musl libc 1.2.6 — __secs_to_tm.c。
+ * 注意：rtc_time_t 的 tm_mon 是 1-12，而 musl struct tm 的 tm_mon 是 0-11。
+ *
+ * @param t  epoch 秒数
+ * @param rt 输出 RTC 时间
+ * @return 0 成功
+ */
+int epoch_to_rtc(long long t, rtc_time_t *rt);
+
 /* ================================================================
  * POSIX Clock IDs
  * ================================================================ */

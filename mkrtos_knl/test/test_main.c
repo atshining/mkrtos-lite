@@ -78,6 +78,7 @@ extern test_suite_t w25qxx_test_suite;
 #if IS_ENABLED(CONFIG_RTC)
 extern test_suite_t rtc_test_suite;
 #endif
+extern test_suite_t posix_timer_test_suite;
 
 /**
  * @brief 已注册的测试套件列表
@@ -88,6 +89,7 @@ static const test_suite_t *test_suites[] = {
     &thread_test_suite,
     &mm_chain_test_suite,
     &timer_test_suite,
+    &posix_timer_test_suite,
     &wait_test_suite,
     &poll_test_suite,
     &mutex_test_suite,
@@ -168,7 +170,7 @@ static void run_suite(const test_suite_t *suite, int *out_passed, int *out_faile
          * schedule_timeout(10) 已在上次循环末尾完成并唤醒当前线程，
          * 此处重置不会影响正常调度。
          */
-        if (suite == &timer_test_suite)
+        if (suite == &timer_test_suite || suite == &posix_timer_test_suite)
         {
             timer_subsys_reset();
             time_reset_ns();
