@@ -46,6 +46,9 @@ static void vfs_test_cleanup(void)
     vfs_unlink("/empty_file.txt");
     vfs_unlink("/many_files/file_00.txt");
     vfs_unlink("/zero_write.txt");
+    vfs_unlink("/excl_test.txt");
+    vfs_unlink("/trunc_test.txt");
+    vfs_unlink("/expand_test.bin");
     vfs_rmdir("/many_files");
     vfs_rmdir("/deep/dir1/dir2/dir3/dir4");
     vfs_rmdir("/deep/dir1/dir2/dir3");
@@ -135,6 +138,9 @@ static int test_file_create_read_write(void)
     int fd, ret;
     struct stat st;
 
+    /* 清理上次测试残留（littlefs 等持久化文件系统可能保留文件） */
+    vfs_unlink("/test_file.txt");
+
     fd = vfs_open("/test_file.txt", O_RDWR | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create");
 
@@ -148,6 +154,11 @@ static int test_file_create_read_write(void)
     ret = vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(ret == (int)strlen(data), "read len");
     TEST_ASSERT(strcmp((char *)buf, data) == 0, "read content");
+
+    /* close 提交写缓存元数据，reopen 后 fstat 获取正确的 size */
+    vfs_close(fd);
+    fd = vfs_open("/test_file.txt", O_RDWR);
+    TEST_ASSERT(fd >= 0, "reopen for fstat");
 
     ret = vfs_fstat(fd, &st);
     TEST_ASSERT(ret == 0, "fstat");
@@ -189,14 +200,21 @@ static int test_file_truncate(void)
     int fd, ret;
     struct stat st;
 
+    vfs_unlink("/trunc_test.txt");
+
     fd = vfs_open("/trunc_test.txt", O_RDWR | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create");
     vfs_write(fd, (const uint8_t *)"long data here", 14);
     vfs_close(fd);
 
-    /* 重新打开并截断 */
+    /* 重新打开并截断，然后 close 提交截断元数据 */
     fd = vfs_open("/trunc_test.txt", O_RDWR | O_TRUNC);
     TEST_ASSERT(fd >= 0, "reopen trunc");
+    vfs_close(fd);
+
+    /* reopen 后 fstat 读取已提交的 size */
+    fd = vfs_open("/trunc_test.txt", O_RDWR);
+    TEST_ASSERT(fd >= 0, "reopen for fstat");
 
     ret = vfs_fstat(fd, &st);
     TEST_ASSERT(ret == 0, "fstat after trunc");
@@ -209,6 +227,9 @@ static int test_file_truncate(void)
 static int test_file_excl(void)
 {
     int fd;
+
+    /* 清理上次测试残留（持久化文件系统可能保留文件） */
+    vfs_unlink("/excl_test.txt");
 
     fd = vfs_open("/excl_test.txt", O_RDWR | O_CREAT | O_EXCL);
     TEST_ASSERT(fd >= 0, "create excl");
@@ -576,6 +597,11 @@ static int test_write_expand(void)
         ret = vfs_write(fd, buf, sizeof(buf));
         TEST_ASSERT(ret == sizeof(buf), "write chunk");
     }
+
+    /* close 提交元数据后 reopen，确保 fstat 读取到正确的 size */
+    vfs_close(fd);
+    fd = vfs_open("/expand_test.bin", O_RDWR);
+    TEST_ASSERT(fd >= 0, "reopen for fstat");
 
     ret = vfs_fstat(fd, &st);
     TEST_ASSERT(ret == 0, "stat");

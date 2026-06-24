@@ -735,15 +735,28 @@ static int vfs_open_internal(const char *path, int flags, task_t *tk)
     ref_counter_init(&file->ref);
     ref_counter_inc(&file->ref);
 
-    /* 3. 调用文件系统的 open */
-    if (node->ops && node->ops->open)
+    /*
+     * 3. 调用文件系统的 open
+     *
+     * O_EXCL / O_CREAT 是 VFS 层语义，已在上方处理完毕：
+     *   - O_EXCL：若文件存在则返回 -EEXIST（已执行）
+     *   - O_CREAT：若文件不存在则调用 create 回调（已执行）
+     * 传给文件系统 open 时需剥离这两个标志，
+     * 否则 littlefs 等 FS 的 lfs_file_open(LFS_O_EXCL) 会因
+     * VFS 刚创建的文件已存在而返回 LFS_ERR_EXIST。
+     */
     {
-        ret = node->ops->open(node->fs_priv, node, file, flags);
-        if (ret < 0)
+        int fs_open_flags = flags & ~(O_CREAT | O_EXCL);
+
+        if (node->ops && node->ops->open)
         {
-            vfs_node_ref_dec(node);
-            kmem_free(file);
-            return ret;
+            ret = node->ops->open(node->fs_priv, node, file, fs_open_flags);
+            if (ret < 0)
+            {
+                vfs_node_ref_dec(node);
+                kmem_free(file);
+                return ret;
+            }
         }
     }
 
