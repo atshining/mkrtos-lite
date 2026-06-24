@@ -22,6 +22,9 @@ extern const test_suite_t g_suite_poll;
 /* 显示设备测试 */
 extern const test_suite_t g_suite_disp;
 
+/* RTC 系统调用与时间库测试 */
+extern const test_suite_t g_suite_rtc;
+
 /* libc 函数测试套件 */
 extern const test_suite_t g_suite_libc_string;
 extern const test_suite_t g_suite_libc_ctype;
@@ -73,6 +76,9 @@ int main(int argc, char *argv[])
     usleep(50000);
 
     run_test_suite(&g_suite_disp, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_rtc, &total);
     usleep(50000);
 
     /* libc 函数测试 */

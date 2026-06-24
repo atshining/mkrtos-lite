@@ -48,3 +48,5 @@
 #define SYSCALL_MQ_RECV              37  /** arg0=handle, arg1=buf,  arg2=timeout_lo, arg3=timeout_hi */
 #define SYSCALL_MQ_GET_COUNT         38  /** arg0=handle */
 #define SYSCALL_SYNC_GET_REFCOUNT    39  /** arg0=handle */
+#define SYSCALL_CLOCK_GETTIME        40  /** arg0=clock_id, arg1=struct timespec* */
+#define SYSCALL_CLOCK_SETTIME        41  /** arg0=clock_id, arg1=const struct timespec* */

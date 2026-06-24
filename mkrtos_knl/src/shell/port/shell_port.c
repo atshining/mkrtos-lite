@@ -16,6 +16,9 @@
 #if IS_ENABLED(CONFIG_KNL_TEST)
 #include <test.h>
 #endif
+#if IS_ENABLED(CONFIG_RTC)
+#include <rtc.h>
+#endif
 #include <vfs.h>
 #include <fcntl.h>
 #include <kmem.h>
@@ -619,6 +622,105 @@ static int cmd_free(int argc, char *argv[])
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  free, cmd_free, show kernel heap memory layout);
+
+#if IS_ENABLED(CONFIG_RTC)
+/**
+ * @brief 简单字符串转整数 (无依赖，用于 date 解析)
+ */
+static int atoi_n(const char *s, int len)
+{
+    int v = 0;
+    for (int i = 0; i < len && s[i] >= '0' && s[i] <= '9'; i++)
+        v = v * 10 + (s[i] - '0');
+    return v;
+}
+
+/**
+ * @brief date - 显示或设置 RTC 日期时间
+ *
+ * 用法:
+ *   date                            显示当前时间
+ *   date [-s|set] YYYY-MM-DD HH:MM:SS  设置时间
+ */
+static int cmd_date(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    rtc_time_t rt;
+    char buf[32];
+
+    if (argc >= 2 && (strcmp(argv[1], "set") == 0 ||
+                      strcmp(argv[1], "-s") == 0))
+    {
+        int year, mon, day, hour, min, sec;
+
+        if (argc < 4)
+        {
+            shellWriteString(s, "Usage: date [-s] YYYY-MM-DD HH:MM:SS\r\n");
+            return -1;
+        }
+
+        /* 解析 YYYY-MM-DD */
+        const char *d = argv[2];
+        if (strlen(d) != 10 || d[4] != '-' || d[7] != '-')
+            goto fmt_err;
+        year = atoi_n(d, 4);
+        mon  = atoi_n(d + 5, 2);
+        day  = atoi_n(d + 8, 2);
+
+        /* 解析 HH:MM:SS */
+        const char *t_str = argv[3];
+        if (strlen(t_str) != 8 || t_str[2] != ':' || t_str[5] != ':')
+            goto fmt_err;
+        hour = atoi_n(t_str, 2);
+        min  = atoi_n(t_str + 3, 2);
+        sec  = atoi_n(t_str + 6, 2);
+
+        if (year < 2000 || year > 2099 || mon < 1 || mon > 12 ||
+            day < 1 || day > 31 || hour > 23 || min > 59 || sec > 59)
+        {
+            shellWriteString(s, "date: value out of range\r\n");
+            return -1;
+        }
+
+        rt.tm_year = (uint8_t)(year - 1900);
+        rt.tm_mon  = (uint8_t)mon;
+        rt.tm_mday = (uint8_t)day;
+        rt.tm_hour = (uint8_t)hour;
+        rt.tm_min  = (uint8_t)min;
+        rt.tm_sec  = (uint8_t)sec;
+        rt.tm_wday = 0;
+
+        if (rtc_write_time(&rt) != 0)
+        {
+            shellWriteString(s, "date: RTC write failed\r\n");
+            return -1;
+        }
+
+        shellWriteString(s, "date: time set\r\n");
+        return 0;
+
+    fmt_err:
+        shellWriteString(s, "date: invalid format, use YYYY-MM-DD HH:MM:SS\r\n");
+        return -1;
+    }
+
+    /* 显示当前时间 */
+    if (rtc_read_time(&rt) != 0)
+    {
+        shellWriteString(s, "date: RTC read failed\r\n");
+        return -1;
+    }
+
+    xsnprintf(buf, sizeof(buf),
+              "%04d-%02d-%02d %02d:%02d:%02d\r\n",
+              rt.tm_year + 1900, rt.tm_mon, rt.tm_mday,
+              rt.tm_hour, rt.tm_min, rt.tm_sec);
+    shellWriteString(s, buf);
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 date, cmd_date, show/set RTC date and time);
+#endif
 
 /**
  * @brief blkdev - 查看块设备与分区表信息

@@ -404,6 +404,35 @@ menu "Shell config"
               [options]     FS-specific parameters
 endmenu
 
+menu "RTC config"
+    config RTC
+        bool "Enable RTC subsystem"
+        default n
+        help
+            Enable the RTC (Real-Time Clock) subsystem.
+            Provides /dev/rtc0 character device with ioctl interface,
+            POSIX clock_gettime/clock_settime syscalls, and full
+            time.h POSIX library (gmtime, localtime, mktime, strftime,
+            tzset, etc.). Currently supports STM32F2xx on-chip RTC.
+
+    config DRV_RTC_STM32
+        bool "STM32F2xx RTC driver"
+        depends on RTC
+        default n
+        help
+            RTC driver for STM32F2xx on-chip RTC peripheral.
+            Exposed as /dev/rtc0. Clock source: LSI (~32KHz) by
+            default, or LSE if CONFIG_RTC_CLOCK_SOURCE_LSE is set.
+
+    config RTC_CLOCK_SOURCE_LSE
+        bool "Use LSE (external 32.768kHz crystal)"
+        depends on DRV_RTC_STM32
+        default n
+        help
+            Use PC14/PC15 external 32.768kHz crystal instead of
+            internal LSI. Higher accuracy but requires crystal.
+endmenu
+
 config KNL_TEST
     bool "Enable kernel built-in test suites"
     default y

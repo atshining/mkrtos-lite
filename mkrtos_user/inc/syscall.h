@@ -60,6 +60,8 @@
 #define SYS_mq_recv            SYSCALL_MQ_RECV
 #define SYS_mq_get_count       SYSCALL_MQ_GET_COUNT
 #define SYS_sync_get_refcount  SYSCALL_SYNC_GET_REFCOUNT
+#define SYS_clock_gettime      SYSCALL_CLOCK_GETTIME
+#define SYS_clock_settime      SYSCALL_CLOCK_SETTIME
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

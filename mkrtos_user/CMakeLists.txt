@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Os \
 -fPIC -fPIE -n -pie -fpie -fpic -msingle-pic-base -mno-pic-data-is-text-relative \
 \
 " )
@@ -57,6 +57,7 @@ file(GLOB STDLIB_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/stdlib/*.c)
 file(GLOB MATH_SRCS    ${CMAKE_CURRENT_LIST_DIR}/src/math/*.c)
 file(GLOB MALLOC_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/malloc/*.c)
 file(GLOB STDIO_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/stdio/*.c)
+file(GLOB TIME_SRCS     ${CMAKE_CURRENT_LIST_DIR}/src/time/*.c)
 
 # ================================================================
 # 用户态 libc 静态库
@@ -71,6 +72,7 @@ add_library(c STATIC
     ${MATH_SRCS}
     ${MALLOC_SRCS}
     ${STDIO_SRCS}
+    ${TIME_SRCS}
 )
 
 # 编译前先拷贝头文件

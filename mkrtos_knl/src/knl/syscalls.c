@@ -17,6 +17,10 @@
 #include <wait.h>
 #include <cpulock.h>
 #include <time.h>
+#if IS_ENABLED(CONFIG_RTC)
+#include <rtc.h>
+#include <arch.h>
+#endif
 
 typedef long (syscall_t)(entry_frame_t *entry);
 
@@ -755,6 +759,230 @@ static long sys_thread_exit(entry_frame_t *entry)
 }
 
 /* ================================================================
+ * RTC 时间系统调用 (需要 CONFIG_RTC)
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_RTC)
+
+/**
+ * @brief epoch↔date 转换: rtc_time_t → Unix 时间戳 (秒)
+ *
+ * 移植自 musl libc 1.2.6 — __tm_to_secs.c。
+ * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
+ */
+static long long rtc_to_epoch(const rtc_time_t *rt)
+{
+    int is_leap;
+    long long year = (long long)rt->tm_year; /* tm_year = year - 1900 (musl 原生格式) */
+    int mon = (int)rt->tm_mon - 1; /* 1-12 → 0-11 */
+
+    /* 处理月份溢出 (允许 mon >= 12) */
+    if (mon >= 12 || mon < 0) {
+        int adj = mon / 12;
+        mon %= 12;
+        if (mon < 0) { adj--; mon += 12; }
+        year += adj;
+    }
+
+    /* __year_to_secs: 年份 → 从 UNIX epoch 起秒数 */
+    long long t;
+    {
+        long long y = year;
+        int leaps;
+        /* 快速路径: year 在 1902..2038 内 */
+        if (y - 2ULL <= 136) {
+            leaps = (int)((y - 68) >> 2);
+            if (!((int)(y - 68) & 3)) { leaps--; is_leap = 1; }
+            else is_leap = 0;
+            t = 31536000LL * (y - 70) + 86400LL * leaps;
+        } else {
+            int cycles, centuries, rem;
+            cycles = (int)((y - 100) / 400);
+            rem = (int)((y - 100) % 400);
+            if (rem < 0) { cycles--; rem += 400; }
+            if (!rem) {
+                is_leap = 1; centuries = 0; leaps = 0;
+            } else {
+                if (rem >= 200) {
+                    if (rem >= 300) { centuries = 3; rem -= 300; }
+                    else { centuries = 2; rem -= 200; }
+                } else {
+                    if (rem >= 100) { centuries = 1; rem -= 100; }
+                    else centuries = 0;
+                }
+                if (!rem) { is_leap = 0; leaps = 0; }
+                else { leaps = rem / 4; rem %= 4; is_leap = !rem; }
+            }
+            leaps += 97 * cycles + 24 * centuries - is_leap;
+            t = (y - 100) * 31536000LL + (long long)leaps * 86400LL + 946684800LL + 86400LL;
+        }
+    }
+
+    /* __month_to_secs: 月份 → 年内累计秒数 */
+    {
+        static const int secs_through_month[] = {
+            0, 31*86400, 59*86400, 90*86400,
+            120*86400, 151*86400, 181*86400, 212*86400,
+            243*86400, 273*86400, 304*86400, 334*86400 };
+        t += secs_through_month[mon];
+        if (is_leap && mon >= 2) t += 86400;
+    }
+
+    t += 86400LL * ((long long)rt->tm_mday - 1);
+    t += 3600LL * (long long)rt->tm_hour;
+    t += 60LL * (long long)rt->tm_min;
+    t += (long long)rt->tm_sec;
+
+    return t;
+}
+
+/**
+ * @brief epoch↔date 转换: Unix 时间戳 → rtc_time_t
+ *
+ * 移植自 musl libc 1.2.6 — __secs_to_tm.c。
+ * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
+ */
+static int epoch_to_rtc(long long t, rtc_time_t *rt)
+{
+    /* 2000-03-01 (mod 400 year, immediately after feb29) */
+#define LEAPOCH (946684800LL + 86400LL * (31 + 29))
+#define DAYS_PER_400Y (365 * 400 + 97)
+#define DAYS_PER_100Y (365 * 100 + 24)
+#define DAYS_PER_4Y   (365 * 4 + 1)
+
+    long long days, secs, years;
+    int remdays, remsecs, remyears;
+    int qc_cycles, c_cycles, q_cycles;
+    int months, wday, yday, leap;
+    static const char days_in_month[] = {31,30,31,30,31,31,30,31,30,31,31,29};
+
+    /* 溢出检测 — 年份超出 int 范围 */
+    if (t < (long long)(-2147483647 - 1) / 31622400LL * 31622400LL ||
+        t > 2147483647LL / 31622400LL * 31622400LL)
+        return -1;
+
+    secs = t - LEAPOCH;
+    days = secs / 86400;
+    remsecs = (int)(secs % 86400);
+    if (remsecs < 0) { remsecs += 86400; days--; }
+
+    wday = (int)((3 + days) % 7);
+    if (wday < 0) wday += 7;
+
+    qc_cycles = (int)(days / DAYS_PER_400Y);
+    remdays = (int)(days % DAYS_PER_400Y);
+    if (remdays < 0) { remdays += DAYS_PER_400Y; qc_cycles--; }
+
+    c_cycles = remdays / DAYS_PER_100Y;
+    if (c_cycles == 4) c_cycles--;
+    remdays -= c_cycles * DAYS_PER_100Y;
+
+    q_cycles = remdays / DAYS_PER_4Y;
+    if (q_cycles == 25) q_cycles--;
+    remdays -= q_cycles * DAYS_PER_4Y;
+
+    remyears = remdays / 365;
+    if (remyears == 4) remyears--;
+    remdays -= remyears * 365;
+
+    leap = !remyears && (q_cycles || !c_cycles);
+    yday = remdays + 31 + 28 + leap;
+    if (yday >= 365 + leap) yday -= 365 + leap;
+
+    years = remyears + 4LL * q_cycles + 100LL * c_cycles + 400LL * qc_cycles;
+
+    for (months = 0; days_in_month[months] <= remdays; months++)
+        remdays -= days_in_month[months];
+
+    if (months >= 10) { months -= 12; years++; }
+
+    /* 溢出检测 */
+    if (years + 100 > 2147483647 || years + 100 < -2147483647 - 1)
+        return -1;
+
+    rt->tm_year = (uint8_t)(years + 100);       /* year - 1900 */
+    rt->tm_mon  = (uint8_t)(months + 3);        /* musl 0-based → rtc_time_t 1-based (+1) */
+    rt->tm_mday = (uint8_t)(remdays + 1);
+    rt->tm_wday = (uint8_t)wday;
+    rt->tm_hour = (uint8_t)(remsecs / 3600);
+    rt->tm_min  = (uint8_t)(remsecs / 60 % 60);
+    rt->tm_sec  = (uint8_t)(remsecs % 60);
+
+#undef LEAPOCH
+#undef DAYS_PER_400Y
+#undef DAYS_PER_100Y
+#undef DAYS_PER_4Y
+    return 0;
+}
+
+/**
+ * @brief sys_clock_gettime — 获取时钟时间
+ *
+ * arg0: clock_id (CLOCK_REALTIME=0, CLOCK_MONOTONIC=1)
+ * arg1: struct timespec *ts
+ */
+static long sys_clock_gettime(entry_frame_t *entry)
+{
+    int clk_id = (int)SYSCALL_ARG0(entry);
+    struct timespec *ts = (struct timespec *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (!ts)
+        return -EFAULT;
+
+    if (clk_id == CLOCK_REALTIME)
+    {
+        rtc_time_t rt;
+        int ret = rtc_read_time(&rt);
+        if (ret < 0)
+            return ret;
+
+        long long epoch = rtc_to_epoch(&rt);
+        ts->tv_sec  = (long)epoch;
+        ts->tv_nsec = 0;
+        return 0;
+    }
+    else if (clk_id == CLOCK_MONOTONIC)
+    {
+        uint64_t ns = time_now_ns();
+        ts->tv_sec  = (long)(ns / 1000000000ULL);
+        ts->tv_nsec = (long)(ns % 1000000000ULL);
+        return 0;
+    }
+
+    return -EINVAL;
+}
+
+/**
+ * @brief sys_clock_settime — 设置时钟时间
+ *
+ * arg0: clock_id (仅 CLOCK_REALTIME=0)
+ * arg1: const struct timespec *ts
+ */
+static long sys_clock_settime(entry_frame_t *entry)
+{
+    int clk_id = (int)SYSCALL_ARG0(entry);
+    const struct timespec *ts = (const struct timespec *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (!ts)
+        return -EFAULT;
+
+    if (clk_id != CLOCK_REALTIME)
+        return -EINVAL;
+
+    /* 时间戳合法性检查 */
+    if (ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L)
+        return -EINVAL;
+
+    rtc_time_t rt;
+    if (epoch_to_rtc((long long)ts->tv_sec, &rt) != 0)
+        return -EINVAL;
+
+    return rtc_write_time(&rt);
+}
+
+#endif /* CONFIG_RTC */
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -799,6 +1027,13 @@ syscall_t *syscall_table[] = {
     sys_mq_recv,             // 37 SYSCALL_MQ_RECV
     sys_mq_get_count,        // 38 SYSCALL_MQ_GET_COUNT
     sys_sync_get_refcount,   // 39 SYSCALL_SYNC_GET_REFCOUNT
+#if IS_ENABLED(CONFIG_RTC)
+    sys_clock_gettime,       // 40 SYSCALL_CLOCK_GETTIME
+    sys_clock_settime,       // 41 SYSCALL_CLOCK_SETTIME
+#else
+    NULL,                    // 40
+    NULL,                    // 41
+#endif
 };
 
 /* ================================================================
