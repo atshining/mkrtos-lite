@@ -72,6 +72,9 @@ extern test_suite_t input_test_suite;
 #if IS_ENABLED(CONFIG_INPUT) && IS_ENABLED(CONFIG_DISP)
 extern test_suite_t touch_draw_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_DRV_W25QXX)
+extern test_suite_t w25qxx_test_suite;
+#endif
 
 /**
  * @brief 已注册的测试套件列表
@@ -126,6 +129,9 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_INPUT) && IS_ENABLED(CONFIG_DISP)
         &touch_draw_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_DRV_W25QXX)
+        &w25qxx_test_suite,
 #endif
 };
 

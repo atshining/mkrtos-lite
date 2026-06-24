@@ -319,6 +319,59 @@ menu "BLKDEV config"
         default 64
         help
             Number of max blocks for /dev/ram0. Default 64 * 512 = 32KB upper bound.
+
+    config DRV_W25QXX
+        bool "W25Qxx SPI NOR Flash driver (SPI2 / spi1)"
+        depends on BLKDEV && SPI
+        default n
+        help
+            Block device driver for Winbond W25Qxx series SPI NOR Flash.
+            Uses SPI2 bus (/dev/spi1), exposes as /dev/flash-spi1 via the
+            blkdev framework.
+
+            Capacity is auto-detected by reading JEDEC ID at init time
+            (supports W25Q16/32/64/128/256). Falls back to
+            CONFIG_W25QXX_FLASH_SIZE_MB for unrecognized devices.
+
+    config W25QXX_FLASH_SIZE_MB
+        int "W25Qxx fallback flash capacity (MB)"
+        depends on DRV_W25QXX
+        default 16
+        help
+            Fallback flash capacity when JEDEC ID is unrecognized.
+            Default 16 MB (W25Q128).
+
+    config W25QXX_GPIO_CS
+        bool "Use GPIO for manual CS (Chip Select) control"
+        depends on DRV_W25QXX && GPIO
+        default n
+        help
+            Manually control the CS pin via GPIO instead of relying
+            on the SPI framework's Software NSS mode.
+
+            Enable this for real hardware where the SPI NSS pin does
+            not reliably assert/deassert between transfers, or when
+            multiple devices share the SPI bus and need independent
+            CS control.
+
+            When enabled, the CS pin is configured as a GPIO output
+            and manually toggled around each SPI command sequence.
+
+    config W25QXX_CS_GPIO_PORT
+        string "CS GPIO port name"
+        depends on W25QXX_GPIO_CS
+        default "gpioB"
+        help
+            GPIO port name for the CS pin.
+            For SPI2 (spi1), the NSS pin is PB12 → "gpioB".
+
+    config W25QXX_CS_GPIO_PIN
+        int "CS GPIO pin number"
+        depends on W25QXX_GPIO_CS
+        default 12
+        help
+            GPIO pin number for the CS pin.
+            For SPI2 (spi1), the NSS pin is PB12 → 12.
 endmenu
 
 menu "Shell config"
@@ -651,7 +704,7 @@ menu "Input config"
             DRV_GT911_INTERRUPT for EXTI-driven mode.
 
     config DRV_GT911_INTERRUPT
-        bool "Use EXTI interrupt mode for GT911"
+        bool "Use EXTI interrupt mode for GT911 (real hardware only)"
         depends on DRV_GT911
         default n
         help
@@ -660,8 +713,13 @@ menu "Input config"
             asserts low, a falling-edge interrupt triggers the data
             read via I2C in workqueue context.
 
+            WARNING: This mode requires real hardware STM32 EXTI
+            support. QEMU's STM32F2xx GPIO model does NOT simulate
+            EXTI interrupts. If enabled on QEMU, touch events will
+            never be detected.
+
             When disabled, polling mode is used (50ms interval),
-            which is simpler but less responsive.
+            which works on both QEMU and real hardware.
 endmenu
 
 endmenu

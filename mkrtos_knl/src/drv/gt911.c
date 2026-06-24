@@ -796,7 +796,9 @@ static void gt911_drv_init(void)
         work_item_init(&gt911_work, gt911_intr_work_func, 0);
 
         gt911_initialized = TRUE;
-        printk("gt911: driver initialized (interrupt mode)\n");
+        printk("gt911: driver initialized (interrupt mode, EXTI0)\n");
+        printk("gt911: WARNING — QEMU does not simulate EXTI, "
+               "interrupt mode will NOT work on QEMU\n");
         return;
     }
 #else

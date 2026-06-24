@@ -71,7 +71,7 @@ static void init(void *arg)
     print_mkrtos_info();
     idel_thread = thread_create_run(1024, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
-    // run_all_tests();
+    run_all_tests();
 #if IS_ENABLED(CONFIG_SHELL)
     /*
      * 启动 Letter Shell 交互式命令行。
