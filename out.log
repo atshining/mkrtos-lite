@@ -1,0 +1,474 @@
+exec test.bin
+[   26152] Launching app: test.bin, text=0x8088000 size=182576 ram=62528
+[   26202] [MPU SCAN] free_data=0x2001c0b0 predict=0x2001e000 size=62528 decompose_ret=2
+[   26202] [MPU SCAN] free_data=0x00000000 predict=0x2001e000 size=62528 decompose_ret=2
+[   26202]
+[   26202] +================================================+
+[   26202] |          MPU MEM ALLOC  DEBUG  INFO            |
+[   26202] +================================================+
+[   26202] | REQUEST                                        |
+[   26202] |   size:       62528 bytes                         |
+[   26202] |   max_regions: 4                               |
+[   26202] |   free_slots:  8                               |
+[   26202] +------------------------------------------------+
+[   26202] | RESULT                                         |
+[   26212] |   ptr:       0x2001e000                            |
+[   26212] |   regions:   2                                |
+[   26212] |   waste:     3008 bytes (4.8%)                  |
+[   26212] +------------------------------------------------+
+[   26212] | REGION DETAIL                                  |
+[   26212] |                                                |
+[   26212] | R0: base=0x2001e000 sz=8192   srd=0x00          |
+[   26212] |     align=8192B  prot=8192  waste=0                |
+[   26212] |     [UUUUUUUU]  |
+[   26212] |                                                |
+[   26212] | R1: base=0x20020000 sz=65536  srd=0x80          |
+[   26212] |     align=65536B  prot=57344 waste=3008             |
+[   26212] |     [UUUUUUUD]  |
+[   26212] +------------------------------------------------+
+[   26212] | LEGEND: U=Used  W=Wasted  D=Sub-region disabled|
+[   26212] +================================================+
+[   26212]
+[   26212] Launched app: test.bin text=0x8088000 ram=0x2001e000
+Test runner called with 1 arguments
+argv[0] = test.bin
+========================================
+  MKRTOS User-Mode Test Runner
+========================================
+
+=== Suite: Register Preservation ===
+  test_regs_callee_saved_preserved         ... PASS
+Return: 0, 0x00000000
+
+mkrtos-dev:/$   test_regs_multiple_syscalls              ... PASS
+  Result: 2 passed, 0 failed, 2 total
+
+=== Suite: File System Syscalls ===
+  test_open_create_trunc                   ... PASS
+  test_open_existing                       ... PASS
+  test_open_rdonly                         ... PASS
+  test_open_excl                           ... PASS
+  test_write_read_verify                   ... PASS
+  test_close_valid                         ... PASS
+  test_lseek_set                           ... PASS
+  test_lseek_cur                           ... PASS
+  test_lseek_end                           ... PASS
+  test_append                              ... PASS
+  test_truncate                            ... PASS
+  test_mkdir_rmdir                         ... PASS
+  test_mkdir_existing                      ... PASS
+  test_rmdir_nonexistent                   ... PASS
+  test_rmdir_notempty                      ... PASS
+  test_rmdir_file                          ... PASS
+  test_unlink                              ... PASS
+  test_unlink_nonexistent                  ... PASS
+  test_rename                              ... PASS
+  test_rename_overwrite                    ... PASS
+  test_stat_file                           ... PASS
+  test_fstat_file                          ... PASS
+  test_stat_nonexistent                    ... PASS
+  test_stat_root                           ... PASS
+  Result: 24 passed, 0 failed, 24 total
+
+=== Suite: Device Syscalls ===
+  test_uart0_open                          ... PASS
+  test_uart0_write                         ... [UART test]
+PASS
+  test_uart0_stat                          ... PASS
+  test_uart0_fstat                         ... PASS
+  test_devfs_stat                          ... PASS
+  test_dev_nonexistent                     ... PASS
+  test_stdout_write                        ... [stdout test]
+PASS
+  test_stderr_write                        ... [stderr test]
+PASS
+  test_stdin_exists                        ... PASS
+  Result: 9 passed, 0 failed, 9 total
+
+=== Suite: Syscall Boundary Tests ===
+  test_open_null_path                      ... PASS
+  test_open_empty_path                     ... PASS
+  test_close_bad_fd                        ... PASS
+  test_double_close                        ... PASS
+  test_read_bad_fd                         ... PASS
+  test_read_zero_len                       ... PASS
+  test_read_past_eof                       ... PASS
+  test_write_bad_fd                        ... PASS
+  test_write_zero_len                      ... PASS
+  test_lseek_bad_fd                        ... PASS
+  test_lseek_bad_whence                    ... PASS
+  test_fstat_bad_fd                        ... PASS
+  test_stat_null_buf                       ... PASS
+  test_fstat_null_buf                      ... PASS
+  test_ioctl_bad_fd                        ... PASS
+  test_mkdir_null                          ... PASS
+  test_unlink_null                         ... PASS
+  test_rename_null_src                     ... PASS
+  test_rename_nonexistent_src              ... PASS
+  test_fd_exhaustion                       ... PASS
+  test_nonexistent_syscall                 ... PASS
+  test_fd_out_of_range                     ... PASS
+  Result: 22 passed, 0 failed, 22 total
+
+=== Suite: thread ===
+  test_thread_create_exit                  ... PASS
+  test_thread_create_multiple              ... PASS
+  test_thread_arg_passing                  ... PASS
+  test_thread_stack_null                   ... PASS
+  test_thread_stack_too_small              ... PASS
+  Result: 5 passed, 0 failed, 5 total
+
+=== Suite: sync ===
+  test_mutex_create_destroy                ... PASS
+  test_mutex_lock_unlock                   ... PASS
+  test_mutex_trylock_free                  ... PASS
+  test_mutex_trylock_busy                  ... PASS
+  test_mutex_deadlock                      ... PASS
+  test_mutex_unlock_not_owner              ... PASS
+  test_mutex_bad_handle                    ... PASS
+  test_mutex_double_destroy                ... PASS
+  test_mutex_handle_exhaustion             ...   [FAIL] 17th mutex_create: expected errno=12, got 0 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:155)
+  test_sem_create_destroy                  ... PASS
+  test_sem_wait_post                       ... PASS
+  test_sem_trywait_empty                   ... PASS
+  test_sem_overflow                        ... PASS
+  test_sem_post_before_wait                ... PASS
+  test_sem_bad_handle                      ... PASS
+  test_sem_handle_exhaustion               ...   [FAIL] sem_create in loop: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:286)
+  test_sem_wait_timeout                    ...   [FAIL] sem_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:307)
+  test_sem_get_count                       ...   [FAIL] sem_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:322)
+  test_mutex_lock_ns_timeout               ...   [FAIL] mutex_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:355)
+  test_sem_wait_ns_timeout                 ...   [FAIL] sem_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:375)
+  test_mutex_multithread_contention        ...   [FAIL] mutex_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:428)
+  test_sem_producer_consumer               ...   [FAIL] sem_create full: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:487)
+  test_mutex_timeout_multithread           ...   [FAIL] mutex_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:554)
+  test_mutex_auto_release_on_exit          ...   [FAIL] mutex_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:617)
+  test_mutex_named_create_close            ...   [FAIL] mutex_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:655)
+  test_mutex_named_open                    ...   [FAIL] create named mutex: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:670)
+  test_mutex_named_open_nonexist           ... PASS
+  test_mutex_named_refcount                ...   [FAIL] create named mutex: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:702)
+  test_sem_named_create_close              ...   [FAIL] sem_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:730)
+  test_sem_named_open                      ...   [FAIL] create named sem: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:751)
+  test_mq_named_create_send_recv           ...   [FAIL] mq_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:775)
+  test_mq_named_open                       ...   [FAIL] create named mq: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:799)
+  test_mq_try_send_recv                    ...   [FAIL] mq_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:824)
+  test_mq_get_count_api                    ...   [FAIL] mq_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:852)
+  test_mq_bad_handle                       ... PASS
+  test_mq_send_recv_timeout                ...   [FAIL] mq_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:896)
+  test_named_type_isolation                ...   [FAIL] mutex_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:923)
+  test_sync_close_invalidates_handle       ...   [FAIL] mutex_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:947)
+  test_mutex_destroy_named_cleans_name     ...   [FAIL] mutex_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:965)
+  test_named_mutex_multithread_shared      ...   [FAIL] mutex_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:1017)
+  test_named_mq_multithread_producer_consumer ...   [FAIL] mq_create_named: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:1080)
+  test_named_handle_exhaustion             ...   [FAIL] named mutex create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_sync.c:1134)
+  Result: 16 passed, 26 failed, 42 total
+
+=== Suite: Poll Syscalls ===
+  test_poll_ramfs_immediate                ... PASS
+  test_poll_ramfs_timeout_immediate        ... PASS
+  test_poll_ramfs_twice                    ... PASS
+  test_poll_ramfs_only_pollout             ... PASS
+  test_poll_neg_fd                         ... PASS
+  test_poll_bad_fd                         ... PASS
+  test_poll_mixed_fds                      ... PASS
+  test_poll_after_close                    ... PASS
+  test_poll_uart0_nonblock                 ... PASS
+  test_poll_uart0_timeout_no_data          ... PASS
+  test_poll_uart0_long_timeout             ... PASS
+  test_poll_uart0_pollout                  ... PASS
+  test_poll_uart0_twice                    ... PASS
+  test_poll_stdout                         ... PASS
+  test_poll_stdin_pollout                  ... PASS
+  test_poll_multi_fds                      ... PASS
+  test_poll_same_fd_twice                  ... PASS
+  test_poll_zero_nfds                      ... PASS
+  test_poll_null_fds                       ... PASS
+  Result: 19 passed, 0 failed, 19 total
+
+=== Suite: Display (/dev/fb0) ===
+  test_fb_open                             ... PASS
+  test_fb_get_info                         ... PASS
+  test_fb_write_pattern                    ... PASS
+  test_fb_clear                            ... PASS
+  test_fb_errors                           ... PASS
+  Result: 5 passed, 0 failed, 5 total
+
+=== Suite: RTC Syscalls ===
+  test_clock_gettime_realtime              ... PASS
+  test_clock_gettime_monotonic             ... PASS
+  test_clock_settime_gettime               ... PASS
+  test_clock_settime_invalid               ... PASS
+  test_gettimeofday                        ... PASS
+  test_rtc_dev_open                        ... PASS
+  test_gmtime                              ... PASS
+  test_localtime                           ... PASS
+  test_mktime_roundtrip                    ... PASS
+  test_asctime_ctime                       ... PASS
+  test_strftime                            ... PASS
+  test_difftime                            ... PASS
+  Result: 12 passed, 0 failed, 12 total
+
+=== Suite: libc: String & Memory ===
+  test_memcpy_basic                        ... PASS
+  test_memcpy_zero                         ... PASS
+  test_memmove_basic                       ... PASS
+  test_memmove_overlap_backward            ... PASS
+  test_memset_basic                        ... PASS
+  test_memset_zero                         ... PASS
+  test_memcmp_basic                        ... PASS
+  test_memcmp_zero                         ... PASS
+  test_memchr_basic                        ... PASS
+  test_memchr_zero_len                     ... PASS
+  test_memrchr_basic                       ... PASS
+  test_memccpy_basic                       ... PASS
+  test_memccpy_not_found                   ... PASS
+  test_mempcpy_basic                       ... PASS
+  test_memmem_basic                        ... PASS
+  test_memmem_not_found                    ... PASS
+  test_memmem_empty_needle                 ... PASS
+  test_strlen_basic                        ... PASS
+  test_strlen_embedded_null                ... PASS
+  test_strnlen_basic                       ... PASS
+  test_strcmp_basic                        ... PASS
+  test_strcmp_prefix                       ... PASS
+  test_strncmp_basic                       ... PASS
+  test_strcasecmp_basic                    ... PASS
+  test_strncasecmp_basic                   ... PASS
+  test_strverscmp_basic                    ... PASS
+  test_strcpy_basic                        ... PASS
+  test_strncpy_basic                       ... PASS
+  test_strncpy_no_pad                      ... PASS
+  test_stpcpy_basic                        ... PASS
+  test_stpncpy_basic                       ... PASS
+  test_strdup_basic                        ... PASS
+  test_strdup_empty                        ... PASS
+  test_strndup_basic                       ... PASS
+  test_strndup_over                        ... PASS
+  test_strlcpy_basic                       ... PASS
+  test_strlcpy_truncate                    ... PASS
+  test_strcat_basic                        ... PASS
+  test_strncat_basic                       ... PASS
+  test_strncat_nullterm                    ... PASS
+  test_strlcat_basic                       ... PASS
+  test_strlcat_truncate                    ... PASS
+  test_strchr_basic                        ... PASS
+  test_strchr_null                         ... PASS
+  test_strrchr_basic                       ... PASS
+  test_strchrnul_basic                     ... PASS
+  test_strstr_basic                        ... PASS
+  test_strstr_empty                        ... PASS
+  test_strcasestr_basic                    ... PASS
+  test_strpbrk_basic                       ... PASS
+  test_strpbrk_empty                       ... PASS
+  test_strspn_basic                        ... PASS
+  test_strcspn_basic                       ... PASS
+  test_strsep_basic                        ... PASS
+  test_strsep_empty_fields                 ... PASS
+  test_strtok_basic                        ... PASS
+  test_strtok_r_basic                      ... PASS
+  test_strtok_delimiters_merged            ... PASS
+  test_bcopy_basic                         ... PASS
+  test_bzero_basic                         ... PASS
+  test_bcmp_basic                          ... PASS
+  test_explicit_bzero_basic                ... PASS
+  test_index_basic                         ... PASS
+  test_rindex_basic                        ... PASS
+  test_strerror_basic                      ... PASS
+  test_strsignal_basic                     ... PASS
+  test_strerror_r_basic                    ... PASS
+  test_strerror_r_small_buf                ... PASS
+  test_swab_basic                          ... PASS
+  Result: 69 passed, 0 failed, 69 total
+
+=== Suite: libc: Ctype ===
+  test_isalnum_basic                       ... PASS
+  test_isalnum_eof                         ... PASS
+  test_isalpha_basic                       ... PASS
+  test_isalpha_eof                         ... PASS
+  test_isblank_basic                       ... PASS
+  test_iscntrl_basic                       ... PASS
+  test_isdigit_basic                       ... PASS
+  test_isdigit_eof                         ... PASS
+  test_isgraph_basic                       ... PASS
+  test_islower_basic                       ... PASS
+  test_isprint_basic                       ... PASS
+  test_ispunct_basic                       ... PASS
+  test_isspace_basic                       ... PASS
+  test_isupper_basic                       ... PASS
+  test_isxdigit_basic                      ... PASS
+  test_isascii_basic                       ... PASS
+  test_toupper_basic                       ... PASS
+  test_tolower_basic                       ... PASS
+  test_toascii_basic                       ... PASS
+  test_ctype_consistency                   ... PASS
+  Result: 20 passed, 0 failed, 20 total
+
+=== Suite: libc: Stdlib ===
+  test_atoi_basic                          ... PASS
+  test_atoi_non_numeric                    ... PASS
+  test_atol_basic                          ... PASS
+  test_atoll_basic                         ... PASS
+  test_atof_basic                          ... PASS
+  test_atof_integer_only                   ... PASS
+  test_atof_fractional                     ... PASS
+  test_atof_whitespace                     ... PASS
+  test_atof_no_scientific                  ... PASS
+  test_strtol_basic                        ... PASS
+  test_strtol_negative                     ... PASS
+  test_strtol_base_hex                     ... PASS
+  test_strtol_base_octal                   ... PASS
+  test_strtol_base_explicit                ... PASS
+  test_strtol_overflow                     ... PASS
+  test_strtol_leading_space                ... PASS
+  test_strtoul_basic                       ... PASS
+  test_strtoull_hex                        ... PASS
+  test_strtoll_negative                    ... PASS
+  test_abs_basic                           ... PASS
+  test_abs_intmin                          ... PASS
+  test_labs_basic                          ... PASS
+  test_llabs_basic                         ... PASS
+  test_div_basic                           ... PASS
+  test_ldiv_basic                          ... PASS
+  test_lldiv_basic                         ... PASS
+  test_qsort_basic                         ... PASS
+  test_qsort_already_sorted                ... PASS
+  test_qsort_reverse                       ... PASS
+  test_qsort_duplicates                    ... PASS
+  test_qsort_single                        ... PASS
+  test_qsort_empty                         ... PASS
+  test_bsearch_basic                       ... PASS
+  test_bsearch_single                      ... PASS
+  test_bsearch_empty                       ... PASS
+  Result: 35 passed, 0 failed, 35 total
+
+=== Suite: libc: Malloc / TLSF ===
+  test_malloc_free_basic                   ... PASS
+  test_malloc_zero                         ... PASS
+  test_malloc_small                        ... PASS
+  test_malloc_multiple                     ... PASS
+  test_calloc_basic                        ... PASS
+  test_calloc_zero_size                    ... PASS
+  test_calloc_zero_elem                    ... PASS
+  test_realloc_grow                        ... PASS
+  test_realloc_shrink                      ... PASS
+  test_realloc_as_malloc                   ... PASS
+  test_realloc_to_zero                     ... PASS
+  test_aligned_alloc_basic                 ... PASS
+  test_aligned_alloc_large                 ... PASS
+  test_malloc_fragmentation                ... PASS
+  test_tlsf_create_basic                   ... PASS
+  test_tlsf_create_with_pool               ... PASS
+  test_tlsf_add_pool                       ... PASS
+  test_tlsf_get_pool                       ... PASS
+  test_tlsf_malloc_free                    ... PASS
+  test_tlsf_realloc                        ... PASS
+  test_tlsf_block_size                     ... PASS
+  test_tlsf_info_functions                 ... PASS
+  test_tlsf_memalign                       ... PASS
+  Result: 23 passed, 0 failed, 23 total
+
+=== Suite: libc: Stdio ===
+  test_sprintf_decimal                     ... PASS
+  test_sprintf_unsigned                    ... PASS
+  test_sprintf_hex                         ... PASS
+  test_sprintf_string                      ... PASS
+  test_sprintf_char                        ... PASS
+  test_sprintf_percent                     ... PASS
+  test_sprintf_pointer                     ... PASS
+  test_sprintf_long                        ... PASS
+  test_sprintf_width                       ... PASS
+  test_sprintf_multiple                    ... PASS
+  test_snprintf_basic                      ... PASS
+  test_snprintf_truncation                 ... PASS
+  test_snprintf_size_1                     ... PASS
+  test_snprintf_size_0                     ... PASS
+  test_snprintf_null_buf                   ... PASS
+  test_printf_basic                        ... printf test: 42, hello
+PASS
+  test_printf_empty                        ... PASS
+  test_puts_basic                          ... puts test
+PASS
+  test_puts_null                           ... PASS
+  Result: 19 passed, 0 failed, 19 total
+
+=== Suite: libc: Math ===
+  test_sin_basic                           ... PASS
+  test_cos_basic                           ... PASS
+  test_tan_basic                           ... PASS
+  test_sin_cos_identity                    ... PASS
+  test_asin_basic                          ... PASS
+  test_acos_basic                          ... PASS
+  test_atan_basic                          ... PASS
+  test_atan2_basic                         ... PASS
+  test_exp_basic                           ... PASS
+  test_log_basic                           ... PASS
+  test_log10_basic                         ... PASS
+  test_sqrt_basic                          ... PASS
+  test_pow_basic                           ... PASS
+  test_log_exp_inverse                     ... PASS
+  test_sinh_basic                          ... PASS
+  test_cosh_basic                          ... PASS
+  test_tanh_basic                          ... PASS
+  test_cosh_sinh_identity                  ... PASS
+  test_ceil_basic                          ... PASS
+  test_floor_basic                         ... PASS
+  test_trunc_basic                         ... PASS
+  test_round_basic                         ... PASS
+  test_rint_basic                          ... PASS
+  test_fabs_basic                          ... PASS
+  test_fmod_basic                          ... PASS
+  test_fmin_basic                          ... PASS
+  test_fmax_basic                          ... PASS
+  test_fdim_basic                          ... PASS
+  test_copysign_basic                      ... PASS
+  test_sqrt_negative                       ... PASS
+  test_log_zero                            ... PASS
+  test_exp_large                           ... PASS
+  Result: 32 passed, 0 failed, 32 total
+
+=== Suite: posix_timer ===
+  test_timer_create_delete                 ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:26)
+  test_timer_create_bad_clock              ... PASS
+  test_timer_settime_oneshot               ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:50)
+  test_timer_settime_periodic              ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:76)
+  test_timer_settime_zero                  ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:103)
+  test_timer_gettime                       ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:134)
+  test_timer_gettime_disarmed              ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:163)
+  test_timer_getoverrun                    ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:185)
+  test_timer_getoverrun_reset              ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:214)
+  test_timer_delete_stops                  ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:241)
+  test_timer_bad_handle                    ... PASS
+  test_timer_double_delete                 ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:284)
+  test_timer_wait_zero_timeout             ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:299)
+  test_timer_wait_timeout                  ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:321)
+  test_timer_wait_no_wait                  ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:343)
+  test_timer_wait_multi                    ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:368)
+  test_timer_settime_ovalue                ...   [FAIL] timer_create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:391)
+  test_timer_two_threads_wait              ...   [FAIL] sem_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:445)
+  test_timer_handle_exhaustion             ...   [FAIL] should create at least a few timers, got 0 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:5  test_timer_delete_wakes_waiter           ...   [FAIL] sem_create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:506)
+  test_timer_multiple_concurrent           ...   [FAIL] create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:573)
+  test_timer_rearm_periodic                ...   [FAIL] create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:607)
+  test_timer_abstime                       ...   [FAIL] create: expected 0, got -1 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_posix_timer.c:635)
+  Result: 2 passed, 21 failed, 23 total
+
+=== Suite: shm ===
+  test_shm_basic                           ...   [FAIL] open: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:21)
+  test_shm_shared                          ...   [FAIL] open1: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:49)
+  test_shm_unlink                          ...   [FAIL] open: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:75)
+  test_shm_errors                          ... PASS
+  test_shm_various                         ...   [FAIL] open: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:119)
+  test_shm_loop                            ...   [FAIL] open: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:141)
+  test_shm_access_after_unlink             ...   [FAIL] open: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:163)
+  test_shm_multi                           ...   [FAIL] a: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:191)
+  test_shm_reopen_size                     ...   [FAIL] create: returned -1, errno=12 (/home/zhangzheng/projects/mkrtos-lite/mkrtos_user/test/test_shm.c:208)
+  Result: 1 passed, 8 failed, 9 total
+
+========================================
+  Test Summary
+========================================
+  Suites:  17
+  Passed:  315
+  Failed:  55
+  Total:   370
+  Status:  55 FAILED
+========================================

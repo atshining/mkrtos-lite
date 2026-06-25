@@ -531,7 +531,7 @@ static int test_timer_delete_wakes_waiter(void)
  */
 static int test_timer_handle_exhaustion(void)
 {
-#define MAX_TEST 32
+#define MAX_TEST 128
     timer_t tids[MAX_TEST];
     int count = 0;
 

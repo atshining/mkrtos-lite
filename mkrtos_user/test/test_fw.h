@@ -20,14 +20,15 @@
  * ================================================================ */
 
 /**
- * @brief 关闭 fd 3-15，清理测试残留 (容错 EBADF)
+ * @brief 关闭 fd 3 及以上，清理测试残留 (容错 EBADF)
  *
  * fd 0/1/2 是内核预打开的 stdin/stdout/stderr，不关闭。
  * 每个测试用例开头应调用此函数。
+ * 使用足够大的上限 (128) 以适配不同的 CONFIG_VFS_FD_MAX 值。
  */
 static inline void test_cleanup_fds(void)
 {
-    for (int i = 3; i < 16; i++)
+    for (int i = 3; i < 128; i++)
     {
         close(i); /* 忽略返回值，fd 可能未打开 */
     }

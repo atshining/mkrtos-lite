@@ -25,6 +25,13 @@ typedef struct pid_m
     mutex_t lock;                                                  //!< 锁
 } pid_m_t;
 
+/*
+ * Per-task sync handle table size.
+ *
+ * Default 32 (was 16 before POSIX timer and SHM support were added).
+ * Shared by mutex, semaphore, message queue, POSIX timer, and SHM handles.
+ * Increase if a single task needs more concurrent sync objects.
+ */
 #ifndef CONFIG_TASK_SYNC_MAX
 #define CONFIG_TASK_SYNC_MAX 32
 #endif

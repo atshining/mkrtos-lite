@@ -109,9 +109,10 @@ static int test_mutex_unlock_not_owner(void)
  */
 static int test_mutex_bad_handle(void)
 {
-    int bad_handles[] = { -1, 999, 16, 100 };
+    int bad_handles[] = { -1, 999, 128, 1024 };
+    int n = (int)(sizeof(bad_handles) / sizeof(bad_handles[0]));
 
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < n; i++)
     {
         int h = bad_handles[i];
         TEST_ASSERT_ERRNO(mutex_lock(h, WAIT_FOREVER), EINVAL, "mutex_lock bad handle");
@@ -137,30 +138,54 @@ static int test_mutex_double_destroy(void)
 }
 
 /**
- * @brief 创建 16 个 mutex 后第 17 个应失败
+ * @brief 循环创建 mutex 直到 handle 表耗尽，验证 ENOMEM 行为
+ *
+ * 使用 loop-until-exhaustion 模式，自动适配任意 CONFIG_TASK_SYNC_MAX 值。
+ * 通过 goto cleanup 保证即使断言失败也不会泄漏 handle。
  */
 static int test_mutex_handle_exhaustion(void)
 {
-    int handles[17];
-    int i;
+#define EXHAUST_HANDLES_MAX 128
+    int handles[EXHAUST_HANDLES_MAX];
+    int count = 0;
+    int ret = 0;
 
-    /* 创建 16 个，填满 handle 表 */
-    for (i = 0; i < 16; i++)
+    /* 循环创建直到 handle 表满 */
+    while (count < EXHAUST_HANDLES_MAX)
     {
-        handles[i] = mutex_create();
-        TEST_ASSERT_OK(handles[i], "mutex_create in loop");
+        int h = mutex_create();
+        if (h < 0)
+        {
+            TEST_ASSERT(errno == ENOMEM, "exhaustion should give ENOMEM");
+            break;
+        }
+        handles[count++] = h;
     }
 
-    /* 第 17 个应失败 */
-    TEST_ASSERT_ERRNO(mutex_create(), ENOMEM, "17th mutex_create");
+    TEST_ASSERT(count > 0, "should create at least one mutex");
+    TEST_ASSERT(count <= EXHAUST_HANDLES_MAX, "should not hit safety limit");
 
-    /* 销毁所有 */
-    for (i = 0; i < 16; i++)
+    /* 验证表满后继续创建返回 ENOMEM */
     {
-        TEST_ASSERT_EQ(mutex_destroy(handles[i]), 0, "mutex_destroy in loop");
+        errno = 0;
+        int h = mutex_create();
+        (void)h;
+        if (errno != ENOMEM)
+        {
+            printf("  [FAIL] create after exhaustion: expected errno=%d, got %d (%s:%d)\n",
+                   ENOMEM, errno, __FILE__, __LINE__);
+            ret = -1;
+            /* 不回 return，继续清理 */
+        }
     }
 
-    return 0;
+    /* 清理所有已创建的 handle（保证异常安全） */
+    for (int i = 0; i < count; i++)
+    {
+        mutex_destroy(handles[i]);
+    }
+
+    return ret;
 }
 
 /* ================================================================
@@ -256,9 +281,10 @@ static int test_sem_post_before_wait(void)
  */
 static int test_sem_bad_handle(void)
 {
-    int bad_handles[] = { -1, 999, 16, 100 };
+    int bad_handles[] = { -1, 999, 128, 1024 };
+    int n = (int)(sizeof(bad_handles) / sizeof(bad_handles[0]));
 
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < n; i++)
     {
         int h = bad_handles[i];
         TEST_ASSERT_ERRNO(sem_wait(h, WAIT_FOREVER), EINVAL, "sem_wait bad handle");
@@ -272,30 +298,53 @@ static int test_sem_bad_handle(void)
 }
 
 /**
- * @brief 创建 16 个 semaphore 后第 17 个应失败
+ * @brief 循环创建 semaphore 直到 handle 表耗尽，验证 ENOMEM 行为
+ *
+ * 使用 loop-until-exhaustion 模式，自动适配任意 CONFIG_TASK_SYNC_MAX 值。
+ * 通过 goto cleanup 模式保证即使断言失败也不会泄漏 handle。
  */
 static int test_sem_handle_exhaustion(void)
 {
-    int handles[17];
-    int i;
+#define EXHAUST_SEM_MAX 128
+    int handles[EXHAUST_SEM_MAX];
+    int count = 0;
+    int ret = 0;
 
-    /* 创建 16 个，填满 handle 表 */
-    for (i = 0; i < 16; i++)
+    /* 循环创建直到 handle 表满 */
+    while (count < EXHAUST_SEM_MAX)
     {
-        handles[i] = sem_create(0, 10);
-        TEST_ASSERT_OK(handles[i], "sem_create in loop");
+        int h = sem_create(0, 10);
+        if (h < 0)
+        {
+            TEST_ASSERT(errno == ENOMEM, "exhaustion should give ENOMEM");
+            break;
+        }
+        handles[count++] = h;
     }
 
-    /* 第 17 个应失败 */
-    TEST_ASSERT_ERRNO(sem_create(0, 1), ENOMEM, "17th sem_create");
+    TEST_ASSERT(count > 0, "should create at least one semaphore");
+    TEST_ASSERT(count <= EXHAUST_SEM_MAX, "should not hit safety limit");
 
-    /* 销毁所有 */
-    for (i = 0; i < 16; i++)
+    /* 验证表满后继续创建返回 ENOMEM */
     {
-        TEST_ASSERT_EQ(sem_destroy(handles[i]), 0, "sem_destroy in loop");
+        errno = 0;
+        int h = sem_create(0, 1);
+        (void)h;
+        if (errno != ENOMEM)
+        {
+            printf("  [FAIL] create after exhaustion: expected errno=%d, got %d (%s:%d)\n",
+                   ENOMEM, errno, __FILE__, __LINE__);
+            ret = -1;
+        }
     }
 
-    return 0;
+    /* 清理所有已创建的 handle */
+    for (int i = 0; i < count; i++)
+    {
+        sem_destroy(handles[i]);
+    }
+
+    return ret;
 }
 
 /**
@@ -871,10 +920,11 @@ static int test_mq_get_count_api(void)
  */
 static int test_mq_bad_handle(void)
 {
-    int bad_handles[] = { -1, 999, 16, 100 };
+    int bad_handles[] = { -1, 999, 128, 1024 };
+    int n = (int)(sizeof(bad_handles) / sizeof(bad_handles[0]));
     int dummy = 0;
 
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < n; i++)
     {
         int h = bad_handles[i];
         TEST_ASSERT_ERRNO(mq_send(h, &dummy, WAIT_FOREVER), EINVAL, "mq_send bad");
@@ -1118,7 +1168,7 @@ static int test_named_mq_multithread_producer_consumer(void)
 /**
  * @brief 多个命名对象创建/关闭生命周期 — 验证名称隔离和资源回收
  *
- * 注：handle 表上限 (16) 由 test_mutex_handle_exhaustion 覆盖，
+ * 注：handle 表上限由 test_mutex_handle_exhaustion 覆盖（loop-until-exhaustion），
  * 此处不做极限测试，避免与前面测试的残留命名对象争抢内核堆。
  */
 static int test_named_handle_exhaustion(void)

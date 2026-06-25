@@ -95,14 +95,30 @@ config PRIO_MAX
         The maximum priority of the system.
 
 config TASK_SYNC_MAX
-    int "Maximum sync objects per task (mutex + semaphore + timer)"
+    int "Maximum sync objects per task (mutex + semaphore + timer + shm)"
     default 32
+    range 1 256
     help
         Maximum number of sync objects (mutexes, semaphores, message queues,
-        and POSIX timers combined) that a single task can create.
-        Determines the size of the per-task sync handle table.
+        POSIX timers, and shared memory objects combined) that a single task
+        can create simultaneously.  Determines the size of the per-task sync
+        handle table (sync_table + sync_bitmap).
+
+        History: the default was 16 before POSIX timer and SHM support were
+        added.  It was increased to 32 so a single task can hold a reasonable
+        mix of mutexes, semaphores, timers, and shared memory regions without
+        exhausting the handle table.
+
+        Memory cost (32-bit platform):
+          32  handles  → ~160 B   (1 bitmap word + 32 pointers)
+          128 handles  → ~640 B   (4 bitmap words + 128 pointers)
+          256 handles  → ~1.2 KB  (8 bitmap words + 256 pointers)
+
         Reduce to save memory if fewer objects are needed;
-        increase if more are needed.
+        increase if more concurrent objects are required.
+
+        Note: user-mode tests use a loop-until-exhaustion pattern and adapt
+        automatically to any value.
 
 config SHM_POOL_SIZE
     int "Shared memory pool size (bytes, should be power of 2)"
