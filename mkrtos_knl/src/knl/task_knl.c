@@ -71,6 +71,12 @@ static void init(void *arg)
     print_mkrtos_info();
     idel_thread = thread_create_run(1024, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
+
+#if CONFIG_SHM_POOL_SIZE > 0
+    /* 内核任务运行在特权模式，直接标记 shm 池已映射 */
+    knl_task.mem.shm_pool_mapped = TRUE;
+#endif
+
     // run_all_tests();
 #if IS_ENABLED(CONFIG_SHELL)
     /*

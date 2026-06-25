@@ -17,6 +17,7 @@
 #include <vfs.h>
 #include <appfs_vfs.h>
 #include <mpu_mem.h>
+#include <shm.h>
 #include <fcntl.h>
 #include <xprintf.h>
 #include <string.h>
@@ -194,6 +195,50 @@ int app_lunch(const char *name, int argc, char *argv[])
         }
     }
 
+#if CONFIG_SHM_POOL_SIZE > 0
+    /* ================================================================
+     * Step 5.5 -- MPU 保护共享内存池（最佳努力，非致命）
+     * ================================================================ */
+    {
+        void  *pool_addr = shm_pool_get_addr();
+        size_t pool_size = shm_pool_get_size();
+
+        if (pool_addr && pool_size > 0)
+        {
+            region_info_t shm_regions[MPU_COVER_MAX_REGIONS];
+            uint8_t shm_region_count = 0;
+            int free_slots = mpu_count_free_slots(&tk->mem);
+
+            ret = mpu_region_protect(tk,
+                                     (umword_t)pool_addr,
+                                     pool_size,
+                                     REGION_RWX,
+                                     shm_regions,
+                                     &shm_region_count,
+                                     (uint8_t)free_slots);
+            if (ret < 0)
+            {
+                printk("app %s: shm pool MPU protect failed (%d), "
+                       "shm disabled for this task\n", name, ret);
+                tk->mem.shm_pool_mapped = FALSE;
+                tk->mem.shm_pool_region_count = 0;
+            }
+            else
+            {
+                tk->mem.shm_pool_mapped = TRUE;
+                memcpy(tk->mem.shm_pool_regions, shm_regions,
+                       (size_t)shm_region_count * sizeof(region_info_t));
+                tk->mem.shm_pool_region_count = shm_region_count;
+            }
+        }
+        else
+        {
+            tk->mem.shm_pool_mapped = FALSE;
+            tk->mem.shm_pool_region_count = 0;
+        }
+    }
+#endif
+
     /* ================================================================
      * Step 6 -- 准备 argc/argv 到用户栈
      *
@@ -347,6 +392,13 @@ fail_ram:
     /* 释放 text MPU region slots */
     for (i = 0; i < text_count; i++)
         mpu_free_region_slot(&tk->mem, (int)text_regions[i].slot);
+
+    /* 释放 shm 池 MPU region slots */
+#if CONFIG_SHM_POOL_SIZE > 0
+    for (i = 0; i < tk->mem.shm_pool_region_count; i++)
+        mpu_free_region_slot(&tk->mem, (int)tk->mem.shm_pool_regions[i].slot);
+    tk->mem.shm_pool_region_count = 0;
+#endif
 
     /* 释放 RAM (含 MPU region) */
     mpu_mem_free(tk, ram, ram_regions, ram_count);

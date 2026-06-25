@@ -56,3 +56,7 @@
 #define SYSCALL_TIMER_DELETE         45  /** arg0=handle */
 #define SYSCALL_TIMER_GETOVERRUN     46  /** arg0=handle */
 #define SYSCALL_TIMER_WAIT           47  /** arg0=handle, arg1=timeout_lo, arg2=timeout_hi */
+#define SYSCALL_SHM_OPEN             48  /** arg0=name, arg1=size */
+#define SYSCALL_SHM_UNLINK           49  /** arg0=name */
+#define SYSCALL_SHM_GETPTR           50  /** arg0=handle */
+#define SYSCALL_SHM_GETSIZE          51  /** arg0=handle */

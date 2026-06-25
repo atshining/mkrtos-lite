@@ -79,6 +79,7 @@ extern test_suite_t w25qxx_test_suite;
 extern test_suite_t rtc_test_suite;
 #endif
 extern test_suite_t posix_timer_test_suite;
+extern test_suite_t shm_test_suite;
 
 /**
  * @brief 已注册的测试套件列表
@@ -90,6 +91,7 @@ static const test_suite_t *test_suites[] = {
     &mm_chain_test_suite,
     &timer_test_suite,
     &posix_timer_test_suite,
+    &shm_test_suite,
     &wait_test_suite,
     &poll_test_suite,
     &mutex_test_suite,

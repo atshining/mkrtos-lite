@@ -68,6 +68,10 @@
 #define SYS_timer_delete       SYSCALL_TIMER_DELETE
 #define SYS_timer_getoverrun   SYSCALL_TIMER_GETOVERRUN
 #define SYS_timer_wait         SYSCALL_TIMER_WAIT
+#define SYS_shm_open           SYSCALL_SHM_OPEN
+#define SYS_shm_unlink         SYSCALL_SHM_UNLINK
+#define SYS_shm_getptr         SYSCALL_SHM_GETPTR
+#define SYS_shm_getsize        SYSCALL_SHM_GETSIZE
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

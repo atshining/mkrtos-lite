@@ -18,6 +18,7 @@
 #include <cpulock.h>
 #include <time.h>
 #include <posix_timer.h>
+#include <shm.h>
 #if IS_ENABLED(CONFIG_RTC)
 #include <rtc.h>
 #include <arch.h>
@@ -1134,6 +1135,86 @@ static long sys_timer_wait(entry_frame_t *entry)
 }
 
 /* ================================================================
+ * POSIX 共享内存系统调用
+ * ================================================================ */
+
+/**
+ * @brief sys_shm_open — 创建或打开命名共享内存
+ *
+ * arg0: name (用户态字符串指针)
+ * arg1: size (若创建，精确分配指定字节数)
+ * @return >=0 handle，<0 负 errno
+ */
+static long sys_shm_open(entry_frame_t *entry)
+{
+    const char *name = (const char *)(umword_t)SYSCALL_ARG0(entry);
+    size_t size = (size_t)SYSCALL_ARG1(entry);
+
+    if (!name)
+        return -EINVAL;
+
+    return shm_open_by_name(task_get_current(), name, size);
+}
+
+/**
+ * @brief sys_shm_unlink — 移除共享内存的名称绑定
+ *
+ * arg0: name (用户态字符串指针)
+ * @return 0 成功，<0 负 errno
+ */
+static long sys_shm_unlink(entry_frame_t *entry)
+{
+    const char *name = (const char *)(umword_t)SYSCALL_ARG0(entry);
+
+    if (!name)
+        return -EINVAL;
+
+    return shm_unlink(name);
+}
+
+/**
+ * @brief sys_shm_getptr — 获取共享内存的数据指针
+ *
+ * arg0: handle
+ * @return 数据指针（umword_t），0 表示错误
+ */
+static long sys_shm_getptr(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    shm_object_t *shm;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != SHM_KOBJ_TYPE)
+        return -EINVAL;
+
+    shm = container_of(kobj, shm_object_t, kobj);
+    return (long)(umword_t)shm_getptr(shm);
+}
+
+/**
+ * @brief sys_shm_getsize — 获取共享内存的实际大小
+ *
+ * arg0: handle
+ * @return 实际大小（字节），<0 负 errno
+ */
+static long sys_shm_getsize(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    shm_object_t *shm;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != SHM_KOBJ_TYPE)
+        return -EINVAL;
+
+    shm = container_of(kobj, shm_object_t, kobj);
+    return (long)shm_getsize(shm);
+}
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1191,6 +1272,10 @@ syscall_t *syscall_table[] = {
     sys_timer_delete,        // 45 SYSCALL_TIMER_DELETE
     sys_timer_getoverrun,    // 46 SYSCALL_TIMER_GETOVERRUN
     sys_timer_wait,          // 47 SYSCALL_TIMER_WAIT
+    sys_shm_open,            // 48 SYSCALL_SHM_OPEN
+    sys_shm_unlink,          // 49 SYSCALL_SHM_UNLINK
+    sys_shm_getptr,          // 50 SYSCALL_SHM_GETPTR
+    sys_shm_getsize,         // 51 SYSCALL_SHM_GETSIZE
 };
 
 /* ================================================================

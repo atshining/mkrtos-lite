@@ -28,6 +28,7 @@ enum knl_obj_type
     MESSAGE_QUEUE_KOBJ_TYPE,
     WORKQUEUE_KOBJ_TYPE,
     POSIX_TIMER_KOBJ_TYPE,
+    SHM_KOBJ_TYPE,
     KNL_OBJ_TYPE_MAX,
 };
 /**

@@ -51,6 +51,13 @@ typedef struct task_mem
     size_t usp_ram_size;                          //!< 用户态 RAM 大小
     region_info_t usp_ram_regions[CONFIG_REGION_NUM]; //!< RAM 的 MPU region（最多占用全部硬件 slot）
     uint8_t usp_ram_region_count;                 //!< RAM 占用的 region 数量
+
+    /* 共享内存池映射状态 */
+#if CONFIG_SHM_POOL_SIZE > 0
+    bool_t       shm_pool_mapped;                  //!< 此 task 是否已映射 shm 池
+    region_info_t shm_pool_regions[CONFIG_REGION_NUM]; //!< shm 池 MPU region 描述
+    uint8_t      shm_pool_region_count;            //!< shm 池占用的 region 数
+#endif
                                                                                     // mln_rbtree_t alloc_tree;                                         //!< 分配了那些内存
 #if IS_ENABLED(MPU_PAGE_FAULT_SUPPORT)
     region_info_t *mem_pages_pt_regions[MPU_PAGE_FAULT_REGIONS_NUM]; //!< 用多少个regions模拟缺页

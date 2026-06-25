@@ -104,6 +104,18 @@ config TASK_SYNC_MAX
         Reduce to save memory if fewer objects are needed;
         increase if more are needed.
 
+config SHM_POOL_SIZE
+    int "Shared memory pool size (bytes, should be power of 2)"
+    default 8192
+    range 256 65536
+    help
+        Size of the global shared memory pool for POSIX shm_open/shm_unlink.
+        Should be a power of 2 (e.g. 256, 512, 1024, 2048, 4096) for optimal
+        MPU region usage; will be auto-rounded up if not.
+        Individual shm allocations within the pool use a standard allocator
+        and do NOT require power-of-2 alignment.
+        Set to 0 to disable shared memory support entirely.
+
 config TIME_SLICE_TICKS
     int "Time slice duration in ticks"
     default 10
