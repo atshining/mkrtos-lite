@@ -26,7 +26,33 @@ if(${CONFIG_CPU_TYPE} STREQUAL "stm32f205rft6")
         ${CMAKE_SOURCE_DIR}/mkrtos_bsp/STM32/STM32F2xx_StdPeriph_Lib_V1.1.0/Libraries/CMSIS/Include
         ${CMAKE_SOURCE_DIR}/mkrtos_bsp/STM32/STM32F2xx_StdPeriph_Lib_V1.1.0/Libraries/CMSIS/Device/ST/STM32F2xx/Include
     )
+
+    # === 分区表代码生成 ===
+    set(PARTITION_CSV     ${CMAKE_SOURCE_DIR}/mkrtos_configs/${CONFIG_BOARD_NAME}_partitions.csv)
+    set(PARTITION_GEN_INC ${CMAKE_BINARY_DIR}/generated/partition_table.inc)
+    set(PARTITION_GEN_SH  ${CMAKE_BINARY_DIR}/generated/partition_vars.sh)
+    set(PARTITION_GEN_PY  ${CMAKE_SOURCE_DIR}/mkrtos_tool/partition_gen/gen_partition_table.py)
+
+    add_custom_command(
+        OUTPUT ${PARTITION_GEN_INC} ${PARTITION_GEN_SH}
+        COMMAND ${PYTHON_EXECUTABLE} ${PARTITION_GEN_PY}
+            --csv ${PARTITION_CSV}
+            --autoconf ${CMAKE_BINARY_DIR}/autoconf.h
+            --output-inc ${PARTITION_GEN_INC}
+            --output-sh ${PARTITION_GEN_SH}
+        DEPENDS ${PARTITION_CSV} ${PARTITION_GEN_PY} ${CMAKE_BINARY_DIR}/autoconf.h
+        COMMENT "Generating partition table from CSV..."
+    )
+
     add_subdirectory(bsp/${CONFIG_CPU_TYPE})
+
+    # 让 boot_bsp 能找到生成的 partition_table.inc
+    target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
+
+    # 确保分区表在编译 boot_bsp 前已生成
+    add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
+    add_dependencies(boot_bsp gen_partition_table)
+
     set(LINKS_FLAGS " --gc-section ")
 endif()
 

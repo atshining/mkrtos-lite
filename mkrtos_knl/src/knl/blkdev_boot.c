@@ -55,6 +55,7 @@ static void blkdev_boot_init(void)
     /*
      * 步骤 1：将 boot_info 中的设备几何参数同步到已注册的 blkdev。
      * flash 驱动注册时几何参数可能未填，由 boot_info 统一指定。
+     * 当 block_count == 0 (DRIVER 标记) 时跳过覆盖，保留驱动自检值。
      */
     for (int d = 0; d < pt->dev_num; d++)
     {
@@ -62,7 +63,9 @@ static void blkdev_boot_init(void)
         if (!dev) continue;
 
         dev->block_size  = pt->devs[d].block_size;
-        dev->block_count = pt->devs[d].block_count;
+        /* DRIVER: 驱动自行检测容量，不覆盖 */
+        if (pt->devs[d].block_count != 0)
+            dev->block_count = pt->devs[d].block_count;
         dev->read_size   = pt->devs[d].read_size;
         dev->write_size  = pt->devs[d].write_size;
 
@@ -130,10 +133,27 @@ static void blkdev_boot_init(void)
             continue;
         }
 
+        /* FILL: block_count==0 时使用父设备剩余空间 */
+        uint32_t part_count = entry->block_count;
+        if (part_count == 0)
+        {
+            if (parent->block_count > entry->start_block)
+                part_count = parent->block_count - entry->start_block;
+            else
+            {
+                printk("blkdev: partition '%s' has no space left on '%s'\n",
+                       part_name, pt->devs[entry->dev_idx].name);
+                kmem_free(part_name);
+                kmem_free(part);
+                blkdev_put(parent);
+                continue;
+            }
+        }
+
         /* 创建分区 */
         int ret = blkdev_partition_create(parent, part_name,
                                            entry->start_block,
-                                           entry->block_count, part);
+                                           part_count, part);
         blkdev_put(parent);
 
         if (ret < 0)
@@ -146,7 +166,7 @@ static void blkdev_boot_init(void)
         }
 
         printk("blkdev: partition '%s' created (start=%d count=%d)\n",
-               part_name, entry->start_block, entry->block_count);
+               part_name, entry->start_block, part_count);
     }
 }
 

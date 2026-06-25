@@ -51,16 +51,16 @@ static void vfs_system_init(void)
      */
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS) && IS_ENABLED(CONFIG_DRV_W25QXX)
     {
-        int ret = vfs_mount_ext("/", "littlefs", "flash-spi1", 0);
+        int ret = vfs_mount_ext("/", "littlefs", "flash-spi1_w25q_fs", 0);
         if (ret < 0)
         {
-            printk("fs_init: mount / on flash-spi1 failed (%d), "
+            printk("fs_init: mount / on flash-spi1_w25q_fs failed (%d), "
                    "fallback to ramfs\n", ret);
             vfs_mount_ext("/", "ramfs", NULL, 0);
         }
         else
         {
-            printk("fs_init: / mounted on flash-spi1 (littlefs)\n");
+            printk("fs_init: / mounted on flash-spi1_w25q_fs (littlefs)\n");
         }
     }
 #else

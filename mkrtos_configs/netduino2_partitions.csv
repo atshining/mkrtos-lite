@@ -1,0 +1,25 @@
+#
+# mkrtos Partition Table Configuration
+# Board: netduino2 (STM32F205RFT6)
+#
+# Syntax:
+#   ${CONFIG_XXX}      - Kconfig macro reference (resolved from build/autoconf.h)
+#   expr1/expr2        - arithmetic: + - * / ( ) supported
+#   auto               - auto-computed from previous row (start_block only)
+#   FILL               - fill remaining device space (block_count only)
+#   DRIVER             - use driver-detected geometry (device block_count only)
+#   0x...              - hex literal
+#
+#===DEVICES===
+# name, block_size, block_count, read_size, write_size, dev_idx
+flash0, 4096, ${CONFIG_SYS_TEXT_SIZE}/4096, 1, 4, 0
+flash-spi1, 4096, DRIVER, 1, 256, 1
+
+#===PARTITIONS===
+# name, dev, start_block, block_count
+boot, flash0, 0, ${CONFIG_BOOTSTRAP_TEXT_SIZE}/4096
+kernel, flash0, auto, ${CONFIG_KNL_TEXT_SIZE}/4096
+appfs, flash0, auto, ${CONFIG_APPFS_TEXT_SIZE}/4096
+littlefs, flash0, auto, FILL
+res, flash-spi1, 0, 3072
+w25q_fs, flash-spi1, auto, FILL

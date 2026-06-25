@@ -19,47 +19,23 @@ BIN_DIR="$SCRIPT_DIR/bin"
 OUT_DIR="$SCRIPT_DIR/out"
 APP_DIR="$SCRIPT_DIR/app"
 
-# 从 build/autoconf.h 读取配置
-AUTOCONF_H="$PROJECT_DIR/build/autoconf.h"
+# 从生成的 partition_vars.sh 读取分区配置
+PARTITION_VARS="$PROJECT_DIR/build/generated/partition_vars.sh"
 
-if [ ! -f "$AUTOCONF_H" ]; then
-    echo "Error: $AUTOCONF_H not found!"
-    echo "Please run cmake configure and ninja build first."
+if [ ! -f "$PARTITION_VARS" ]; then
+    echo "Error: $PARTITION_VARS not found!"
+    echo "Please run cmake configure first."
     exit 1
 fi
 
-# 读取 CONFIG_BOOTSTRAP_TEXT_SIZE (十六进制格式如 0x2000)
-BOOTSTRAP_TEXT_SIZE_HEX=$(grep -E "^#define CONFIG_BOOTSTRAP_TEXT_SIZE " "$AUTOCONF_H" | awk '{print $3}')
-if [ -z "$BOOTSTRAP_TEXT_SIZE_HEX" ]; then
-    echo "Error: Cannot read CONFIG_BOOTSTRAP_TEXT_SIZE from $AUTOCONF_H"
-    exit 1
-fi
+source "$PARTITION_VARS"
 
-# 读取 CONFIG_KNL_TEXT_SIZE
-KNL_TEXT_SIZE_HEX=$(grep -E "^#define CONFIG_KNL_TEXT_SIZE " "$AUTOCONF_H" | awk '{print $3}')
-if [ -z "$KNL_TEXT_SIZE_HEX" ]; then
-    echo "Error: Cannot read CONFIG_KNL_TEXT_SIZE from $AUTOCONF_H"
-    exit 1
-fi
+echo "CONFIG_BOOTSTRAP_TEXT_SIZE = $BOOTSTRAP_TEXT_SIZE bytes"
+echo "CONFIG_KNL_TEXT_SIZE      = $KNL_TEXT_SIZE bytes"
+echo "CONFIG_APPFS_TEXT_SIZE    = $APPFS_TEXT_SIZE bytes"
 
-# 读取 CONFIG_APPFS_TEXT_SIZE
-APPFS_TEXT_SIZE_HEX=$(grep -E "^#define CONFIG_APPFS_TEXT_SIZE " "$AUTOCONF_H" | awk '{print $3}')
-if [ -z "$APPFS_TEXT_SIZE_HEX" ]; then
-    echo "Error: Cannot read CONFIG_APPFS_TEXT_SIZE from $AUTOCONF_H"
-    exit 1
-fi
-
-# 转换为十进制
-BOOTSTRAP_TEXT_SIZE=$((BOOTSTRAP_TEXT_SIZE_HEX))
-KNL_TEXT_SIZE=$((KNL_TEXT_SIZE_HEX))
-APPFS_TEXT_SIZE=$((APPFS_TEXT_SIZE_HEX))
-
-echo "CONFIG_BOOTSTRAP_TEXT_SIZE = $BOOTSTRAP_TEXT_SIZE_HEX ($BOOTSTRAP_TEXT_SIZE bytes)"
-echo "CONFIG_KNL_TEXT_SIZE      = $KNL_TEXT_SIZE_HEX ($KNL_TEXT_SIZE bytes)"
-echo "CONFIG_APPFS_TEXT_SIZE    = $APPFS_TEXT_SIZE_HEX ($APPFS_TEXT_SIZE bytes)"
-
-# Flash 逻辑块大小 (16KB)
-BLOCK_SIZE=4096
+# Flash 逻辑块大小
+BLOCK_SIZE=${BLOCK_SIZE:-4096}
 APPFS_BLOCKS=$((APPFS_TEXT_SIZE / BLOCK_SIZE))
 
 # 输入文件

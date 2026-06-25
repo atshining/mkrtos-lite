@@ -1,4 +1,5 @@
 build/*
+build/generated/*
 .config
 .config.old
 .cache
