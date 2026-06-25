@@ -41,15 +41,13 @@
  * ================================================================ */
 
 #define FLASH_BASE          ((uint32_t)0x08000000)
-#define FLASH_SIZE          (768 * 1024)   /* STM32F205RFT6: 768KB */
+#define FLASH_SIZE          CONFIG_SYS_TEXT_SIZE  /* from Kconfig, default 1MB */
 
 /*
  * 物理扇区（QEMU 模拟）：统一 4KB
  * block_size = 4KB，与物理扇区 1:1 映射，无需多扇区擦除
  */
 #define FLASH_BLOCK_SIZE             (4 * 1024)
-
-#define FLASH_SECTOR_NUM             (FLASH_SIZE / FLASH_BLOCK_SIZE)  /* 192 */
 
 /*
  * 可用区域起始地址。
@@ -59,33 +57,10 @@
 #define CONFIG_FLASH_START_BLOCK 0
 #endif
 
-/* ================================================================
- * 扇区描述表（192 个 4KB 扇区）
- *
- * HAL 扇区编号编码: index << 3（SNB 字段位于 FLASH_CR[6:3] 和 [14:11]）
- * ================================================================ */
-
-typedef struct flash_sector_info {
-    uint32_t base_addr;      /* 起始地址 */
-    uint32_t size;           /* 扇区大小（字节） */
-    uint16_t hal_sector;     /* STM32 HAL 扇区编号 (index << 3) */
-} flash_sector_info_t;
-
 /*
- * 生成 192 个 4KB 扇区描述符。不使用 const 表手动罗列，
- * 改为运行时初始化（flash_init_sector_table）以节省 .rodata。
+ * 扇区描述: QEMU 使用统一 4KB 扇区, 地址线性计算,
+ * 无需 sector_table。FLASH_EraseSectorExt 直接使用扇区索引。
  */
-static flash_sector_info_t sector_table[FLASH_SECTOR_NUM];
-
-static void flash_init_sector_table(void)
-{
-    for (int i = 0; i < FLASH_SECTOR_NUM; i++)
-    {
-        sector_table[i].base_addr  = FLASH_BASE + i * FLASH_BLOCK_SIZE;
-        sector_table[i].size       = FLASH_BLOCK_SIZE;
-        sector_table[i].hal_sector = (uint16_t)(i << 3);
-    }
-}
 
 /* ================================================================
  * Flash 驱动私有数据
@@ -345,9 +320,6 @@ static blkdev_t flash_dev = {
 
 static void flash_init(void)
 {
-    /* 初始化 192 个 4KB 扇区描述表 */
-    flash_init_sector_table();
-
     /* 初始化私有数据 */
     flash_priv.base_addr   = FLASH_BASE;
     flash_priv.start_block = CONFIG_FLASH_START_BLOCK;

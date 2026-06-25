@@ -13,7 +13,10 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
 include_directories(${CMAKE_SOURCE_DIR}/)
 include_directories(${CMAKE_SOURCE_DIR}/mkrtos_boot/inc)
 
-file(GLOB deps *.c lib/*.c)
+# bootstrap (boot_a/boot_b) 源文件 — 排除 boot_sel.c
+# flash_write & spi_read_min 已移至 bsp/stm32f205rft6/
+file(GLOB deps *.c lib/*.c src/*.c)
+list(REMOVE_ITEM deps ${CMAKE_CURRENT_SOURCE_DIR}/src/boot_sel.c)
 
 if(${CONFIG_CPU_TYPE} STREQUAL "stm32f205rft6")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DUSE_STDPERIPH_DRIVER")
@@ -56,6 +59,45 @@ if(${CONFIG_CPU_TYPE} STREQUAL "stm32f205rft6")
     set(LINKS_FLAGS " --gc-section ")
 endif()
 
+# ================================================================
+# boot_sel (选择器) — CONFIG_BOOTSEL_TEXT_SIZE @ 0x08000000, 永不升级
+# ================================================================
+# 类似 boot_link_file_dump, 从 link_sel.lds.S 模板生成 link_sel.lds
+add_custom_target(
+    boot_sel_link_file_dump ALL
+    COMMAND
+    ${CMAKE_C_COMPILER}
+    -include ${CMAKE_SOURCE_DIR}/build/autoconf.h
+    -E -P -<${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds.S>
+    ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds
+    DEPENDS ${CMAKE_BINARY_DIR}/autoconf.h
+)
+
+add_executable(boot_sel.elf
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/boot_sel.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/bsp/${CONFIG_CPU_TYPE}/startup_sel.S
+)
+set_target_properties(boot_sel.elf PROPERTIES
+    LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds ${LINKS_FLAGS}"
+)
+add_dependencies(boot_sel.elf boot_sel_link_file_dump)
+target_link_libraries(
+    boot_sel.elf
+    ${GCC_LIB_PATH}/libgcc.a
+)
+
+add_custom_target(
+    boot_sel_dump ALL
+    COMMAND ${CMAKE_OBJCOPY} -O binary -S boot_sel.elf boot_sel.bin
+    COMMAND ${CMAKE_SIZE} boot_sel.elf
+    COMMAND ${CMAKE_COMMAND} -E copy boot_sel.bin ${CMAKE_SOURCE_DIR}/build/output/boot_sel
+    COMMAND ${CMAKE_COMMAND} -E copy boot_sel.elf ${CMAKE_SOURCE_DIR}/build/output/boot_sel.elf
+)
+add_dependencies(boot_sel_dump boot_sel.elf)
+
+# ================================================================
+# bootstrap (boot_a/boot_b) — 12KB
+# ================================================================
 add_executable(bootstrap.elf ${deps})
 
 set_target_properties(bootstrap.elf PROPERTIES LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link.lds ${LINKS_FLAGS} ")
@@ -100,8 +142,11 @@ add_dependencies(bootstrap.elf boot_link_file_dump)
 
 # install: 将 elf 和 bin 安装到 mkrtos_img/bin 目录
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/bootstrap.bin PROPERTIES GENERATED TRUE)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/boot_sel.bin PROPERTIES GENERATED TRUE)
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/bootstrap.bin
     ${CMAKE_CURRENT_BINARY_DIR}/bootstrap.elf
+    ${CMAKE_CURRENT_BINARY_DIR}/boot_sel.bin
+    ${CMAKE_CURRENT_BINARY_DIR}/boot_sel.elf
   DESTINATION ${CMAKE_SOURCE_DIR}/mkrtos_img/bin
 )

@@ -1,7 +1,7 @@
 ENTRY(Reset_Handler)
 
 /* Highest address of the user mode stack */
-_estack = CONFIG_SYS_DATA_ADDR + CONFIG_SYS_DATA_SIZE;    /* end of RAM */
+_estack = CONFIG_SYS_DATA_ADDR + 0x1000;    /* end of RAM */
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0;      /* required amount of heap  */
 _Min_Stack_Size = 0x400; /* required amount of stack */
@@ -9,8 +9,8 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Specify the memory areas */
 MEMORY
 {
-RAM (xrw)      : ORIGIN = CONFIG_SYS_DATA_ADDR + CONFIG_SYS_DATA_SIZE - 0x4000, LENGTH = 0x4000 - 0x300
-FLASH (rx)      : ORIGIN = CONFIG_SYS_TEXT_ADDR, LENGTH = CONFIG_BOOTSTRAP_TEXT_SIZE
+RAM (xrw)      : ORIGIN = CONFIG_SYS_DATA_ADDR, LENGTH = CONFIG_SYS_DATA_SIZE - 0x1000
+FLASH (rx)      : ORIGIN = CONFIG_SYS_TEXT_ADDR + CONFIG_BOOTSEL_TEXT_SIZE, LENGTH = CONFIG_BOOTSTRAP_TEXT_SIZE
 }
 
 /* Define output sections */

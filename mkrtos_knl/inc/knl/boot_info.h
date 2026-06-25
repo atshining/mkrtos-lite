@@ -5,8 +5,8 @@
 #define FLASH_NODES_NUM 4
 
 /* 分区表最大条目数 */
-#define FLASH_PART_MAX 8
-#define FLASH_DEV_MAX 2
+#define FLASH_PART_MAX 16
+#define FLASH_DEV_MAX 4
 
 typedef struct mem_node
 {

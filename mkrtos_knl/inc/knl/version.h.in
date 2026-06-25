@@ -1,0 +1,25 @@
+/**
+ * @file version.h
+ * @brief 自动生成的版本号 (由 CMake configure_file 从 version.h.in 生成)
+ *
+ * 勿手动修改此文件。
+ */
+#pragma once
+
+/** 版本号字符串 (git describe) */
+#define MKRTOS_VERSION_STR     "@GIT_DESCRIBE@"
+
+/** 构建日期 */
+#define MKRTOS_BUILD_DATE      "@BUILD_DATE@"
+
+/** 版本号主版本 */
+#define MKRTOS_VERSION_MAJOR   @VERSION_MAJOR@
+
+/** 版本号次版本 */
+#define MKRTOS_VERSION_MINOR   @VERSION_MINOR@
+
+/** 版本号修订版本 */
+#define MKRTOS_VERSION_PATCH   @VERSION_PATCH@
+
+/** 版本号数值 (MAJOR<<16 | MINOR<<8 | PATCH) */
+#define MKRTOS_VERSION_NUM     @VERSION_NUM@

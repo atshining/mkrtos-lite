@@ -317,8 +317,8 @@ def validate(devices, partitions):
     if len(devices) > 2:
         errors.append(f"too many devices ({len(devices)} > FLASH_DEV_MAX=2)")
 
-    if len(partitions) > 8:
-        errors.append(f"too many partitions ({len(partitions)} > FLASH_PART_MAX=8)")
+    if len(partitions) > 16:
+        errors.append(f"too many partitions ({len(partitions)} > FLASH_PART_MAX=16)")
 
     for p in partitions:
         if p.dev_name not in dev_names:

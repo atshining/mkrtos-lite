@@ -10,6 +10,8 @@ config SYS_TEXT_ADDR
 config SYS_TEXT_SIZE
     hex "Size of the kernel text segment."
     default 0x100000
+    help
+        Total internal Flash size. Netduino2 QEMU: 1MB (0x100000).
 
 config SYS_DATA_ADDR
     hex "knl data addr."
@@ -19,13 +21,31 @@ config SYS_DATA_SIZE
     hex "knl data size."
     default 0x2000000
 
+config BOOTSEL_TEXT_SIZE
+    hex "boot_sel text size."
+    default 0x1000
+    help
+        Size of the boot_sel (selector) partition. boot_sel is at 0x08000000
+        and is never upgraded after factory programming. Default 4KB.
+
 config BOOTSTRAP_TEXT_SIZE
-    hex "bootstrap text size."
-    default 0x2000
+    hex "bootstrap text size (single boot slot)."
+    default 0x3000
+    help
+        Size of a single boot slot (boot_a or boot_b). The bootloader
+        A/B alternation system uses two slots of this size. Default 12KB.
 
 config KNL_TEXT_SIZE
     hex "knl text size."
-    default 0x10000
+    default 0x96000
+
+config FLASH_SECTOR_SIZE
+    hex "Flash sector (erase block) size"
+    default 0x1000
+    help
+        Internal Flash erase sector size. QEMU emulation uses uniform
+        4KB (0x1000) sectors. Real STM32F205 uses mixed 16/64/128KB
+        sectors; set to 0x4000 for maximum compatibility.
 
 config APPFS_TEXT_SIZE
     hex "AppFS partition size in Flash"
@@ -778,6 +798,40 @@ menu "Input config"
 
             When disabled, polling mode is used (50ms interval),
             which works on both QEMU and real hardware.
+endmenu
+
+menu "Upgrade config"
+config UPGRADE
+    bool "Enable firmware upgrade (OTA) support"
+    default n
+    help
+        Enable firmware upgrade system supporting bootloader (A/B
+        alternating), kernel (cold upgrade with auto-backup), and
+        app upgrades via Ymodem serial transfer.
+
+        Requires VFS, BLKDEV, and YMODEM. Enables the 'upgrade'
+        shell command and cfg partition management.
+
+config UPGRADE_BOOT_MAX_RETRIES
+    int "Maximum boot retries before rollback"
+    depends on UPGRADE
+    default 3
+    range 1 10
+    help
+        Number of consecutive boot failures before bootloader
+        automatically rolls back to the previous kernel using
+        kernel_bak (or kernel_golden if kernel_bak is also
+        corrupted).
+
+config UPGRADE_ALLOW_DOWNGRADE
+    bool "Allow firmware version downgrade"
+    depends on UPGRADE
+    default n
+    help
+        When enabled, the bootloader will allow booting a kernel
+        with a lower version number than the current one.
+        When disabled, version downgrades are rejected unless
+        explicitly forced via the 'upgrade kernel --force' command.
 endmenu
 
 endmenu

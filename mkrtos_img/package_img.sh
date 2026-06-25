@@ -39,6 +39,7 @@ BLOCK_SIZE=${BLOCK_SIZE:-4096}
 APPFS_BLOCKS=$((APPFS_TEXT_SIZE / BLOCK_SIZE))
 
 # 输入文件
+BOOT_SEL_BIN="$BIN_DIR/boot_sel.bin"
 BOOT_BIN="$BIN_DIR/bootstrap.bin"
 KNL_BIN="$BIN_DIR/mkrtos.bin"
 
@@ -115,25 +116,49 @@ fi
 echo ""
 echo "--- Step 2: Assembling kernel.img ---"
 
-# 计算偏移和总大小
-KNL_OFFSET=$BOOTSTRAP_TEXT_SIZE
-APPFS_OFFSET=$((BOOTSTRAP_TEXT_SIZE + KNL_TEXT_SIZE))
-TOTAL_SIZE=$((BOOTSTRAP_TEXT_SIZE + KNL_TEXT_SIZE + APPFS_TEXT_SIZE))
+# 从分区表计算偏移和总大小
+# 新布局: boot_sel(4KB) + boot_a(12KB) + boot_b(12KB) + cfg_a(4KB) + cfg_b(4KB) + kernel + appfs
+BOOT_SEL_SIZE=$((BOOT_SEL_BLOCK_COUNT * BLOCK_SIZE))
+BOOT_A_SIZE=$((BOOT_A_BLOCK_COUNT * BLOCK_SIZE))
+BOOT_B_SIZE=$((BOOT_B_BLOCK_COUNT * BLOCK_SIZE))
+CFG_A_SIZE=$((CFG_A_BLOCK_COUNT * BLOCK_SIZE))
+CFG_B_SIZE=$((CFG_B_BLOCK_COUNT * BLOCK_SIZE))
 
-echo "  kernel offset:    $KNL_OFFSET (0x$(printf '%X' $KNL_OFFSET))"
-echo "  appfs offset:     $APPFS_OFFSET (0x$(printf '%X' $APPFS_OFFSET))"
-echo "  total image size: $TOTAL_SIZE bytes (0x$(printf '%X' $TOTAL_SIZE))"
+KNL_OFFSET=${KERNEL_BYTE_OFFSET}
+APPFS_OFFSET=$((APPFS_START_BLOCK * BLOCK_SIZE))
+TOTAL_SIZE=$((APPFS_OFFSET + APPFS_TEXT_SIZE))
+
+echo "  boot_sel offset:   0 (0x0)"
+echo "  boot_a offset:     $BOOT_A_START_BLOCK * BLOCK_SIZE (0x$(printf '%X' $((BOOT_A_START_BLOCK * BLOCK_SIZE))))"
+echo "  kernel offset:     $KNL_OFFSET (0x$(printf '%X' $KNL_OFFSET))"
+echo "  appfs offset:      $APPFS_OFFSET (0x$(printf '%X' $APPFS_OFFSET))"
+echo "  total image size:  $TOTAL_SIZE bytes (0x$(printf '%X' $TOTAL_SIZE))"
+
+# 检查 boot_sel.bin
+if [ ! -f "$BOOT_SEL_BIN" ]; then
+    echo "Error: $BOOT_SEL_BIN not found!"
+    exit 1
+fi
 
 # 创建全零填充的空白镜像
 dd if=/dev/zero of="$OUTPUT_BIN" bs=1 count="$TOTAL_SIZE" 2>/dev/null
 
-# 写入 boot.bin 到偏移 0
-dd if="$BOOT_BIN" of="$OUTPUT_BIN" bs=1 seek=0 conv=notrunc 2>/dev/null
+# 写入 boot_sel.bin 到偏移 0 (0x08000000, 4KB)
+dd if="$BOOT_SEL_BIN" of="$OUTPUT_BIN" bs=1 seek=0 conv=notrunc 2>/dev/null
 
-# 写入 knl.bin 到偏移 BOOTSTRAP_TEXT_SIZE
+# 写入 bootstrap.bin 到 boot_a 偏移 (0x08001000, 12KB)
+BOOT_A_OFFSET=$((BOOT_A_START_BLOCK * BLOCK_SIZE))
+dd if="$BOOT_BIN" of="$OUTPUT_BIN" bs=1 seek="$BOOT_A_OFFSET" conv=notrunc 2>/dev/null
+
+# 写入 bootstrap.bin 到 boot_b 偏移 (0x08004000, 12KB) — 相同代码，不同链接地址
+# 注意: boot_a 和 boot_b 共享同一链接地址 (0x08001000), 实际生产需要分别链接
+BOOT_B_OFFSET=$((BOOT_B_START_BLOCK * BLOCK_SIZE))
+dd if="$BOOT_BIN" of="$OUTPUT_BIN" bs=1 seek="$BOOT_B_OFFSET" conv=notrunc 2>/dev/null
+
+# 写入 knl.bin 到内核偏移
 dd if="$KNL_BIN" of="$OUTPUT_BIN" bs=1 seek="$KNL_OFFSET" conv=notrunc 2>/dev/null
 
-# 写入 appfs.img 到偏移 BOOTSTRAP_TEXT_SIZE + KNL_TEXT_SIZE
+# 写入 appfs.img
 dd if="$APPFS_IMG" of="$OUTPUT_BIN" bs=1 seek="$APPFS_OFFSET" conv=notrunc 2>/dev/null
 
 echo "============================================"
@@ -141,7 +166,9 @@ echo "Done! Image created: $OUTPUT_BIN"
 echo "  $(stat -c%s "$OUTPUT_BIN") bytes"
 echo ""
 echo "  Layout:"
-echo "    [0x00000 - 0x$(printf '%05X' $((BOOTSTRAP_TEXT_SIZE - 1)))] bootstrap.bin"
-echo "    [0x$(printf '%05X' $KNL_OFFSET) - 0x$(printf '%05X' $((APPFS_OFFSET - 1)))] mkrtos.bin (+ padding)"
+echo "    [0x00000 - 0x$(printf '%05X' $((BOOT_SEL_SIZE - 1)))] boot_sel.bin"
+echo "    [0x$(printf '%05X' $BOOT_A_OFFSET) - 0x$(printf '%05X' $((BOOT_B_OFFSET - 1)))] bootstrap.bin (boot_a)"
+echo "    [0x$(printf '%05X' $BOOT_B_OFFSET) - 0x$(printf '%05X' $((BOOT_B_OFFSET + BOOT_B_SIZE - 1)))] bootstrap.bin (boot_b)"
+echo "    [0x$(printf '%05X' $KNL_OFFSET) - 0x$(printf '%05X' $((APPFS_OFFSET - 1)))] mkrtos.bin"
 echo "    [0x$(printf '%05X' $APPFS_OFFSET) - 0x$(printf '%05X' $((TOTAL_SIZE - 1)))] appfs.img"
 echo "============================================"

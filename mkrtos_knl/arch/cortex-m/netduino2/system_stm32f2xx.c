@@ -143,8 +143,10 @@
 /*!< Uncomment the following line if you need to relocate your vector Table in
      Internal SRAM. */
 /* #define VECT_TAB_SRAM */
-#define VECT_TAB_OFFSET (CONFIG_BOOTSTRAP_TEXT_SIZE) /*!< Vector Table base offset field. \
-                                  This value must be a multiple of 0x200. */
+/* 向量表偏移 = boot_sel + boot_a + boot_b + cfg_a + cfg_b */
+/* boot_sel + boot_a + boot_b + cfg_a + cfg_b = 0x9000 */
+#define VECT_TAB_OFFSET ( CONFIG_BOOTSEL_TEXT_SIZE + CONFIG_BOOTSTRAP_TEXT_SIZE * 2 + 0x2000) \
+                                  /*!< Vector Table base offset field. */
 
 /* PLL_VCO = (HSE_VALUE or HSI_VALUE / PLL_M) * PLL_N */
 #define PLL_M 25

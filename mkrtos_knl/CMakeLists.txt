@@ -10,6 +10,51 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
 
 message(编译参数：${CMAKE_C_FLAGS})
 
+# ================================================================
+# 版本号自动注入 (git describe → version.h)
+# ================================================================
+# 尝试从 git tag 提取版本号
+execute_process(
+    COMMAND git describe --tags --always --dirty --abbrev=7
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+    OUTPUT_VARIABLE GIT_DESCRIBE
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NOT GIT_DESCRIBE)
+    # 如果不在 git 仓库, 尝试读取 VERSION 文件
+    if(EXISTS ${PROJECT_SOURCE_DIR}/VERSION)
+        file(READ ${PROJECT_SOURCE_DIR}/VERSION GIT_DESCRIBE)
+        string(STRIP ${GIT_DESCRIBE} GIT_DESCRIBE)
+    else()
+        set(GIT_DESCRIBE "v0.0.0-unknown")
+    endif()
+endif()
+
+# 解析版本号
+string(REGEX MATCH "^v?([0-9]+)\\.([0-9]+)\\.([0-9]+)" _ver_match "${GIT_DESCRIBE}")
+if(_ver_match)
+    set(VERSION_MAJOR ${CMAKE_MATCH_1})
+    set(VERSION_MINOR ${CMAKE_MATCH_2})
+    set(VERSION_PATCH ${CMAKE_MATCH_3})
+else()
+    set(VERSION_MAJOR 0)
+    set(VERSION_MINOR 0)
+    set(VERSION_PATCH 0)
+endif()
+math(EXPR VERSION_NUM "(${VERSION_MAJOR} << 16) | (${VERSION_MINOR} << 8) | ${VERSION_PATCH}")
+
+# 构建日期
+string(TIMESTAMP BUILD_DATE "%Y-%m-%d %H:%M:%S" UTC)
+
+# 生成 version.h
+configure_file(
+    ${PROJECT_SOURCE_DIR}/mkrtos_knl/inc/knl/version.h.in
+    ${CMAKE_BINARY_DIR}/include/knl/version.h
+    @ONLY
+)
+message(STATUS "MKRTOS version: ${GIT_DESCRIBE} (0x${VERSION_NUM})")
+
 # cortex-m 系列处理器采用相同的内核arch
 if(${CONFIG_ARCH} MATCHES "cortex-m")
     set(CONFIG_ARCH_STRIP "cortex-m")
@@ -23,7 +68,7 @@ include_directories(
     ${CMAKE_CURRENT_LIST_DIR}/arch/inc
     ${CMAKE_CURRENT_LIST_DIR}/test
     ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/inc
-
+    ${CMAKE_BINARY_DIR}/include   # 生成的头文件 (version.h 等)
 )
 add_subdirectory(arch)
 add_subdirectory(src/knl)

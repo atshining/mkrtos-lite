@@ -7,6 +7,7 @@ file(GLOB deps
 add_library(test_knl STATIC ${deps})
 target_include_directories(test_knl PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}/
+    ${CMAKE_SOURCE_DIR}/mkrtos_boot/inc   # upgrade_flags.h
     ${CMAKE_SOURCE_DIR}/mkrtos_knl/inc/knl/
     ${CMAKE_SOURCE_DIR}/mkrtos_knl/inc/lib/
     ${CMAKE_SOURCE_DIR}/mkrtos_knl/inc/fs/
