@@ -1,0 +1,805 @@
+/**
+ * @file klog.c
+ * @brief 内核日志子系统核心实现
+ *
+ * 架构:
+ *   printk / syscall → klog_write → ring buffer (spinlock)
+ *                                  → workqueue → vfs_write → /klog/klog.N
+ *
+ * 功能:
+ *  - 环形缓冲区（spinlock 保护，ISR 安全）
+ *  - 异步文件刷盘（workqueue，批量写入 SPI Flash）
+ *  - 文件循环滚动（按大小切分，保持 N 个文件）
+ *  - 级别过滤
+ */
+
+#include <util.h>
+#if IS_ENABLED(CONFIG_KLOG)
+
+#include <klog.h>
+#include <vfs.h>
+#include <fcntl.h>
+#include <kmem.h>
+#include <string.h>
+#include <stdarg.h>
+#include <xprintf.h>
+#include <workqueue.h>
+#include <wait.h>
+#include <auto_call.h>
+#include <time.h>
+#include <asm/irq.h>
+
+/* ================================================================
+ * 环形缓冲区
+ * ================================================================ */
+
+typedef struct {
+    uint8_t  *buf;               /* 缓冲区内存 */
+    size_t    size;              /* 总大小 (CONFIG_KLOG_BUFFER_SIZE) */
+    size_t    head;              /* 写指针 */
+    size_t    tail;              /* 读指针 */
+    size_t    dropped;           /* 丢行计数 */
+    size_t    written;           /* 累计写入行数 */
+    spinlock_t lock;             /* 并发保护 (ISR 安全) */
+} klog_ring_t;
+
+static klog_ring_t klog_ring;
+
+#define RING_USED(r)   (((r)->head >= (r)->tail) ? ((r)->head - (r)->tail) : ((r)->size - (r)->tail + (r)->head))
+#define RING_FREE(r)   ((r)->size - 1 - RING_USED(r))
+#define RING_EMPTY(r)  ((r)->head == (r)->tail)
+
+/* ================================================================
+ * 日志文件管理
+ * ================================================================ */
+
+typedef struct {
+    int      fd;                 /* 当前文件 fd，-1 表示未打开 */
+    size_t   current_size;       /* 当前文件已写字节数 */
+    int      file_index;         /* 当前文件序号 */
+    char     path[32];           /* 当前文件完整路径 */
+} klog_file_t;
+
+static klog_file_t klog_file;
+
+/* ================================================================
+ * 全局状态
+ * ================================================================ */
+
+static int g_log_level      = CONFIG_KLOG_DEFAULT_LEVEL;
+static bool_t g_ring_ready  = FALSE;   /* 环形缓冲区就绪（可在文件系统前写入） */
+static bool_t g_initialized = FALSE;   /* 文件系统和 workqueue 就绪（允许刷盘） */
+static int  g_wrap_count    = 0;       /* 写满文件的次数（用于判断是否已循环） */
+static wait_queue_t klog_write_wq;     /* klog_write 等待 flush 释放 ring 空间的等待队列 */
+
+/* ================================================================
+ * Workqueue — 定期异步刷盘
+ *
+ * 使用单个 work item 定期将环形缓冲区中的日志写入文件。
+ * workqueue 已支持回调内自调度（schedule_delayed_work 在
+ * RUNNING 状态下允许同一 work 重新提交自身），无需乒乓双缓冲。
+ * ================================================================ */
+
+static workqueue_t  klog_wq;
+static work_item_t  klog_flush_work;
+static work_item_t  klog_init_retry_work;
+
+#define KLOG_WORKER_STACK_SIZE  4096  /* 需容纳 littlefs→SPI Flash 调用链 */
+#define KLOG_WORKER_PRIO        0     /* 最低优先级，仅高于 idle */
+
+/* ================================================================
+ * 前向声明
+ * ================================================================ */
+
+static void flush_worker(work_item_t *work);
+static void init_retry_worker(work_item_t *work);
+static bool_t klog_do_setup(void);
+static void klog_do_flush(void);
+static int  klog_open_file(int index);
+static int  klog_open_file_trunc(int index);
+static void klog_rotate(void);
+
+/* ================================================================
+ * 环形缓冲区操作
+ * ================================================================ */
+
+/**
+ * @brief 向环形缓冲区写入一个字节
+ * @return 0 成功，-1 满（调用者需处理丢数据逻辑）
+ */
+static int ring_write_byte(klog_ring_t *r, uint8_t c)
+{
+    size_t next = (r->head + 1) % r->size;
+    if (next == r->tail)
+        return -1;  /* 满 */
+    r->buf[r->head] = c;
+    r->head = next;
+    return 0;
+}
+
+/**
+ * @brief 从环形缓冲区读取一个字节
+ * @return 0 成功，-1 空
+ */
+static int ring_read_byte(klog_ring_t *r, uint8_t *c)
+{
+    if (RING_EMPTY(r))
+        return -1;
+    *c = r->buf[r->tail];
+    r->tail = (r->tail + 1) % r->size;
+    return 0;
+}
+
+/**
+ * @brief 丢弃一行（读到 '\n' 为止），用于满时腾空间
+ */
+static void ring_drop_line(klog_ring_t *r)
+{
+    uint8_t c;
+    while (ring_read_byte(r, &c) == 0) {
+        if (c == '\n')
+            return;
+    }
+}
+
+/**
+ * @brief 向环形缓冲区写入数据块
+ *
+ * 若空间不足，丢弃最旧的行直到足够。
+ * 在 spinlock 保护下调用。
+ */
+static void ring_write(klog_ring_t *r, const uint8_t *data, size_t len)
+{
+    size_t i;
+
+    /* 若单次写入超过缓冲区大小，截断 */
+    if (len >= r->size)
+        len = r->size - 1;
+
+    /* 丢弃旧行直到有足够空间 */
+    while (RING_FREE(r) < len + 1) {  /* +1 保证不追上 tail */
+        ring_drop_line(r);
+        r->dropped++;
+    }
+
+    for (i = 0; i < len; i++)
+        ring_write_byte(r, data[i]);
+}
+
+/**
+ * @brief 从环形缓冲区读取最多 len 字节到 buf
+ * @return 实际读取字节数
+ */
+static size_t ring_read(klog_ring_t *r, uint8_t *buf, size_t len)
+{
+    size_t count = 0;
+    while (count < len && ring_read_byte(r, &buf[count]) == 0)
+        count++;
+    return count;
+}
+
+/* ================================================================
+ * 文件路径构造
+ * ================================================================ */
+
+static void klog_make_path(int index, char *path, size_t size)
+{
+    xsnprintf(path, size, "/klog/klog.%d", index);
+}
+
+/* ================================================================
+ * klog_open_file — 追加模式打开（用于继续写入当前文件）
+ * klog_open_file_trunc — 截断模式打开（用于循环覆盖旧文件）
+ * ================================================================ */
+
+static int klog_open_file_impl(int index, bool_t truncate)
+{
+    char path[32];
+    struct stat st;
+    int fd;
+    int stat_ok;
+
+    klog_make_path(index, path, sizeof(path));
+    stat_ok = (vfs_stat(path, &st) == 0);
+
+    if (truncate) {
+        /* 循环覆盖：强制创建+截断 */
+        fd = vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    } else if (stat_ok) {
+        fd = vfs_open(path, O_WRONLY | O_APPEND);
+    } else {
+        fd = vfs_open(path, O_WRONLY | O_CREAT);
+    }
+
+    if (fd >= 0) {
+        klog_file.fd = fd;
+        klog_file.file_index = index;
+        klog_file.current_size = (stat_ok && !truncate && st.st_size > 0)
+                                 ? (size_t)st.st_size : 0;
+        strncpy(klog_file.path, path, sizeof(klog_file.path) - 1);
+        klog_file.path[sizeof(klog_file.path) - 1] = '\0';
+    }
+
+    return fd;
+}
+
+static int klog_open_file(int index)
+{
+    return klog_open_file_impl(index, FALSE);
+}
+
+static int klog_open_file_trunc(int index)
+{
+    return klog_open_file_impl(index, TRUE);
+}
+
+/* ================================================================
+ * klog_rotate — 日志文件循环滚动
+ *
+ * 循环策略: klog.0 → klog.1 → klog.2 → klog.3 → klog.0 → ...
+ * 无 rename/unlink，直接 truncate 覆盖最旧文件。
+ * 当前写入位置由 klog_file.file_index 指示。
+ * ================================================================ */
+
+static void klog_rotate(void)
+{
+    int next;
+
+    /* 关闭当前文件 */
+    if (klog_file.fd >= 0) {
+        vfs_close(klog_file.fd);
+        klog_file.fd = -1;
+    }
+
+    /* 推进到下一个槽位，Truncate 覆盖最旧数据 */
+    next = (klog_file.file_index + 1) % CONFIG_KLOG_FILE_MAX_COUNT;
+    g_wrap_count++;
+
+    printk("klog: rotate %d -> %d (wrap=%d)\n",
+           klog_file.file_index, next, g_wrap_count);
+
+    /* 用 O_CREAT | O_TRUNC 打开，覆盖旧内容 */
+    klog_open_file_trunc(next);
+}
+
+/* ================================================================
+ * klog_do_flush — 从环形缓冲区读数据并写入文件
+ * ================================================================ */
+
+static void klog_do_flush(void)
+{
+    uint8_t buf[128];
+    size_t count;
+    umword_t state;
+    int ret;
+
+    if (klog_file.fd < 0)
+        return;
+
+    for (;;) {
+        /* 在 spinlock 保护下读取数据 */
+        state = spinlock_lock(&klog_ring.lock);
+        count = ring_read(&klog_ring, buf, sizeof(buf));
+        spinlock_set(&klog_ring.lock, state);
+
+        if (count == 0)
+            break;
+
+        /* 写入文件 */
+        ret = vfs_write(klog_file.fd, buf, count);
+        if (ret <= 0)
+        {
+            /*
+             * 写入失败（可能文件系统满或 SPI Flash 异常），
+             * 停止消费 ring buffer 数据，保留在缓冲区中等待下次 flush。
+             */
+            break;
+        }
+
+        klog_file.current_size += (size_t)ret;
+
+        /* 当前文件写满 → 循环到下一个槽位 */
+        if (klog_file.current_size >= (size_t)CONFIG_KLOG_FILE_MAX_SIZE) {
+            klog_rotate();
+            if (klog_file.fd < 0)
+                return;
+        }
+    }
+
+    /*
+     * 关闭并重新打开文件以强制 littlefs 将缓存 commit 到 SPI Flash。
+     */
+    if (klog_file.fd >= 0)
+    {
+        int fd = klog_file.fd;
+        klog_file.fd = -1;
+        vfs_close(fd);
+
+        /* 重新以追加模式打开 */
+        klog_open_file(klog_file.file_index);
+    }
+
+    /* 唤醒因 ring buffer 满而阻塞的 klog_write 调用者 */
+    if (wake_up_all(&klog_write_wq)) {
+        thread_schedule();
+    }
+}
+
+/* ================================================================
+ * flush_worker — 定期异步刷盘
+ *
+ * 执行 klog_do_flush 后通过 schedule_delayed_work_ns 自调度，
+ * 形成无限循环。workqueue 支持回调内自调度（自 v0.2+ 起，
+ * WORK_STATE_RUNNING 状态下允许同一 work 重新提交自身）。
+ * ================================================================ */
+
+static void flush_worker(work_item_t *work)
+{
+    (void)work;
+    klog_do_flush();
+    schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
+                     (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
+}
+
+/* ================================================================
+ * init_retry_worker — 异步延迟初始化（仅当同步初始化失败时使用）
+ *
+ * 在 workqueue worker 线程中执行。若 klog_do_setup() 成功则启动
+ * flush_worker 并停止重试；否则延迟 1 秒后自调度重试。
+ *
+ * 注意：此路径仅作为 fallback。正常情况下 klog_init 在
+ * INIT_STAGE2 启动上下文中同步完成初始化（栈空间充裕）。
+ * ================================================================ */
+
+static void init_retry_worker(work_item_t *work)
+{
+    (void)work;
+
+    if (klog_do_setup())
+    {
+        /* 初始化完成，启动定期 flush */
+        g_initialized = TRUE;
+        schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
+                         (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
+        printk("klog: filesystem ready, flush started (interval %ums)\n",
+               (unsigned)CONFIG_KLOG_FLUSH_INTERVAL_MS);
+    }
+    else
+    {
+        /* 未就绪，延迟 1 秒后自调度重试 */
+        schedule_delayed_work(&klog_wq, work, time_ms_to_ticks(1000));
+    }
+}
+
+/* ================================================================
+ * klog_write — 写入一条日志（异步，ISR 安全）
+ * ================================================================ */
+
+void klog_write(int level, const char *tag, const char *fmt, ...)
+{
+    /* 限制栈帧大小: 前缀~24 + 消息体 CONFIG_KLOG_LINE_MAX */
+    char line[CONFIG_KLOG_LINE_MAX];
+    va_list args;
+    umword_t state;
+    size_t prefix_len;
+    size_t total_len;
+    size_t remain;
+    uint32_t tick;
+    bool_t in_isr;
+
+    if (!g_ring_ready)
+        return;
+
+    if (level > g_log_level || level == KLOG_NONE)
+        return;
+
+    if (!tag)
+        tag = "?";
+
+    tick = (uint32_t)sys_tick_cnt_get();
+
+    /* 构造日志行 */
+    xsnprintf(line, sizeof(line), "[%u] %s %s: ", tick,
+              klog_level_str(level), tag);
+    prefix_len = strlen(line);
+
+    remain = sizeof(line) - prefix_len;
+    if (remain < 3)
+        return;
+
+    va_start(args, fmt);
+    xvsnprintf(line + prefix_len, remain, fmt, args);
+    va_end(args);
+
+    total_len = strlen(line);
+    if (total_len + 1 < sizeof(line)) {
+        line[total_len] = '\n';
+        total_len++;
+        line[total_len] = '\0';
+    } else {
+        line[sizeof(line) - 2] = '\n';
+        total_len = sizeof(line) - 1;
+        line[total_len] = '\0';
+    }
+
+    in_isr = (arch_get_irq_hard_num() != 0);
+
+    state = spinlock_lock(&klog_ring.lock);
+
+    if (in_isr)
+    {
+        /* ISR 上下文：无法阻塞调度，满时直接丢弃最旧行 */
+        while (RING_FREE(&klog_ring) < total_len + 1)
+        {
+            ring_drop_line(&klog_ring);
+            klog_ring.dropped++;
+        }
+    }
+    else
+    {
+        /*
+         * 线程上下文：若 ring 满则取消 pending 的定期 flush，
+         * 立即触发一次 flush（delay=0），然后通过 wait_queue 阻塞等待
+         * flush worker 释放空间。flush worker 完成后通过 wake_up_all 唤醒。
+         */
+        if (RING_FREE(&klog_ring) < total_len + 1)
+        {
+            spinlock_set(&klog_ring.lock, state);
+
+            /* 取消定期 flush 的延迟定时器，改为立即调度 */
+            cancel_work(&klog_flush_work);
+            schedule_delayed_work_ns(&klog_wq, &klog_flush_work, 0);
+
+            __wait_event_sleep(&klog_write_wq, 500);  /* 500ms 超时兜底 */
+            state = spinlock_lock(&klog_ring.lock);
+
+            /* 被唤醒后仍满（超时或异常唤醒）→ 丢弃最旧行兜底 */
+            if (RING_FREE(&klog_ring) < total_len + 1)
+            {
+                ring_drop_line(&klog_ring);
+                klog_ring.dropped++;
+            }
+        }
+    }
+
+    ring_write(&klog_ring, (const uint8_t *)line, total_len);
+    klog_ring.written++;
+    spinlock_set(&klog_ring.lock, state);
+}
+
+/* ================================================================
+ * klog_set_level / klog_get_level
+ * ================================================================ */
+
+void klog_set_level(int level)
+{
+    if (level < KLOG_NONE)
+        level = KLOG_NONE;
+    if (level > KLOG_VERBOSE)
+        level = KLOG_VERBOSE;
+    g_log_level = level;
+}
+
+int klog_get_level(void)
+{
+    return g_log_level;
+}
+
+/* ================================================================
+ * klog_flush — 强制刷新
+ * ================================================================ */
+
+void klog_flush(void)
+{
+    if (!g_initialized)
+        return;
+
+    /* 直接同步 flush，不等 workqueue */
+    klog_do_flush();
+}
+
+/* ================================================================
+ * klog_do_setup — 创建 /klog 目录并打开日志文件
+ *
+ * 在调用者线程上下文中执行（可能是启动线程或 workqueue worker）。
+ * 返回 TRUE 表示初始化完成，FALSE 表示需要稍后重试。
+ * ================================================================ */
+
+static bool_t klog_do_setup(void)
+{
+    struct stat st;
+    int ret;
+
+    /* 检查根文件系统是否已挂载 */
+    if (vfs_stat("/", &st) != 0)
+        return FALSE;
+
+    /* 创建 /klog 目录 */
+    ret = vfs_mkdir("/klog");
+    if (ret < 0 && ret != -EEXIST)
+        return FALSE;
+
+    /* 打开当前日志文件 klog.0 */
+    if (klog_open_file(0) < 0)
+        return FALSE;
+
+    return TRUE;
+}
+
+/* ================================================================
+ * klog_early_init — 早期初始化 (INIT_HIGH_HAD)
+ *
+ * 尽早分配环形缓冲区并标记就绪，确保后续所有 printk
+ * 调用都能被捕获到 ring buffer 中（即使文件系统尚未就绪，
+ * 日志也会暂存在缓冲区中直到 klog_init 完成 flush 启动）。
+ *
+ * kmem_alloc 在 INIT_LOW_HARD (kmem_init) 之后可用。
+ * ================================================================ */
+
+static void klog_early_init(void)
+{
+    klog_ring.buf = (uint8_t *)kmem_alloc(CONFIG_KLOG_BUFFER_SIZE);
+    if (!klog_ring.buf)
+        return;
+
+    klog_ring.size    = CONFIG_KLOG_BUFFER_SIZE;
+    klog_ring.head    = 0;
+    klog_ring.tail    = 0;
+    klog_ring.dropped = 0;
+    klog_ring.written = 0;
+    spinlock_init(&klog_ring.lock);
+    wait_queue_init(&klog_write_wq);
+
+    klog_file.fd           = -1;
+    klog_file.current_size = 0;
+    klog_file.file_index   = 0;
+    klog_file.path[0]      = '\0';
+
+    /* 立即启用 ring buffer 写入（文件刷盘稍后在 klog_init 中启动） */
+    g_ring_ready = TRUE;
+
+    printk("klog: ring buffer ready, %u bytes\n",
+           (unsigned)CONFIG_KLOG_BUFFER_SIZE);
+}
+INIT_HIGH_HAD(klog_early_init);
+
+/* ================================================================
+ * klog_init — 文件系统和 flush 初始化 (INIT_STAGE2)
+ *
+ * 在 vfs_system_init 之后调用。优先同步完成文件系统初始化
+ * （启动上下文栈空间充裕），若失败则通过 workqueue 异步重试。
+ * ================================================================ */
+
+void klog_init(void)
+{
+    bool_t setup_ok;
+
+    /* 若早期初始化失败（内存不足），跳过 */
+    if (!klog_ring.buf)
+        return;
+
+    /* 初始化 workqueue（worker 栈 4096，足够容纳 littlefs→SPI 调用链） */
+    if (workqueue_init(&klog_wq, "klog", KLOG_WORKER_PRIO,
+                       KLOG_WORKER_STACK_SIZE) != 0)
+        return;
+
+    work_item_init(&klog_flush_work, flush_worker, 0);
+    work_item_init(&klog_init_retry_work, init_retry_worker, 0);
+
+    setup_ok = klog_do_setup();
+    if (setup_ok)
+    {
+        g_initialized = TRUE;
+        schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
+                         (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
+        printk("klog: filesystem ready, flush started (interval %ums)\n",
+               (unsigned)CONFIG_KLOG_FLUSH_INTERVAL_MS);
+    }
+    else
+    {
+        schedule_delayed_work(&klog_wq, &klog_init_retry_work, 0);
+        printk("klog: filesystem not ready, async retry scheduled\n");
+    }
+}
+INIT_STAGE2(klog_init);
+
+/* ================================================================
+ * klog_get_stats — 获取统计信息
+ * ================================================================ */
+
+int klog_get_stats(char *buf, size_t size)
+{
+    umword_t state;
+    size_t used;
+    size_t dropped;
+    size_t written;
+    size_t file_size;
+
+    state = spinlock_lock(&klog_ring.lock);
+    used       = RING_USED(&klog_ring);
+    dropped    = klog_ring.dropped;
+    written    = klog_ring.written;
+    spinlock_set(&klog_ring.lock, state);
+
+    file_size  = klog_file.current_size;
+
+    xsnprintf(buf, size,
+        "klog status:\r\n"
+        "  initialized: %s\r\n"
+        "  log level:   %d (%s)\r\n"
+        "  ring buffer: %u/%u bytes used\r\n"
+        "  lines written: %u\r\n"
+        "  lines dropped: %u\r\n"
+        "  current file: %s (%u bytes)\r\n"
+        "  max file size: %u, max count: %u\r\n",
+        g_initialized ? "yes" : "no",
+        g_log_level, klog_level_str(g_log_level),
+        (unsigned)used, (unsigned)CONFIG_KLOG_BUFFER_SIZE,
+        (unsigned)written,
+        (unsigned)dropped,
+        klog_file.path, (unsigned)file_size,
+        (unsigned)CONFIG_KLOG_FILE_MAX_SIZE,
+        (unsigned)CONFIG_KLOG_FILE_MAX_COUNT);
+    return (int)strlen(buf);
+}
+
+/* ================================================================
+ * klog_read_logs — 从文件读取最近 N 行日志
+ *
+ * 循环读取: 从最旧 (current_index+1)%N 到最新 (current_index)。
+ * 首次循环前不存在的文件由 vfs_open 返回错误自动跳过。
+ * ================================================================ */
+
+int klog_read_logs(char *buf, size_t size, int lines)
+{
+    char file_path[32];
+    uint8_t chunk[128];
+    int fd;
+    int ret;
+    int total = 0;
+    int i, idx;
+    int start;
+
+    if (size < 2)
+        return 0;
+    buf[0] = '\0';
+
+    start = (klog_file.file_index + 1) % CONFIG_KLOG_FILE_MAX_COUNT;
+
+    for (i = 0; i < CONFIG_KLOG_FILE_MAX_COUNT && lines > 0; i++)
+    {
+        idx = (start + i) % CONFIG_KLOG_FILE_MAX_COUNT;
+        klog_make_path(idx, file_path, sizeof(file_path));
+        fd = vfs_open(file_path, O_RDONLY);
+        if (fd < 0)
+            continue;
+
+        while (lines > 0)
+        {
+            ret = vfs_read(fd, chunk, sizeof(chunk) - 1);
+            if (ret <= 0)
+                break;
+
+            chunk[ret] = '\0';
+
+            int j;
+            for (j = 0; j < ret; j++)
+            {
+                if (chunk[j] == '\n')
+                    lines--;
+            }
+
+            int copy = ret;
+            if ((size_t)(total + copy + 1) > size)
+                copy = (int)(size - (size_t)total - 1);
+            if (copy > 0)
+            {
+                memcpy(buf + total, chunk, (size_t)copy);
+                total += copy;
+                buf[total] = '\0';
+            }
+        }
+
+        vfs_close(fd);
+    }
+
+    return total;
+}
+
+/* ================================================================
+ * klog_clear — 清空所有日志文件
+ * ================================================================ */
+
+int klog_clear(void)
+{
+    char path[32];
+    int i;
+    int ret = 0;
+
+    /* 关闭当前文件 */
+    if (klog_file.fd >= 0)
+    {
+        vfs_close(klog_file.fd);
+        klog_file.fd = -1;
+    }
+
+    /* 删除所有日志文件 */
+    for (i = 0; i < CONFIG_KLOG_FILE_MAX_COUNT; i++)
+    {
+        klog_make_path(i, path, sizeof(path));
+        int r = vfs_unlink(path);
+        if (r < 0 && r != -ENOENT)
+            ret = r;  /* 记录第一个非"不存在"的错误 */
+    }
+
+    /* 清空环形缓冲区 */
+    umword_t state = spinlock_lock(&klog_ring.lock);
+    klog_ring.head    = 0;
+    klog_ring.tail    = 0;
+    klog_ring.dropped = 0;
+    klog_ring.written = 0;
+    spinlock_set(&klog_ring.lock, state);
+
+    /* 重置循环状态，从 klog.0 重新开始 */
+    g_wrap_count = 0;
+
+    /* 重新打开 klog.0 */
+    klog_open_file_trunc(0);
+
+    return ret;
+}
+
+/* ================================================================
+ * klog_dump_all — 导出全部日志（回调方式）
+ * ================================================================ */
+
+int klog_dump_all(klog_dump_cb_t cb, void *user)
+{
+    char file_path[32];
+    uint8_t chunk[128];
+    int fd;
+    int ret;
+    int total = 0;
+    int i, idx;
+    int start;
+
+    if (!cb)
+        return 0;
+
+    start = (klog_file.file_index + 1) % CONFIG_KLOG_FILE_MAX_COUNT;
+
+    for (i = 0; i < CONFIG_KLOG_FILE_MAX_COUNT; i++)
+    {
+        idx = (start + i) % CONFIG_KLOG_FILE_MAX_COUNT;
+        klog_make_path(idx, file_path, sizeof(file_path));
+        fd = vfs_open(file_path, O_RDONLY);
+        if (fd < 0)
+            continue;
+
+        while (1)
+        {
+            ret = vfs_read(fd, chunk, sizeof(chunk) - 1);
+            if (ret <= 0)
+                break;
+
+            chunk[ret] = '\0';
+            cb((const char *)chunk, user);
+            total += ret;
+        }
+
+        vfs_close(fd);
+    }
+
+    return total;
+}
+
+/* ================================================================
+ * klog_is_ready — 检查子系统是否就绪
+ * ================================================================ */
+
+bool_t klog_is_ready(void)
+{
+    return g_ring_ready && g_initialized;
+}
+
+#endif /* CONFIG_KLOG */

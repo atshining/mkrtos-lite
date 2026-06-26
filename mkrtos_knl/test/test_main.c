@@ -80,6 +80,9 @@ extern test_suite_t rtc_test_suite;
 #endif
 extern test_suite_t posix_timer_test_suite;
 extern test_suite_t shm_test_suite;
+#if IS_ENABLED(CONFIG_KLOG)
+extern test_suite_t klog_test_suite;
+#endif
 
 
 /**
@@ -99,6 +102,9 @@ static const test_suite_t *test_suites[] = {
     &semaphore_test_suite,
     &mq_test_suite,
     &workqueue_test_suite,
+#if IS_ENABLED(CONFIG_KLOG)
+        &klog_test_suite,
+#endif
 #if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,
     #endif

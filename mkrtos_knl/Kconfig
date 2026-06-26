@@ -834,4 +834,79 @@ config UPGRADE_ALLOW_DOWNGRADE
         explicitly forced via the 'upgrade kernel --force' command.
 endmenu
 
+menu "Kernel Log config"
+config KLOG
+    bool "Enable kernel log (klog) subsystem"
+    depends on VFS && VFS_LITTLEFS && DRV_W25QXX
+    default n
+    help
+        Enable the kernel log subsystem that captures printk output
+        and provides syscalls for user-mode logging. Log files are
+        stored on external SPI Flash under /klog/ (littlefs on
+        flash-spi1_w25q_fs) with size-limited circular rotation.
+        Survives power cycles.
+
+config KLOG_BUFFER_SIZE
+    int "Ring buffer size (bytes)"
+    depends on KLOG
+    default 4096
+    range 512 32768
+    help
+        Size of the in-memory ring buffer for asynchronous log
+        writing. Larger buffers reduce SPI Flash I/O frequency
+        but increase RAM usage.
+
+config KLOG_FILE_MAX_SIZE
+    int "Max log file size (bytes)"
+    depends on KLOG
+    default 8192
+    range 1024 65536
+    help
+        Maximum size of a single log file before rotation.
+        When reached, the file is closed and a new one is created.
+
+config KLOG_FILE_MAX_COUNT
+    int "Max rotated log files"
+    depends on KLOG
+    default 4
+    range 1 16
+    help
+        Number of old log files to keep (klog.0 through klog.N-1).
+        Oldest files are deleted when the limit is exceeded.
+
+config KLOG_DEFAULT_LEVEL
+    int "Default log level (0=NONE, 1=ERROR, 2=WARNING, 3=INFO, 4=DEBUG, 5=VERBOSE)"
+    depends on KLOG
+    default 3
+    range 0 5
+    help
+        Default global log level filter. Messages with level higher
+        than this value are discarded.
+
+config KLOG_FLUSH_INTERVAL_MS
+    int "Flush interval (ms)"
+    depends on KLOG
+    default 500
+    range 100 10000
+    help
+        Maximum interval between buffer flushes to SPI Flash.
+
+config KLOG_SYSCALL
+    bool "Enable klog syscall for user-mode apps"
+    depends on KLOG
+    default y
+    help
+        Enable the klog_write syscall so user-mode applications
+        can write to the kernel log.
+
+config KLOG_LINE_MAX
+    int "Max single log line length"
+    depends on KLOG
+    default 128
+    range 64 512
+    help
+        Maximum length of a single log message line. Longer
+        messages are truncated.
+endmenu
+
 endmenu

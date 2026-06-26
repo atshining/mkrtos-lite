@@ -258,3 +258,22 @@ static inline int nanosleep(const struct timespec *req, struct timespec *rem)
     (void)rem; /* 无信号中断，rem 不会被写入 */
     return 0;
 }
+
+/* ================================================================
+ * 内核日志系统调用
+ * ================================================================ */
+
+/**
+ * @brief 向内核日志系统写入一条日志
+ *
+ * @param level  日志级别 (1=ERROR, 2=WARNING, 3=INFO, 4=DEBUG, 5=VERBOSE)
+ * @param tag    标签字符串（如 "APP_MQTT", "APP_UI"），最长 16 字符，可为 NULL
+ * @param msg    日志消息（以 '\0' 结尾的字符串）
+ * @return 0 成功，-1 失败并设置 errno
+ */
+static inline int klog_write(int level, const char *tag, const char *msg)
+{
+    long r = __syscall(SYS_klog_write, level, (long)tag, (long)msg);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}

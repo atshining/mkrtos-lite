@@ -19,6 +19,9 @@
 #include <time.h>
 #include <posix_timer.h>
 #include <shm.h>
+#if IS_ENABLED(CONFIG_KLOG)
+#include <klog.h>
+#endif
 #if IS_ENABLED(CONFIG_RTC)
 #include <rtc.h>
 #include <arch.h>
@@ -1215,6 +1218,31 @@ static long sys_shm_getsize(entry_frame_t *entry)
 }
 
 /* ================================================================
+ * 内核日志系统调用
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_KLOG) && IS_ENABLED(CONFIG_KLOG_SYSCALL)
+static long sys_klog_write(entry_frame_t *entry)
+{
+    int level = (int)SYSCALL_ARG0(entry);
+    const char *tag = (const char *)(umword_t)SYSCALL_ARG1(entry);
+    const char *msg = (const char *)(umword_t)SYSCALL_ARG2(entry);
+
+    if (!msg)
+        return -EINVAL;
+    if (level < KLOG_ERROR || level > KLOG_VERBOSE)
+        return -EINVAL;
+    if (!tag)
+        tag = "USER";
+
+    klog_write(level, tag, "%s", msg);
+    return 0;
+}
+#else
+#define sys_klog_write NULL
+#endif
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1276,6 +1304,7 @@ syscall_t *syscall_table[] = {
     sys_shm_unlink,          // 49 SYSCALL_SHM_UNLINK
     sys_shm_getptr,          // 50 SYSCALL_SHM_GETPTR
     sys_shm_getsize,         // 51 SYSCALL_SHM_GETSIZE
+    sys_klog_write,          // 52 SYSCALL_KLOG_WRITE
 };
 
 /* ================================================================

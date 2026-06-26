@@ -60,3 +60,4 @@
 #define SYSCALL_SHM_UNLINK           49  /** arg0=name */
 #define SYSCALL_SHM_GETPTR           50  /** arg0=handle */
 #define SYSCALL_SHM_GETSIZE          51  /** arg0=handle */
+#define SYSCALL_KLOG_WRITE          52  /** arg0=level, arg1=tag, arg2=msg */

@@ -72,6 +72,7 @@
 #define SYS_shm_unlink         SYSCALL_SHM_UNLINK
 #define SYS_shm_getptr         SYSCALL_SHM_GETPTR
 #define SYS_shm_getsize        SYSCALL_SHM_GETSIZE
+#define SYS_klog_write         SYSCALL_KLOG_WRITE
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

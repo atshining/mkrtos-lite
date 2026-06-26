@@ -8,6 +8,7 @@
  * @copyright Copyright (c) 2023
  *
  */
+
 #include <printk.h>
 #include <spinlock.h>
 #include <stdarg.h>
@@ -16,9 +17,11 @@
 #include <thread.h>
 #include <per_cpu.h>
 #include <string.h>
+#if IS_ENABLED(CONFIG_KLOG)
+#include <klog.h>
+#endif
 
 static spinlock_t lock;
-static char print_cache[CONFIG_PRINTK_CACHE_SIZE];
 
 /**
  * @brief 发送一个字符
@@ -62,18 +65,29 @@ void printk(const char *fmt, ...)
     va_list args;
     umword_t state = 0;
     thread_t *cut_th = thread_get_current();
+#if IS_ENABLED(CONFIG_KLOG)
+    /* klog 开启时用栈上 buffer，spinlock 释放后仍安全（其他线程不可访问） */
+    char buf[CONFIG_PRINTK_CACHE_SIZE];
+#else
+    /* klog 关闭时用静态 buffer，省栈空间 */
+    static char buf[CONFIG_PRINTK_CACHE_SIZE];
+#endif
 
     state = spinlock_lock(&lock);
 
     /* 格式化用户消息 */
     va_start(args, fmt);
-    xvsprintf(print_cache, fmt, args);
+    xvsprintf(buf, fmt, args);
     va_end(args);
 
     /* 通过控制台输出（控制台自动附加时间戳前缀） */
-    console_write((const uint8_t *)print_cache, strlen(print_cache));
+    console_write((const uint8_t *)buf, strlen(buf));
 
     spinlock_set(&lock, state);
+
+#if IS_ENABLED(CONFIG_KLOG)
+    klog_write(KLOG_INFO, "PRINTK", "%s", buf);
+#endif
 }
 
 /**
@@ -88,21 +102,30 @@ void printkln(const char *fmt, ...)
     umword_t state = 0;
     thread_t *cut_th = thread_get_current();
     int msg_len;
+#if IS_ENABLED(CONFIG_KLOG)
+    char buf[CONFIG_PRINTK_CACHE_SIZE];
+#else
+    static char buf[CONFIG_PRINTK_CACHE_SIZE];
+#endif
 
     state = spinlock_lock(&lock);
 
     /* 格式化用户消息 */
     va_start(args, fmt);
-    xvsprintf(print_cache, fmt, args);
+    xvsprintf(buf, fmt, args);
     va_end(args);
 
-    /* 追加 \r\n */
-    msg_len = strlen(print_cache);
-    print_cache[msg_len] = '\n';
-    print_cache[msg_len + 1] = '\0';
+    /* 追加 \n */
+    msg_len = strlen(buf);
+    buf[msg_len] = '\n';
+    buf[msg_len + 1] = '\0';
 
     /* 通过控制台输出（控制台自动附加时间戳前缀） */
-    console_write((const uint8_t *)print_cache, strlen(print_cache));
+    console_write((const uint8_t *)buf, strlen(buf));
 
     spinlock_set(&lock, state);
+
+#if IS_ENABLED(CONFIG_KLOG)
+    klog_write(KLOG_INFO, "PRINTK", "%s", buf);
+#endif
 }
