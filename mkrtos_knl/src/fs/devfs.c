@@ -202,8 +202,11 @@ static int devfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         dirent->type = VFS_NODE_CHARDEV;
         dirent->size = 0;
 
-        cdev = chardev_next(cdev);
-        file->pos = cdev ? (off_t)(umword_t)cdev : (off_t)(-2);
+        {
+            chardev_t *next = chardev_next(cdev);
+            chardev_put(cdev);
+            file->pos = next ? (off_t)(umword_t)next : (off_t)(-2);
+        }
         return 0;
     }
 
@@ -320,7 +323,9 @@ static void devfs_release_node(void *fs_priv, vfs_node_t *node)
     /* devfs 节点是动态创建的，释放内存 */
     if (node)
     {
-                if (node->type == VFS_NODE_BLKDEV && node->priv)
+        if (node->type == VFS_NODE_CHARDEV && node->priv)
+            chardev_put((chardev_t *)node->priv);
+        else if (node->type == VFS_NODE_BLKDEV && node->priv)
             blkdev_put((blkdev_t *)node->priv);
         kmem_free(node);
     }

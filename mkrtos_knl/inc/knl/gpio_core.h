@@ -14,6 +14,7 @@
 #include <slist.h>
 #include <spinlock.h>
 #include <chardev.h>
+#include <ref.h>
 
 /* ================================================================
  * 引脚编号与掩码
@@ -219,6 +220,7 @@ struct gpio_chip
     void                  *driver_priv;   /**< 驱动私有数据 */
     const gpio_chip_ops_t *ops;           /**< 硬件操作接口 */
     spinlock_t             lock;          /**< 芯片操作锁 */
+    ref_counter_t          ref;           /**< 引用计数 */
     gpio_pin_config_t      pin_cfgs[GPIO_PINS_PER_CHIP]; /**< 引脚配置缓存 */
     uint16_t               intr_pending;  /**< 中断待处理位掩码 */
     chardev_t              dev;           /**< 嵌入式字符设备 */
@@ -236,6 +238,7 @@ struct gpio_chip
  *
  * 验证参数，初始化同步对象，注册内嵌的 chardev，加入全局芯片列表。
  * 重复 chip_id 或 name 返回 -EEXIST。
+ * 内部持有 gpio_chip_list_lock mutex 保护链表并发访问。
  *
  * @param chip GPIO 芯片指针
  * @return 0 成功，负值失败
@@ -245,6 +248,9 @@ int gpio_chip_register(gpio_chip_t *chip);
 /**
  * @brief 按 chip_id 查找芯片
  *
+ * 内部持有 gpio_chip_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 gpio_chip_put。
+ *
  * @param chip_id 芯片编号 (0=A, 1=B, ...)
  * @return 找到返回芯片指针，否则 NULL
  */
@@ -253,15 +259,40 @@ gpio_chip_t *gpio_chip_find(int chip_id);
 /**
  * @brief 按名称查找芯片
  *
+ * 内部持有 gpio_chip_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 gpio_chip_put。
+ *
  * @param name 芯片名称 ("gpioA"/"gpioB"/...)
  * @return 找到返回芯片指针，否则 NULL
  */
 gpio_chip_t *gpio_chip_find_by_name(const char *name);
 
 /**
+ * @brief 注销 GPIO 芯片
+ *
+ * 从全局芯片列表中移除芯片并注销内嵌 chardev。
+ * 调用者需确保引用计数为 0（所有 _put 已调用）。
+ *
+ * @param chip GPIO 芯片指针
+ * @return 0 成功，负值失败
+ */
+int gpio_chip_unregister(gpio_chip_t *chip);
+
+/**
+ * @brief 释放 GPIO 芯片引用
+ *
+ * 对应 gpio_chip_find/gpio_chip_find_by_name 获取的引用。
+ * 每次 find 调用成功后必须配对调用 put。
+ *
+ * @param chip GPIO 芯片指针（可为 NULL）
+ */
+void gpio_chip_put(gpio_chip_t *chip);
+
+/**
  * @brief ISR 通知：引脚中断事件
  *
  * 由驱动 ISR 调用。设置芯片 intr_pending 位并唤醒 poll 等待者。
+ * 使用 chip->lock spinlock 保护 intr_pending 的并发访问（ISR 与线程间）。
  * 若唤醒的线程优先级更高，返回 TRUE 提示调用者触发上下文切换。
  *
  * @param chip GPIO 芯片指针

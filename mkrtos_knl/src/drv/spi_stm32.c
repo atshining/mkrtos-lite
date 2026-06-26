@@ -117,6 +117,7 @@ static int spi_gpio_configure_pins(const spi_pin_desc_t *pins, int pin_count)
         chip = gpio_chip_find(pins[i].chip_id);
         if (!chip || !chip->ops || !chip->ops->configure_pin)
         {
+            gpio_chip_put(chip);
             return -ENODEV;
         }
 
@@ -128,6 +129,7 @@ static int spi_gpio_configure_pins(const spi_pin_desc_t *pins, int pin_count)
         cfg.af    = pins[i].af;
 
         ret = chip->ops->configure_pin(chip, &cfg);
+        gpio_chip_put(chip);
         if (ret < 0)
         {
             return ret;

@@ -96,6 +96,7 @@ static int i2c_gpio_configure_pins(const i2c_pin_desc_t *pins, int pin_count)
         chip = gpio_chip_find(pins[i].chip_id);
         if (!chip || !chip->ops || !chip->ops->configure_pin)
         {
+            gpio_chip_put(chip);
             return -ENODEV;
         }
 
@@ -106,6 +107,7 @@ static int i2c_gpio_configure_pins(const i2c_pin_desc_t *pins, int pin_count)
         cfg.af    = pins[i].af;
 
         chip->ops->configure_pin(chip, &cfg);
+        gpio_chip_put(chip);
     }
 
     return 0;

@@ -15,6 +15,7 @@
 #include <spinlock.h>
 #include <wait.h>
 #include <util.h>
+#include <ref.h>
 
 /**
  * @brief 字符设备操作接口
@@ -39,6 +40,7 @@ typedef struct chardev
     void *priv;                 //!< 私有数据（如 USART_TypeDef*）
     const chardev_ops_t *ops;   //!< 操作接口
     spinlock_t lock;            //!< 设备锁
+    ref_counter_t ref;          //!< 引用计数
     slist_head_t poll_waiters;  //!< poll() 等待者链表 (poll_waiter_t)
     int flags;                  //!< 打开标志（O_NONBLOCK 等）
 } chardev_t;
@@ -46,13 +48,37 @@ typedef struct chardev
 /**
  * @brief 注册字符设备
  *
+ * 内部持有 chardev_list_lock mutex 保护链表并发访问。
+ *
  * @param dev 设备指针
  * @return int 0成功，负值失败
  */
 int chardev_register(chardev_t *dev);
 
 /**
+ * @brief 注销字符设备
+ *
+ * 从全局设备链表中移除设备。调用者需确保引用计数为 0。
+ *
+ * @param dev 设备指针
+ * @return int 0成功，负值失败
+ */
+int chardev_unregister(chardev_t *dev);
+
+/**
+ * @brief 释放字符设备引用
+ *
+ * 对应 chardev_find 获取的引用。每次 find 成功后必须配对调用 put。
+ *
+ * @param dev 设备指针（可为 NULL）
+ */
+void chardev_put(chardev_t *dev);
+
+/**
  * @brief 按名称查找字符设备
+ *
+ * 内部持有 chardev_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 chardev_put。
  *
  * @param name 设备名称
  * @return chardev_t* 找到返回设备指针，否则返回NULL
@@ -124,12 +150,18 @@ int chardev_ioctl(chardev_t *dev, int cmd, void *arg);
 /**
  * @brief 获取第一个字符设备（用于遍历）
  *
+ * 递增返回设备的引用计数。调用者推进到下一个设备时必须调用
+ * chardev_put 释放前一个设备的引用。
+ *
  * @return chardev_t* 第一个设备，列表为空返回 NULL
  */
 chardev_t *chardev_first(void);
 
 /**
  * @brief 获取下一个字符设备（用于遍历）
+ *
+ * 递增返回设备的引用计数。调用者推进到下一个设备时必须调用
+ * chardev_put 释放前一个设备的引用。
  *
  * @param dev 当前设备
  * @return chardev_t* 下一个设备，到达末尾返回 NULL

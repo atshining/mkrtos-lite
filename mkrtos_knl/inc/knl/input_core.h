@@ -37,6 +37,7 @@
 #include <spinlock.h>
 #include <semaphore.h>
 #include <chardev.h>
+#include <ref.h>
 
 /* ================================================================
  * 事件类型 (与 Linux input-event-codes.h 兼容)
@@ -133,6 +134,7 @@ struct input_dev
 
     /* 事件环形缓冲区 */
     spinlock_t     lock;         //!< 缓冲锁 (保护 head/tail/count)
+    ref_counter_t  ref;          //!< 引用计数
     input_event_t *ev_buf;       //!< 环形缓冲区指针 (由驱动分配)
     int            buf_size;     //!< 缓冲区容量 (事件数)
     int            head;         //!< 写指针 (模 buf_size)
@@ -158,6 +160,7 @@ struct input_dev
  *
  * 验证参数，初始化锁和信号量，注册内嵌 chardev，
  * 加入全局设备列表。重复 name 返回 -EEXIST。
+ * 内部持有 input_dev_list_lock mutex 保护链表并发访问。
  *
  * @pre ev_buf、buf_size、info 必须由调用者设置
  * @param dev 输入设备指针
@@ -166,7 +169,31 @@ struct input_dev
 int input_dev_register(input_dev_t *dev);
 
 /**
+ * @brief 注销输入设备
+ *
+ * 从全局设备列表中移除设备并注销内嵌 chardev。
+ * 调用者需确保引用计数为 0（所有 _put 已调用）。
+ *
+ * @param dev 输入设备指针
+ * @return 0 成功，负值失败
+ */
+int input_dev_unregister(input_dev_t *dev);
+
+/**
+ * @brief 释放输入设备引用
+ *
+ * 对应 input_dev_find 获取的引用。
+ * 每次 find 调用成功后必须配对调用 put。
+ *
+ * @param dev 输入设备指针（可为 NULL）
+ */
+void input_dev_put(input_dev_t *dev);
+
+/**
  * @brief 按名称查找输入设备
+ *
+ * 内部持有 input_dev_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 input_dev_put。
  *
  * @param name 设备名称 ("input0", "input1", ...)
  * @return 找到返回设备指针，否则 NULL

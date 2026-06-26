@@ -13,11 +13,17 @@
 #include <string.h>
 #include <poll.h>
 #include <auto_call.h>
+#include <mutex.h>
 
 /**
- * @brief 全局显示设备链表
+ * @brief 全局显示设备链表（由 disp_dev_list_lock 保护）
  */
 static slist_head_t disp_dev_list = SLIST_HEAD_INIT(disp_dev_list);
+
+/**
+ * @brief 全局显示设备链表互斥锁
+ */
+static mutex_t disp_dev_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明
@@ -120,11 +126,14 @@ static void disp_dirty_reset(disp_dev_t *dev)
 int disp_dev_register(disp_dev_t *dev)
 {
     disp_dev_t *exist;
+    int ret = 0;
 
     if (!dev || !dev->name || !dev->fb || !dev->ops)
     {
         return -EINVAL;
     }
+
+    mutex_lock(&disp_dev_list_lock);
 
     /* 检查重名 */
     slist_foreach(exist, &disp_dev_list, node)
@@ -132,12 +141,14 @@ int disp_dev_register(disp_dev_t *dev)
         if (exist->name && dev->name &&
             strcmp(exist->name, dev->name) == 0)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
     /* 初始化同步对象 */
     spinlock_init(&dev->lock);
+    ref_counter_init(&dev->ref);
 
     /* 初始化脏矩形 */
     disp_dirty_reset(dev);
@@ -150,36 +161,92 @@ int disp_dev_register(disp_dev_t *dev)
     dev->dev.priv = dev;
     dev->dev.ops  = &disp_chardev_ops;
 
-    int ret = chardev_register(&dev->dev);
+    ret = chardev_register(&dev->dev);
     if (ret < 0)
     {
-        return ret;
+        goto out;
     }
 
     /* 加入全局链表 */
-    slist_add_append(&dev->node, &disp_dev_list);
+    INIT_SLIST_HEAD(&dev->node);
+    slist_add_append(&disp_dev_list, &dev->node);
 
-    return 0;
+out:
+    mutex_unlock(&disp_dev_list_lock);
+    return ret;
 }
 
 disp_dev_t *disp_dev_find(const char *name)
 {
     disp_dev_t *dev;
+    disp_dev_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&disp_dev_list_lock);
+
     slist_foreach(dev, &disp_dev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
-            return dev;
+            found = dev;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&disp_dev_list_lock);
+    return found;
+}
+
+int disp_dev_unregister(disp_dev_t *dev)
+{
+    disp_dev_t *iter;
+    bool_t found = FALSE;
+
+    if (!dev)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&disp_dev_list_lock);
+
+    /* 验证设备确实在全局链表中 */
+    slist_foreach(iter, &disp_dev_list, node)
+    {
+        if (iter == dev)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        mutex_unlock(&disp_dev_list_lock);
+        return -ENOENT;
+    }
+
+    /* 从全局链表移除 */
+    slist_del(&dev->node);
+
+    mutex_unlock(&disp_dev_list_lock);
+
+    /* 注销内嵌 chardev */
+    return chardev_unregister(&dev->dev);
+}
+
+void disp_dev_put(disp_dev_t *dev)
+{
+    if (!dev)
+    {
+        return;
+    }
+
+    ref_counter_dec(&dev->ref);
 }
 
 /* ================================================================
@@ -384,7 +451,7 @@ static int disp_chardev_poll(void *priv, int events)
 
 static void disp_core_init(void)
 {
-    /* 核心层自身无需特殊初始化，设备由驱动层注册 */
+    mutex_init(&disp_dev_list_lock);
 }
 
 INIT_ONBOOT(disp_core_init);

@@ -12,56 +12,122 @@
 #include <poll.h>
 #include <string.h>
 #include <err.h>
+#include <mutex.h>
+#include <auto_call.h>
 
 /**
- * @brief 全局设备链表头
+ * @brief 全局设备链表头（由 chardev_list_lock 保护）
  */
 static slist_head_t chardev_list = SLIST_HEAD_INIT(chardev_list);
+
+/**
+ * @brief 全局字符设备链表互斥锁
+ */
+static mutex_t chardev_list_lock;
 
 int chardev_register(chardev_t *dev)
 {
     chardev_t *exist;
+    int ret = 0;
 
     if (!dev || !dev->name)
     {
         return -EINVAL;
     }
 
+    mutex_lock(&chardev_list_lock);
+
     /* 检查是否已注册同名设备 */
     slist_foreach(exist, &chardev_list, node)
     {
         if (exist->name && strcmp(exist->name, dev->name) == 0)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
     spinlock_init(&dev->lock);
+    ref_counter_init(&dev->ref);
     slist_init(&dev->poll_waiters);
     INIT_SLIST_HEAD(&dev->node);
     slist_add_append(&chardev_list, &dev->node);
 
-    return 0;
+out:
+    mutex_unlock(&chardev_list_lock);
+    return ret;
 }
 
 chardev_t *chardev_find(const char *name)
 {
     chardev_t *dev;
+    chardev_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&chardev_list_lock);
+
     slist_foreach(dev, &chardev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
-            return dev;
+            found = dev;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&chardev_list_lock);
+    return found;
+}
+
+void chardev_put(chardev_t *dev)
+{
+    if (!dev)
+    {
+        return;
+    }
+
+    ref_counter_dec(&dev->ref);
+}
+
+int chardev_unregister(chardev_t *dev)
+{
+    chardev_t *iter;
+    bool_t found = FALSE;
+
+    if (!dev)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&chardev_list_lock);
+
+    /* 验证设备确实在全局链表中 */
+    slist_foreach(iter, &chardev_list, node)
+    {
+        if (iter == dev)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        mutex_unlock(&chardev_list_lock);
+        return -ENOENT;
+    }
+
+    /* 从全局链表移除 */
+    slist_del(&dev->node);
+
+    mutex_unlock(&chardev_list_lock);
+
+    return 0;
 }
 
 int chardev_open(chardev_t *dev, int flags)
@@ -147,27 +213,43 @@ int chardev_ioctl(chardev_t *dev, int cmd, void *arg)
 
 chardev_t *chardev_first(void)
 {
-    if (slist_is_empty(&chardev_list))
+    chardev_t *first = NULL;
+
+    mutex_lock(&chardev_list_lock);
+
+    if (!slist_is_empty(&chardev_list))
     {
-        return NULL;
+        first = slist_entry(slist_first(&chardev_list), chardev_t, node);
+        ref_counter_inc(&first->ref);
     }
-    return slist_entry(slist_first(&chardev_list), chardev_t, node);
+
+    mutex_unlock(&chardev_list_lock);
+    return first;
 }
 
 chardev_t *chardev_next(chardev_t *dev)
 {
-    if (!dev || slist_is_empty(&chardev_list))
+    chardev_t *next_dev = NULL;
+
+    if (!dev)
     {
         return NULL;
     }
 
-    slist_head_t *next = dev->node.next;
-    if (next == &chardev_list)
+    mutex_lock(&chardev_list_lock);
+
+    if (!slist_is_empty(&chardev_list))
     {
-        return NULL;
+        slist_head_t *next = dev->node.next;
+        if (next != &chardev_list)
+        {
+            next_dev = slist_entry(next, chardev_t, node);
+            ref_counter_inc(&next_dev->ref);
+        }
     }
 
-    return slist_entry(next, chardev_t, node);
+    mutex_unlock(&chardev_list_lock);
+    return next_dev;
 }
 
 int chardev_poll(chardev_t *dev, int events)
@@ -206,3 +288,20 @@ bool_t chardev_poll_notify(chardev_t *dev)
 
     return need_resched;
 }
+
+/* ================================================================
+ * 框架初始化
+ * ================================================================ */
+
+/**
+ * @brief 字符设备框架初始化
+ *
+ * 初始化 chardev_list_lock mutex。必须在 INIT_LOW_HARD (102) 阶段完成，
+ * 因为后续 INIT_HIGH_HAD (103) 中的驱动注册会调用 chardev_register。
+ */
+static void chardev_init(void)
+{
+    mutex_init(&chardev_list_lock);
+}
+
+INIT_LOW_HARD(chardev_init);

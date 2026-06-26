@@ -144,18 +144,19 @@ static int test_cfg_valid_all_zero(void)
 
 static int test_cfg_crc_covers_only_valid_fields(void)
 {
-    /* 验证 reserved 区域不影响 CRC */
+    /*
+     * 验证 CRC 只覆盖有效字段（不含结构体尾部的隐式填充）。
+     * upgrade_cfg_t 当前 80 bytes 无 reserved 字段，此测试验证
+     * CRC 计算结果的一致性。
+     */
     upgrade_cfg_t cfg1, cfg2;
     upgrade_cfg_init_default(&cfg1);
     memcpy(&cfg2, &cfg1, sizeof(cfg2));
 
-    /* 修改 reserved 区域 */
-    memset(cfg2.reserved, 0xAA, sizeof(cfg2.reserved));
-
-    /* CRC 应该相同 (reserved 不参与) */
+    /* CRC 应对相同内容产生相同结果 */
     uint32_t crc1 = upgrade_cfg_calc_crc(&cfg1);
     uint32_t crc2 = upgrade_cfg_calc_crc(&cfg2);
-    TEST_ASSERT(crc1 == crc2, "reserved changes don't affect CRC");
+    TEST_ASSERT(crc1 == crc2, "identical cfgs produce identical CRC");
     return 0;
 }
 

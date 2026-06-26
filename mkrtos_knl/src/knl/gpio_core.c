@@ -15,11 +15,20 @@
 #include <string.h>
 #include <thread.h>
 #include <auto_call.h>
+#include <mutex.h>
 
 /**
  * @brief 全局 GPIO 芯片链表
+ *
+ * 写操作仅在初始化阶段发生（gpio_chip_register），
+ * 读操作在运行时发生（gpio_chip_find*）。由 gpio_chip_list_lock 保护。
  */
 static slist_head_t gpio_chip_list = SLIST_HEAD_INIT(gpio_chip_list);
+
+/**
+ * @brief 全局 GPIO 芯片链表互斥锁
+ */
+static mutex_t gpio_chip_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明（定义见文件末尾）
@@ -67,6 +76,7 @@ static const gpio_pin_config_t gpio_default_pin_cfg = {
 int gpio_chip_register(gpio_chip_t *chip)
 {
     gpio_chip_t *exist;
+    int ret = 0;
     int i;
 
     if (!chip || !chip->name || !chip->ops)
@@ -74,12 +84,15 @@ int gpio_chip_register(gpio_chip_t *chip)
         return -EINVAL;
     }
 
+    mutex_lock(&gpio_chip_list_lock);
+
     /* 检查重复 chip_id */
     slist_foreach(exist, &gpio_chip_list, node)
     {
         if (exist->chip_id == chip->chip_id)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
@@ -89,12 +102,14 @@ int gpio_chip_register(gpio_chip_t *chip)
         if (exist->name && chip->name &&
             strcmp(exist->name, chip->name) == 0)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
     /* 初始化同步对象 */
     spinlock_init(&chip->lock);
+    ref_counter_init(&chip->ref);
     chip->flags = 0;          /* 默认非快速模式 */
     chip->intr_pending = 0;   /* 无待处理中断 */
 
@@ -110,48 +125,113 @@ int gpio_chip_register(gpio_chip_t *chip)
     chip->dev.priv = chip;
     chip->dev.ops = &gpio_chardev_ops;
     chip->dev.flags = 0;
-    chardev_register(&chip->dev);
+    ret = chardev_register(&chip->dev);
+    if (ret < 0)
+    {
+        goto out;
+    }
 
     /* 加入全局列表 */
     INIT_SLIST_HEAD(&chip->node);
     slist_add_append(&gpio_chip_list, &chip->node);
 
-    return 0;
+out:
+    mutex_unlock(&gpio_chip_list_lock);
+    return ret;
 }
 
 gpio_chip_t *gpio_chip_find(int chip_id)
 {
     gpio_chip_t *chip;
+    gpio_chip_t *found = NULL;
+
+    mutex_lock(&gpio_chip_list_lock);
 
     slist_foreach(chip, &gpio_chip_list, node)
     {
         if (chip->chip_id == (uint8_t)chip_id)
         {
-            return chip;
+            found = chip;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&gpio_chip_list_lock);
+    return found;
 }
 
 gpio_chip_t *gpio_chip_find_by_name(const char *name)
 {
     gpio_chip_t *chip;
+    gpio_chip_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&gpio_chip_list_lock);
+
     slist_foreach(chip, &gpio_chip_list, node)
     {
         if (chip->name && strcmp(chip->name, name) == 0)
         {
-            return chip;
+            found = chip;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&gpio_chip_list_lock);
+    return found;
+}
+
+int gpio_chip_unregister(gpio_chip_t *chip)
+{
+    gpio_chip_t *iter;
+    bool_t found = FALSE;
+
+    if (!chip)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&gpio_chip_list_lock);
+
+    /* 验证芯片确实在全局链表中 */
+    slist_foreach(iter, &gpio_chip_list, node)
+    {
+        if (iter == chip)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        mutex_unlock(&gpio_chip_list_lock);
+        return -ENOENT;
+    }
+
+    /* 从全局链表移除 */
+    slist_del(&chip->node);
+
+    mutex_unlock(&gpio_chip_list_lock);
+
+    /* 注销内嵌 chardev */
+    return chardev_unregister(&chip->dev);
+}
+
+void gpio_chip_put(gpio_chip_t *chip)
+{
+    if (!chip)
+    {
+        return;
+    }
+
+    ref_counter_dec(&chip->ref);
 }
 
 /* ================================================================
@@ -160,14 +240,27 @@ gpio_chip_t *gpio_chip_find_by_name(const char *name)
 
 bool_t gpio_chip_intr_notify(gpio_chip_t *chip, uint8_t pin)
 {
+    mword_t s;
+    bool_t ret;
+
     if (!chip || pin >= GPIO_PINS_PER_CHIP)
     {
         return FALSE;
     }
 
+    /* ISR 与线程并发保护 intr_pending */
+    s = spinlock_lock(&chip->lock);
     chip->intr_pending |= GPIO_PIN_MASK(pin);
+    spinlock_set(&chip->lock, s);
 
-    return chardev_poll_notify(&chip->dev);
+    /*
+     * chardev_poll_notify 在锁外调用：
+     * spinlock 仅保护 intr_pending 位操作，
+     * chardev_poll_notify 本身是 ISR 安全的。
+     */
+    ret = chardev_poll_notify(&chip->dev);
+
+    return ret;
 }
 
 /* ================================================================
@@ -672,7 +765,8 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
 
     /* 配置类命令（SET_FAST、中断*）和正常模式始终持有 spinlock */
     if (!is_fast || cmd == GPIO_IOC_SET_FAST ||
-        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE)
+        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE ||
+        cmd == GPIO_IOC_INTR_GET_PENDING)
     {
         s = spinlock_lock(&chip->lock);
     }
@@ -744,7 +838,8 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     if (!is_fast || cmd == GPIO_IOC_SET_FAST ||
-        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE)
+        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE ||
+        cmd == GPIO_IOC_INTR_GET_PENDING)
     {
         spinlock_set(&chip->lock, s);
     }
@@ -762,6 +857,7 @@ static int gpio_chardev_poll(void *priv, int events)
 {
     gpio_chip_t *chip = (gpio_chip_t *)priv;
     int revents = 0;
+    mword_t s;
 
     if (!chip)
     {
@@ -770,10 +866,12 @@ static int gpio_chardev_poll(void *priv, int events)
 
     if (events & POLLIN)
     {
+        s = spinlock_lock(&chip->lock);
         if (chip->intr_pending != 0)
         {
             revents |= POLLIN;
         }
+        spinlock_set(&chip->lock, s);
     }
 
     if (events & POLLOUT)
@@ -791,12 +889,13 @@ static int gpio_chardev_poll(void *priv, int events)
 /**
  * @brief GPIO 核心层初始化
  *
- * 芯片由各驱动通过 INIT_HIGH_HAD（103）调用 gpio_chip_register 注册，
- * gpio_chip_register 内部已完成 chardev 注册。核心层无需额外初始化。
+ * 初始化 gpio_chip_list_lock mutex。
+ * 使用 INIT_LOW_HARD(102) 确保在驱动 INIT_HIGH_HAD(103) 调用
+ * gpio_chip_register 之前完成初始化。
  */
 static void gpio_core_init(void)
 {
-    /* 所有初始化已在 gpio_chip_register 中完成 */
+    mutex_init(&gpio_chip_list_lock);
 }
 
-INIT_ONBOOT(gpio_core_init);
+INIT_LOW_HARD(gpio_core_init);

@@ -14,6 +14,7 @@
 #include <slist.h>
 #include <spinlock.h>
 #include <chardev.h>
+#include <ref.h>
 
 /* ================================================================
  * 脏矩形 (增量刷新追踪)
@@ -99,6 +100,7 @@ struct disp_dev
     uint8_t            *fb;          /**< 帧缓冲指针 (由驱动分配) */
     disp_info_t         info;        /**< 显示参数 */
     spinlock_t          lock;        /**< 设备操作锁 */
+    ref_counter_t       ref;         /**< 引用计数 */
     uint32_t            write_pos;   /**< 帧缓冲写入位置 (字节偏移) */
     disp_rect_t         dirty;       /**< 脏矩形 */
     bool_t              dirty_valid; /**< 是否有待刷新区域 */
@@ -116,6 +118,7 @@ struct disp_dev
  *
  * 验证参数，检查重名，初始化同步对象，注册内嵌 chardev，
  * 加入全局设备列表。重复 name 返回 -EEXIST。
+ * 内部持有 disp_dev_list_lock mutex 保护链表并发访问。
  *
  * @param dev 显示设备指针
  * @return 0 成功，负值失败
@@ -123,7 +126,31 @@ struct disp_dev
 int disp_dev_register(disp_dev_t *dev);
 
 /**
+ * @brief 注销显示设备
+ *
+ * 从全局设备列表中移除设备并注销内嵌 chardev。
+ * 调用者需确保引用计数为 0（所有 _put 已调用）。
+ *
+ * @param dev 显示设备指针
+ * @return 0 成功，负值失败
+ */
+int disp_dev_unregister(disp_dev_t *dev);
+
+/**
+ * @brief 释放显示设备引用
+ *
+ * 对应 disp_dev_find 获取的引用。
+ * 每次 find 调用成功后必须配对调用 put。
+ *
+ * @param dev 显示设备指针（可为 NULL）
+ */
+void disp_dev_put(disp_dev_t *dev);
+
+/**
  * @brief 按名称查找显示设备
+ *
+ * 内部持有 disp_dev_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 disp_dev_put。
  *
  * @param name 设备名称 ("fb0", "fb1", ...)
  * @return 找到返回设备指针，否则 NULL

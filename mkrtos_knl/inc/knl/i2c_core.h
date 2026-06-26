@@ -15,6 +15,7 @@
 #include <chardev.h>
 #include <semaphore.h>
 #include <mutex.h>
+#include <ref.h>
 
 /* ================================================================
  * I2C 速度常量
@@ -183,6 +184,7 @@ struct i2c_bus
 
     /* 同步 */
     mutex_t             lock;           //!< 互斥锁（保护传输 + 配置修改）
+    ref_counter_t       ref;            //!< 引用计数
 
     /* 传输状态机（核心层管理） */
     i2c_msg_t          *cur_msgs;       //!< 当前传输消息数组
@@ -212,6 +214,7 @@ struct i2c_bus
  *
  * 验证参数，初始化同步对象，注册内嵌的 chardev，加入全局总线列表。
  * 重复 bus_id 或 name 返回 -EEXIST。
+ * 内部持有 i2c_bus_list_lock mutex 保护链表并发访问。
  *
  * @param bus I2C 总线指针
  * @return 0 成功，负值失败
@@ -219,7 +222,31 @@ struct i2c_bus
 int i2c_bus_register(i2c_bus_t *bus);
 
 /**
+ * @brief 注销 I2C 总线
+ *
+ * 从全局总线列表中移除总线并注销内嵌 chardev。
+ * 调用者需确保引用计数为 0（所有 _put 已调用）。
+ *
+ * @param bus I2C 总线指针
+ * @return 0 成功，负值失败
+ */
+int i2c_bus_unregister(i2c_bus_t *bus);
+
+/**
+ * @brief 释放 I2C 总线引用
+ *
+ * 对应 i2c_bus_find/i2c_bus_find_by_name 获取的引用。
+ * 每次 find 调用成功后必须配对调用 put。
+ *
+ * @param bus I2C 总线指针（可为 NULL）
+ */
+void i2c_bus_put(i2c_bus_t *bus);
+
+/**
  * @brief 按 bus_id 查找总线
+ *
+ * 内部持有 i2c_bus_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 i2c_bus_put。
  *
  * @param bus_id 总线编号 (0/1/2)
  * @return 找到返回总线指针，否则 NULL
@@ -228,6 +255,9 @@ i2c_bus_t *i2c_bus_find(int bus_id);
 
 /**
  * @brief 按名称查找总线
+ *
+ * 内部持有 i2c_bus_list_lock mutex 保护链表遍历，
+ * 成功时递增引用计数。调用者使用完毕后必须调用 i2c_bus_put。
  *
  * @param name 总线名称 ("i2c0"/"i2c1"/"i2c2")
  * @return 找到返回总线指针，否则 NULL

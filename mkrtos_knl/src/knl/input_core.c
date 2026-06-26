@@ -14,11 +14,17 @@
 #include <poll.h>
 #include <string.h>
 #include <auto_call.h>
+#include <mutex.h>
 
 /**
- * @brief 全局输入设备链表
+ * @brief 全局输入设备链表（由 input_dev_list_lock 保护）
  */
 static slist_head_t input_dev_list = SLIST_HEAD_INIT(input_dev_list);
+
+/**
+ * @brief 全局输入设备链表互斥锁
+ */
+static mutex_t input_dev_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明
@@ -115,11 +121,14 @@ static int input_ringbuf_get(input_dev_t *dev, input_event_t *ev)
 int input_dev_register(input_dev_t *dev)
 {
     input_dev_t *exist;
+    int ret = 0;
 
     if (!dev || !dev->name || !dev->ev_buf || dev->buf_size <= 0)
     {
         return -EINVAL;
     }
+
+    mutex_lock(&input_dev_list_lock);
 
     /* 检查重名 */
     slist_foreach(exist, &input_dev_list, node)
@@ -127,12 +136,14 @@ int input_dev_register(input_dev_t *dev)
         if (exist->name && dev->name &&
             strcmp(exist->name, dev->name) == 0)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
     /* 初始化锁 */
     spinlock_init(&dev->lock);
+    ref_counter_init(&dev->ref);
 
     /* 信号量由驱动通过 input_dev_enable_blocking() 单独初始化 */
     dev->blocking_ready = FALSE;
@@ -148,37 +159,92 @@ int input_dev_register(input_dev_t *dev)
     dev->dev.ops  = &input_chardev_ops;
     dev->dev.flags = 0;
 
-    int ret = chardev_register(&dev->dev);
+    ret = chardev_register(&dev->dev);
     if (ret < 0)
     {
-        return ret;
+        goto out;
     }
 
     /* 加入全局链表 */
     INIT_SLIST_HEAD(&dev->node);
     slist_add_append(&input_dev_list, &dev->node);
 
-    return 0;
+out:
+    mutex_unlock(&input_dev_list_lock);
+    return ret;
 }
 
 input_dev_t *input_dev_find(const char *name)
 {
     input_dev_t *dev;
+    input_dev_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&input_dev_list_lock);
+
     slist_foreach(dev, &input_dev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
-            return dev;
+            found = dev;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&input_dev_list_lock);
+    return found;
+}
+
+int input_dev_unregister(input_dev_t *dev)
+{
+    input_dev_t *iter;
+    bool_t found = FALSE;
+
+    if (!dev)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&input_dev_list_lock);
+
+    /* 验证设备确实在全局链表中 */
+    slist_foreach(iter, &input_dev_list, node)
+    {
+        if (iter == dev)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        mutex_unlock(&input_dev_list_lock);
+        return -ENOENT;
+    }
+
+    /* 从全局链表移除 */
+    slist_del(&dev->node);
+
+    mutex_unlock(&input_dev_list_lock);
+
+    /* 注销内嵌 chardev */
+    return chardev_unregister(&dev->dev);
+}
+
+void input_dev_put(input_dev_t *dev)
+{
+    if (!dev)
+    {
+        return;
+    }
+
+    ref_counter_dec(&dev->ref);
 }
 
 /* ================================================================
@@ -471,7 +537,7 @@ static int input_chardev_poll(void *priv, int events)
  */
 static void input_core_init(void)
 {
-    /* 所有初始化已在 input_dev_register 中完成 */
+    mutex_init(&input_dev_list_lock);
 }
 
 INIT_ONBOOT(input_core_init);

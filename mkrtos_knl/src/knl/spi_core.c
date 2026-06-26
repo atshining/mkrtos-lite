@@ -18,9 +18,14 @@
 #include <auto_call.h>
 
 /**
- * @brief 全局 SPI 总线链表
+ * @brief 全局 SPI 总线链表（由 spi_bus_list_lock 保护）
  */
 static slist_head_t spi_bus_list = SLIST_HEAD_INIT(spi_bus_list);
+
+/**
+ * @brief 全局 SPI 总线链表互斥锁
+ */
+static mutex_t spi_bus_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明（定义见文件末尾）
@@ -54,18 +59,22 @@ static const chardev_ops_t spi_chardev_ops = {
 int spi_bus_register(spi_bus_t *bus)
 {
     spi_bus_t *exist;
+    int ret = 0;
 
     if (!bus || !bus->name || !bus->ops)
     {
         return -EINVAL;
     }
 
+    mutex_lock(&spi_bus_list_lock);
+
     /* 检查重复 bus_id */
     slist_foreach(exist, &spi_bus_list, node)
     {
         if (exist->bus_id == bus->bus_id)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
@@ -75,12 +84,14 @@ int spi_bus_register(spi_bus_t *bus)
         if (exist->name && bus->name &&
             strcmp(exist->name, bus->name) == 0)
         {
-            return -EEXIST;
+            ret = -EEXIST;
+            goto out;
         }
     }
 
     /* 初始化 mutex */
     mutex_init(&bus->lock);
+    ref_counter_init(&bus->ref);
     bus->in_progress = FALSE;
     bus->irq_mode = 0; /* 默认轮询模式 */
 
@@ -93,48 +104,113 @@ int spi_bus_register(spi_bus_t *bus)
     bus->dev.priv = bus;
     bus->dev.ops = &spi_chardev_ops;
     bus->dev.flags = 0;
-    chardev_register(&bus->dev);
+    ret = chardev_register(&bus->dev);
+    if (ret < 0)
+    {
+        goto out;
+    }
 
     /* 加入全局列表 */
     INIT_SLIST_HEAD(&bus->node);
     slist_add_append(&spi_bus_list, &bus->node);
 
-    return 0;
+out:
+    mutex_unlock(&spi_bus_list_lock);
+    return ret;
 }
 
 spi_bus_t *spi_bus_find(int bus_id)
 {
     spi_bus_t *bus;
+    spi_bus_t *found = NULL;
+
+    mutex_lock(&spi_bus_list_lock);
 
     slist_foreach(bus, &spi_bus_list, node)
     {
         if (bus->bus_id == bus_id)
         {
-            return bus;
+            found = bus;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&spi_bus_list_lock);
+    return found;
 }
 
 spi_bus_t *spi_bus_find_by_name(const char *name)
 {
     spi_bus_t *bus;
+    spi_bus_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
+    mutex_lock(&spi_bus_list_lock);
+
     slist_foreach(bus, &spi_bus_list, node)
     {
         if (bus->name && strcmp(bus->name, name) == 0)
         {
-            return bus;
+            found = bus;
+            ref_counter_inc(&found->ref);
+            break;
         }
     }
 
-    return NULL;
+    mutex_unlock(&spi_bus_list_lock);
+    return found;
+}
+
+int spi_bus_unregister(spi_bus_t *bus)
+{
+    spi_bus_t *iter;
+    bool_t found = FALSE;
+
+    if (!bus)
+    {
+        return -EINVAL;
+    }
+
+    mutex_lock(&spi_bus_list_lock);
+
+    /* 验证总线确实在全局链表中 */
+    slist_foreach(iter, &spi_bus_list, node)
+    {
+        if (iter == bus)
+        {
+            found = TRUE;
+            break;
+        }
+    }
+
+    if (!found)
+    {
+        mutex_unlock(&spi_bus_list_lock);
+        return -ENOENT;
+    }
+
+    /* 从全局链表移除 */
+    slist_del(&bus->node);
+
+    mutex_unlock(&spi_bus_list_lock);
+
+    /* 注销内嵌 chardev */
+    return chardev_unregister(&bus->dev);
+}
+
+void spi_bus_put(spi_bus_t *bus)
+{
+    if (!bus)
+    {
+        return;
+    }
+
+    ref_counter_dec(&bus->ref);
 }
 
 /* ================================================================
@@ -596,12 +672,13 @@ static int spi_chardev_poll(void *priv, int events)
 /**
  * @brief SPI 核心层初始化
  *
- * 总线由各驱动通过 INIT_HIGH_HAD（103）调用 spi_bus_register 注册，
- * spi_bus_register 内部已完成 chardev 注册。核心层无需额外初始化。
+ * 初始化 spi_bus_list_lock mutex。
+ * 使用 INIT_LOW_HARD(102) 确保在驱动 INIT_HIGH_HAD(103) 调用
+ * spi_bus_register 之前完成初始化。
  */
 static void spi_core_init(void)
 {
-    /* 所有初始化已在 spi_bus_register 中完成 */
+    mutex_init(&spi_bus_list_lock);
 }
 
-INIT_ONBOOT(spi_core_init);
+INIT_LOW_HARD(spi_core_init);
