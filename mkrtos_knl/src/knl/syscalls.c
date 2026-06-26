@@ -11,6 +11,7 @@
 #include <semaphore.h>
 #include <message_queue.h>
 #include <condvar.h>
+#include <rwlock.h>
 #include <sync_name.h>
 #include <ref.h>
 #include <task.h>
@@ -487,6 +488,15 @@ static long sys_sync_create_named(entry_frame_t *entry)
         break;
     }
 #endif
+#if IS_ENABLED(CONFIG_RWLOCK)
+    case 4: { /* rwlock */
+        rwlock_t *rw = rwlock_create_named(name, &existed);
+        if (!rw)
+            return -ENOMEM;
+        kobj = &rw->kobj;
+        break;
+    }
+#endif
     default:
         return -EINVAL;
     }
@@ -539,6 +549,9 @@ static long sys_sync_open_named(entry_frame_t *entry)
     case 2: ktype = MESSAGE_QUEUE_KOBJ_TYPE;break;
 #if IS_ENABLED(CONFIG_CONDVAR)
     case 3: ktype = CONDVAR_KOBJ_TYPE;      break;
+#endif
+#if IS_ENABLED(CONFIG_RWLOCK)
+    case 4: ktype = RWLOCK_KOBJ_TYPE;       break;
 #endif
     default: return -EINVAL;
     }
@@ -1368,6 +1381,151 @@ static long sys_condvar_destroy(entry_frame_t *entry)
 #endif /* CONFIG_CONDVAR */
 
 /* ================================================================
+ * 读写锁系统调用
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_RWLOCK)
+static long sys_rwlock_create(entry_frame_t *entry)
+{
+    (void)entry;
+    task_t *task = task_get_current();
+    rwlock_t *rw;
+    int handle;
+
+    rw = rwlock_create();
+    if (!rw)
+        return -ENOMEM;
+
+    handle = task_sync_alloc(task, &rw->kobj);
+    if (handle < 0)
+    {
+        kobject_list_remove(&rw->kobj);
+        return handle;
+    }
+
+    return handle;
+}
+
+static long sys_rwlock_read_lock(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
+                        | ((uint64_t)SYSCALL_ARG2(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+    return rwlock_read_lock_timeout_ns(rw, timeout_ns);
+}
+
+static long sys_rwlock_read_unlock(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+    return rwlock_read_unlock(rw);
+}
+
+static long sys_rwlock_write_lock(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
+                        | ((uint64_t)SYSCALL_ARG2(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+    return rwlock_write_lock_timeout_ns(rw, timeout_ns);
+}
+
+static long sys_rwlock_write_unlock(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+    return rwlock_write_unlock(rw);
+}
+
+static long sys_rwlock_destroy(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+
+    /* 先解除名称绑定（若有） */
+    sync_name_unregister_for_kobj(kobj);
+
+    /* 先从 task 的 handle 表移除，再销毁内核对象 */
+    task_sync_free(task, handle);
+    rwlock_destroy(rw);
+
+    return 0;
+}
+
+static long sys_rwlock_get_count(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    rwlock_t *rw;
+    int readers;
+    bool_t writing;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+        return -EINVAL;
+
+    rw = container_of(kobj, rwlock_t, kobj);
+    (void)rwlock_get_count(rw, &readers, &writing, NULL);
+
+    /*
+     * 返回值打包：低 16 位为 readers 计数，bit 16 为 writing 标志。
+     * 负 readers 不应出现，但若出现则截断。
+     */
+    return (long)((readers & 0xFFFF) | (writing ? (1 << 16) : 0));
+}
+#else
+#define sys_rwlock_create       NULL
+#define sys_rwlock_read_lock    NULL
+#define sys_rwlock_read_unlock  NULL
+#define sys_rwlock_write_lock   NULL
+#define sys_rwlock_write_unlock NULL
+#define sys_rwlock_destroy      NULL
+#define sys_rwlock_get_count    NULL
+#endif /* CONFIG_RWLOCK */
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1435,6 +1593,13 @@ syscall_t *syscall_table[] = {
     sys_condvar_signal,      // 55 SYSCALL_CONDVAR_SIGNAL
     sys_condvar_broadcast,   // 56 SYSCALL_CONDVAR_BROADCAST
     sys_condvar_destroy,     // 57 SYSCALL_CONDVAR_DESTROY
+    sys_rwlock_create,       // 58 SYSCALL_RWLOCK_CREATE
+    sys_rwlock_read_lock,    // 59 SYSCALL_RWLOCK_READ_LOCK
+    sys_rwlock_read_unlock,  // 60 SYSCALL_RWLOCK_READ_UNLOCK
+    sys_rwlock_write_lock,   // 61 SYSCALL_RWLOCK_WRITE_LOCK
+    sys_rwlock_write_unlock, // 62 SYSCALL_RWLOCK_WRITE_UNLOCK
+    sys_rwlock_destroy,      // 63 SYSCALL_RWLOCK_DESTROY
+    sys_rwlock_get_count,    // 64 SYSCALL_RWLOCK_GET_COUNT
 };
 
 /* ================================================================

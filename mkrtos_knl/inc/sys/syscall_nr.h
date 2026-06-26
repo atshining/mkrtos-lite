@@ -66,3 +66,10 @@
 #define SYSCALL_CONDVAR_SIGNAL      55  /** arg0=cv_handle */
 #define SYSCALL_CONDVAR_BROADCAST   56  /** arg0=cv_handle */
 #define SYSCALL_CONDVAR_DESTROY     57  /** arg0=cv_handle */
+#define SYSCALL_RWLOCK_CREATE      58  /** rwlock_create(void) -> handle */
+#define SYSCALL_RWLOCK_READ_LOCK   59  /** arg0=handle, arg1/arg2=timeout_ns lo/hi */
+#define SYSCALL_RWLOCK_READ_UNLOCK 60  /** arg0=handle */
+#define SYSCALL_RWLOCK_WRITE_LOCK  61  /** arg0=handle, arg1/arg2=timeout_ns lo/hi */
+#define SYSCALL_RWLOCK_WRITE_UNLOCK 62 /** arg0=handle */
+#define SYSCALL_RWLOCK_DESTROY     63  /** arg0=handle */
+#define SYSCALL_RWLOCK_GET_COUNT   64  /** arg0=handle */

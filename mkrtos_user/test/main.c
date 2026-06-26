@@ -39,6 +39,9 @@ extern const test_suite_t g_suite_posix_timer;
 /* 条件变量测试套件 */
 extern const test_suite_t g_suite_condvar;
 
+/* 读写锁测试套件 */
+extern const test_suite_t g_suite_rwlock;
+
 /* POSIX 共享内存测试套件 */
 extern const test_suite_t g_suite_shm;
 
@@ -82,6 +85,9 @@ int main(int argc, char *argv[])
     usleep(50000);
 
     run_test_suite(&g_suite_condvar, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_rwlock, &total);
     usleep(50000);
 
     run_test_suite(&g_suite_poll, &total);

@@ -98,6 +98,21 @@ config CONDVAR
         (nanosecond precision), named cross-process condvars,
         signal/broadcast wakeup, and ISR-safe signal/broadcast.
 
+config RWLOCK
+    bool "Enable read-write lock support"
+    default y
+    help
+        Enable read-write lock (rwlock) support with writer-preference.
+        Read-write locks allow multiple readers to hold the lock
+        concurrently while writers get exclusive access. The
+        writer-preference policy prevents writer starvation by
+        blocking new readers when a writer is waiting.
+
+        Supports priority-sorted wait queues, timeout-based waiting
+        (nanosecond precision), named cross-process rwlocks, and
+        deadlock detection (writer cannot re-acquire as reader or
+        writer recursively).
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000

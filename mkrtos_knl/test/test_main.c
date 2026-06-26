@@ -29,6 +29,7 @@ extern test_suite_t mutex_test_suite;
 extern test_suite_t semaphore_test_suite;
 extern test_suite_t mq_test_suite;
 extern test_suite_t condvar_test_suite;
+extern test_suite_t rwlock_test_suite;
 extern test_suite_t workqueue_test_suite;
 extern test_suite_t timer_test_suite;
 extern test_suite_t wait_test_suite;
@@ -103,6 +104,7 @@ static const test_suite_t *test_suites[] = {
     &semaphore_test_suite,
     &mq_test_suite,
     &condvar_test_suite,
+    &rwlock_test_suite,
     &workqueue_test_suite,
 #if IS_ENABLED(CONFIG_KLOG)
         &klog_test_suite,

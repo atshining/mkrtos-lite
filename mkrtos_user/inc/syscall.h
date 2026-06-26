@@ -78,6 +78,13 @@
 #define SYS_condvar_signal     SYSCALL_CONDVAR_SIGNAL
 #define SYS_condvar_broadcast  SYSCALL_CONDVAR_BROADCAST
 #define SYS_condvar_destroy    SYSCALL_CONDVAR_DESTROY
+#define SYS_rwlock_create      SYSCALL_RWLOCK_CREATE
+#define SYS_rwlock_read_lock   SYSCALL_RWLOCK_READ_LOCK
+#define SYS_rwlock_read_unlock SYSCALL_RWLOCK_READ_UNLOCK
+#define SYS_rwlock_write_lock  SYSCALL_RWLOCK_WRITE_LOCK
+#define SYS_rwlock_write_unlock SYSCALL_RWLOCK_WRITE_UNLOCK
+#define SYS_rwlock_destroy     SYSCALL_RWLOCK_DESTROY
+#define SYS_rwlock_get_count   SYSCALL_RWLOCK_GET_COUNT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

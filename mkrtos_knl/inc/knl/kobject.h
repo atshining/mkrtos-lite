@@ -30,6 +30,7 @@ enum knl_obj_type
     POSIX_TIMER_KOBJ_TYPE,
     SHM_KOBJ_TYPE,
     CONDVAR_KOBJ_TYPE,
+    RWLOCK_KOBJ_TYPE,
     KNL_OBJ_TYPE_MAX,
 };
 /**

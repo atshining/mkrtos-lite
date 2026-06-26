@@ -546,3 +546,225 @@ static inline int condvar_destroy(int cv_handle)
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
+
+/* ================================================================
+ * 读写锁 (RWLock) 操作
+ *
+ * 写者优先读写锁，支持：
+ * - 多读者并发持有
+ * - 写者独占访问
+ * - 超时等待（毫秒/纳秒精度）
+ * - 命名对象（跨进程共享）
+ * ================================================================ */
+
+/**
+ * @brief 创建读写锁
+ * @return >=0 handle，失败返回 -1 并设置 errno
+ */
+static inline int rwlock_create(void)
+{
+    long r = __syscall(SYS_rwlock_create, 0, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 创建/打开命名读写锁（跨进程共享）
+ * @param name 名称（最多 31 字符）
+ * @return >=0 handle，-1 失败 (errno: ENOMEM)
+ */
+static inline int rwlock_create_named(const char *name)
+{
+    long r = __syscall4(SYS_sync_create_named, 4, (long)name, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 打开已存在的命名读写锁
+ * @param name 名称
+ * @return >=0 handle，-1 失败 (errno: ENOENT)
+ */
+static inline int rwlock_open_named(const char *name)
+{
+    long r = __syscall(SYS_sync_open_named, 4, (long)name, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 获取读锁（带毫秒超时）
+ *
+ * 若无写者持有且无写者等待，立即获取读锁并返回。
+ * 否则阻塞等待直到可获取或超时。
+ *
+ * @param handle     读写锁句柄
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @return 0 成功，-1 失败 (errno: EBUSY, ETIMEDOUT, EDEADLK, EIDRM)
+ */
+static inline int rwlock_read_lock(int handle, unsigned long timeout_ms)
+{
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_rwlock_read_lock, handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 获取读锁（带纳秒超时）
+ *
+ * @param handle     读写锁句柄
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @return 0 成功，-1 失败
+ */
+static inline int rwlock_read_lock_ns(int handle, unsigned long long timeout_ns)
+{
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_rwlock_read_lock, handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试获取读锁（非阻塞）
+ * @param handle 读写锁句柄
+ * @return 0 成功，-1 失败 (errno=EBUSY 表示锁不可用)
+ */
+static inline int rwlock_read_trylock(int handle)
+{
+    return rwlock_read_lock_ns(handle, 0);
+}
+
+/**
+ * @brief 释放读锁
+ * @param handle 读写锁句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int rwlock_read_unlock(int handle)
+{
+    long r = __syscall(SYS_rwlock_read_unlock, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 获取写锁（带毫秒超时）
+ *
+ * 若 readers==0 且 writing==false，立即获取写锁并返回。
+ * 否则阻塞等待直到可获取或超时。
+ *
+ * @param handle     读写锁句柄
+ * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @return 0 成功，-1 失败 (errno: EBUSY, ETIMEDOUT, EDEADLK, EIDRM)
+ */
+static inline int rwlock_write_lock(int handle, unsigned long timeout_ms)
+{
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_rwlock_write_lock, handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 获取写锁（带纳秒超时）
+ *
+ * @param handle     读写锁句柄
+ * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @return 0 成功，-1 失败
+ */
+static inline int rwlock_write_lock_ns(int handle, unsigned long long timeout_ns)
+{
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall(SYS_rwlock_write_lock, handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 尝试获取写锁（非阻塞）
+ * @param handle 读写锁句柄
+ * @return 0 成功，-1 失败 (errno=EBUSY 表示锁不可用)
+ */
+static inline int rwlock_write_trylock(int handle)
+{
+    return rwlock_write_lock_ns(handle, 0);
+}
+
+/**
+ * @brief 释放写锁
+ * @param handle 读写锁句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int rwlock_write_unlock(int handle)
+{
+    long r = __syscall(SYS_rwlock_write_unlock, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 销毁读写锁
+ * @param handle 读写锁句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int rwlock_destroy(int handle)
+{
+    long r = __syscall(SYS_rwlock_destroy, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 查询读写锁当前状态
+ *
+ * 返回值编码：
+ * - 低 16 位 (bits 0-15): 当前读者数量
+ * - bit 16: 写者是否活跃 (1 = 有写者)
+ *
+ * @param handle 读写锁句柄
+ * @return >=0 编码后的状态，-1 失败
+ */
+static inline int rwlock_get_count(int handle)
+{
+    long r = __syscall(SYS_rwlock_get_count, handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 查询读写锁当前读者数量
+ * @return >=0 读者数，-1 失败
+ */
+static inline int rwlock_get_readers(int handle)
+{
+    int r = rwlock_get_count(handle);
+    if (r < 0) return -1;
+    return r & 0xFFFF;
+}
+
+/**
+ * @brief 查询读写锁当前是否有写者
+ * @return 1 有写者，0 无写者，-1 失败
+ */
+static inline int rwlock_is_writing(int handle)
+{
+    int r = rwlock_get_count(handle);
+    if (r < 0) return -1;
+    return (r >> 16) & 1;
+}
