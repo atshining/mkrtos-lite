@@ -112,6 +112,7 @@ workqueue_t *workqueue_create(const char *name, int worker_prio, size_t stack_si
         kmem_free(wq);
         return NULL;
     }
+    kobject_set_name(&worker->kobj, name);
     wq->worker = worker;
 
     wq->kobj.release = workqueue_release;
@@ -130,6 +131,7 @@ int workqueue_init(workqueue_t *wq, const char *name, int worker_prio, size_t st
     if (!worker)
         return -ENOMEM;
 
+    kobject_set_name(&worker->kobj, name);
     wq->worker = worker;
 
     /*

@@ -160,6 +160,20 @@ config TIME_SLICE_TICKS
         by another thread of the same priority. Set to 0 to disable
         time-slicing (cooperative scheduling only within same priority).
 
+config THREAD_STAT
+    bool "Thread CPU and stack usage statistics"
+    default y
+    help
+        Track per-thread CPU runtime (in nanoseconds) and kernel stack
+        high-water mark. Enables 'ps' and 'top' shell commands for
+        inspecting thread information at runtime.
+
+        Adds ~20 bytes per thread (runtime_ns, last_sched_ns, sched_count)
+        and one time_now_ns() call per context switch. Stack usage tracking
+        fills the kernel stack with a known pattern at thread creation.
+
+        If unsure, say Y — the overhead is negligible for most systems.
+
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."
     default 128

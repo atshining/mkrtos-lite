@@ -12,7 +12,7 @@ typedef struct kobject kobject_t;
 
 typedef bool_t (*kobj_release_t)(kobject_t *kobj);
 
-#define KOBJ_NAME_SIZE 4
+#define KOBJ_NAME_SIZE 6
 
 /**
  * @brief 对象的类型
@@ -90,3 +90,16 @@ void kobject_list_init(void);
 void kobject_list_add_unlock(kobject_t *kobj);
 void kobject_list_add(kobject_t *kobj);
 bool_t kobject_list_remove(kobject_t *kobj);
+
+/**
+ * @brief 安全遍历指定类型的所有内核对象
+ *
+ * @param type 对象类型 (THREAD_KOBJ_TYPE 等)
+ * @param cb   回调函数，返回 FALSE 停止遍历
+ * @param arg  透传给回调的用户参数
+ *
+ * @note 内部持有 kobj_list 互斥锁，回调在锁保护下执行。
+ *       回调中不得休眠或获取其他可能导致死锁的锁。
+ */
+void kobject_foreach(enum knl_obj_type type,
+                     bool_t (*cb)(kobject_t *, void *), void *arg);

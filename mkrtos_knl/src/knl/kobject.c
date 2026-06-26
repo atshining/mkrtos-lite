@@ -83,3 +83,19 @@ void kobject_invalidate(kobject_t *kobj)
     assert(!spinlock_is_invalidation(&kobj->lock));
     spinlock_invalidate(&kobj->lock);
 }
+
+void kobject_foreach(enum knl_obj_type type,
+                     bool_t (*cb)(kobject_t *, void *), void *arg)
+{
+    kobject_t *kobj;
+
+    assert(type < KNL_OBJ_TYPE_MAX);
+
+    kobj_list_lock();
+    slist_foreach(kobj, &kobj_list[type], node)
+    {
+        if (!cb(kobj, arg))
+            break;
+    }
+    kobj_list_unlock();
+}

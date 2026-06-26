@@ -71,6 +71,7 @@ static void init(void *arg)
     print_mkrtos_info();
     idel_thread = thread_create_run(1024, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
+    kobject_set_name(&idel_thread->kobj, "idle");
 
 #if CONFIG_SHM_POOL_SIZE > 0
     /* 内核任务运行在特权模式，直接标记 shm 池已映射 */
@@ -104,6 +105,9 @@ void knl_task_init(void)
 
     ret = thread_init(&knl_thread, 0, FALSE);
     assert(ret >= 0);
+    thread_assign_tid(&knl_thread);
+    assert(knl_thread.tid >= 0);
+    kobject_set_name(&knl_thread.kobj, "init");
 
     assert(!((umword_t)_sstack & (8 - 1))); // 8字节对齐
 

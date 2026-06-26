@@ -54,6 +54,15 @@ static void thread_id_free(int tid)
     cpulock_set(status);
 }
 
+int thread_assign_tid(thread_t *th)
+{
+    if (th->tid >= 0)
+        return th->tid; /* 已持有有效 TID，幂等 */
+
+    th->tid = thread_id_alloc();
+    return th->tid;
+}
+
 static bool_t thread_release(kobject_t *kobj)
 {
     thread_t *th = container_of(kobj, thread_t, kobj);
@@ -127,6 +136,9 @@ static void thread_init_inner(thread_t *th)
     th->usp_bottom = NULL;
     th->usp_size = 0;
     th->tid = -1;
+    th->runtime_ns = 0;
+    th->last_sched_ns = 0;
+    th->sched_count = 0;
     timer_init(&th->sleep_timer, NULL, NULL);
 }
 int thread_init(thread_t *th, int prio, int is_lock)
@@ -182,6 +194,10 @@ thread_t *thread_create(size_t stack_size, int prio)
         kobject_list_remove(&th->kobj);
         return NULL;
     }
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+    /* 用 0x55 填充内核栈，用于最大使用量检测 */
+    memset(th->k_stack, 0x55, stack_size);
+#endif
     /* 运行时验证 8 字节对齐 */
     if (((umword_t)th & 7) != 0)
         printk("WARN: thread_t not 8-byte aligned: %p\n", th);
@@ -347,3 +363,61 @@ void thread_delete(thread_t *target)
 
     cpulock_set(status);
 }
+
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+
+static bool_t thread_foreach_cb(kobject_t *kobj, void *arg)
+{
+    struct {
+        bool_t (*cb)(thread_t *, void *);
+        void *arg;
+    } *ctx = (void *)arg;
+
+    thread_t *th = container_of(kobj, thread_t, kobj);
+    return ctx->cb(th, ctx->arg);
+}
+
+void thread_foreach(bool_t (*cb)(thread_t *, void *), void *arg)
+{
+    struct {
+        bool_t (*cb)(thread_t *, void *);
+        void *arg;
+    } ctx = { cb, arg };
+
+    kobject_foreach(THREAD_KOBJ_TYPE, thread_foreach_cb, &ctx);
+}
+
+void thread_stack_fill(thread_t *th)
+{
+    if (th->k_stack && th->k_stack_size > 0)
+        memset(th->k_stack, 0x55, th->k_stack_size);
+}
+
+/**
+ * @brief 获取内核栈最大使用量（字节）
+ *
+ * 栈自高地址向低地址增长。从栈底（最低地址）向上扫描，
+ * 找到第一个非 0x55 字节即停止 — 该位置以上的字节已被使用过。
+ */
+size_t thread_stack_max_usage(thread_t *th)
+{
+    uint8_t *stack;
+    size_t i;
+
+    if (!th->k_stack || th->k_stack_size == 0)
+        return 0;
+
+    stack = (uint8_t *)th->k_stack;
+
+    for (i = 0; i < th->k_stack_size; i++)
+    {
+        if (stack[i] != 0x55)
+        {
+            /* 栈底[i]被写过 → 从 i 到栈顶都被使用过 */
+            return th->k_stack_size - i;
+        }
+    }
+    return 0; /* 栈从未被使用过 */
+}
+
+#endif /* CONFIG_THREAD_STAT */

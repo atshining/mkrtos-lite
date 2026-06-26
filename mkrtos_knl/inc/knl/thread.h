@@ -64,7 +64,12 @@ typedef struct thread
     int tid;                                //!< 全局唯一线程ID
     void (*deferred_cb)(struct thread *th); //!< 延迟回调（在安全点触发后自清）
     umword_t in_syscall : 1;                //!< >0 表示线程正在执行系统调用
-    umword_t magic;                         //!< maigc
+    
+    /* ---- CPU 占用率统计 ---- */
+    uint64_t runtime_ns;    /* 累计 CPU 运行时间（纳秒） */
+    uint64_t last_sched_ns; /* 最近一次被调度切入的时间戳（纳秒） */
+    uint32_t sched_count;   /* 调度切入次数 */
+    umword_t magic;         /* magic — 8字节对齐：sched_count(4B)+magic(4B)=8B */
 } thread_t;
 
 static inline int thread_get_prio(thread_t *th)
@@ -135,3 +140,36 @@ void thread_deferred_cb_set(thread_t *target, thread_deferred_cb_t cb);
  * - 目标为其他线程：设置 deferred_cb；若目标阻塞中则强制唤醒。
  */
 void thread_delete(thread_t *target);
+
+/**
+ * @brief 为尚未分配 TID 的线程分配全局唯一 TID
+ *
+ * 幂等操作：若已持有有效 TID (>=0) 则直接返回。
+ * 用于静态分配的线程（如 knl_thread）在运行时补分配 TID。
+ *
+ * @return >=0 分配到的 TID，<0 分配失败（TID 池耗尽）
+ */
+int thread_assign_tid(thread_t *th);
+
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+/**
+ * @brief 安全遍历所有线程
+ *
+ * 内部持锁遍历 kobj_list[THREAD_KOBJ_TYPE]。
+ * 回调返回 FALSE 可提前终止遍历。
+ */
+void thread_foreach(bool_t (*cb)(thread_t *, void *), void *arg);
+
+/**
+ * @brief 用已知模式填充内核栈（用于最大使用量检测）
+ */
+void thread_stack_fill(thread_t *th);
+
+/**
+ * @brief 获取内核栈最大使用量（字节）
+ *
+ * 从栈底向上扫描，找到第一个非填充模式的字节，
+ * 返回值 = k_stack_size - 首次非零偏移量。
+ */
+size_t thread_stack_max_usage(thread_t *th);
+#endif

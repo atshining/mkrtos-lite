@@ -73,6 +73,11 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
 
     assert(next_th->magic == THREAD_MAGIC);
 
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+    /* CPU 时间统计 — 单次读取时间戳，切出/切入共享 */
+    uint64_t now_ns = time_now_ns();
+#endif
+
     thread_t *cur_th = thread_get_current();
     if (cur_th)
     {
@@ -83,9 +88,20 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
             __asm__ __volatile__("MRS %0, PRIMASK" : "=r"(cur_th->sp.primask));
         else
             cur_th->sp.primask = 0;
+
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+        /* 累计当前线程的 CPU 运行时间 */
+        cur_th->runtime_ns += now_ns - cur_th->last_sched_ns;
+#endif
     }
     sche->cur_sche = next;
     mpu_switch_to();
+
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+    /* 新线程的 bookkeeping: 记录切入时间与调度次数 */
+    next_th->last_sched_ns = now_ns;
+    next_th->sched_count++;
+#endif
 
     /* ================================================================
      * 延迟回调重定向

@@ -25,6 +25,12 @@
 #include <string.h>
 #include <sync_name.h>
 #include <ref.h>
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+#include <wait.h>
+#include <thread.h>
+#include <task.h>
+#include <poll.h>
+#endif
 #if IS_ENABLED(CONFIG_YMODEM)
 #include <ymodem.h>
 #endif
@@ -1068,3 +1074,270 @@ static int cmd_sync(int argc, char *argv[])
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  sync, cmd_sync,
                  list named sync objects (mutex/sem/mq));
+
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+
+/* ================================================================
+ *  ps / top 命令 — 线程 CPU 占用率统计
+ * ================================================================ */
+
+/**
+ * @brief 将线程状态枚举转为可读字符串
+ */
+static const char *thread_state_str(enum thread_state status)
+{
+    enum thread_state base = status & ~(THREAD_WAKEUP_SIGNAL |
+                                        THREAD_WAKEUP_FORCE);
+    switch (base) {
+    case THREAD_IDLE:    return "IDLE";
+    case THREAD_SUSPEND: return "SUSP";
+    case THREAD_READY:   return "READY";
+    case THREAD_DYING:   return "DYING";
+    case THREAD_DEAD:    return "DEAD";
+    default:             return "????";
+    }
+}
+
+/**
+ * @brief 格式化一行线程信息（ps/top 共用）
+ */
+static void thread_print_line(Shell *s, thread_t *th, uint32_t cpu_pct)
+{
+    const char *name = kobject_get_name(&th->kobj);
+    size_t stack_used = thread_stack_max_usage(th);
+    int pid = th->tk ? (int)th->tk->pid : -1;
+    char line[104];
+
+    xsnprintf(line, sizeof(line),
+              "%-4d %-4d %-4d %-6s %-3lu%%  %-4lu/%-4lu %s\r\n",
+              th->tid,
+              pid,
+              thread_get_prio(th),
+              thread_state_str(th->status),
+              (unsigned long)cpu_pct,
+              (unsigned long)stack_used,
+              (unsigned long)th->k_stack_size,
+              (name && name[0]) ? name : "-");
+    shellWriteString(s, line);
+}
+
+/**
+ * @brief ps — 显示所有线程（CPU% 为启动以来占比）
+ */
+static bool_t cmd_ps_cb(thread_t *th, void *arg)
+{
+    Shell *s = (Shell *)arg;
+    uint64_t now_ns = time_now_ns();
+    uint32_t cpu_pct = (now_ns > 0)
+        ? (uint32_t)(th->runtime_ns * 100 / now_ns) : 0;
+
+    if (th->tid < 0)
+        return TRUE;
+
+    thread_print_line(s, th, cpu_pct);
+    return TRUE;
+}
+
+static int cmd_ps(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(s, "TID  PID  PRI  STATUS  CPU%  STACK(used/total)  NAME\r\n");
+    shellWriteString(s, "---- ---- ---- ------  ----  -----------------  ----\r\n");
+    thread_foreach(cmd_ps_cb, s);
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 ps, cmd_ps,
+                 show thread list with CPU/stack usage(ps));
+
+/* ---- top 命令 ---- */
+
+#define TOP_MAX_THREADS 128
+
+struct top_entry {
+    thread_t *th;
+    uint64_t  snap_ns;   /* pass 0: 快照值 */
+    uint64_t  delta_ns;  /* pass 1: 计算出的 delta */
+};
+
+struct top_ctx {
+    Shell *s;
+    int pass;              /* 0=快照, 1=计算 delta */
+    int count;
+    uint64_t total_delta;  /* pass 1 累加，用于归一化 */
+    struct top_entry entries[TOP_MAX_THREADS];
+};
+
+static bool_t top_cb(thread_t *th, void *arg)
+{
+    struct top_ctx *ctx = (struct top_ctx *)arg;
+
+    if (th->tid < 0)
+        return TRUE;
+
+    if (ctx->pass == 0)
+    {
+        /* 第一遍：收集快照 */
+        if (ctx->count >= TOP_MAX_THREADS)
+            return FALSE;
+        ctx->entries[ctx->count].th = th;
+        ctx->entries[ctx->count].snap_ns = th->runtime_ns;
+        ctx->entries[ctx->count].delta_ns = 0;
+        ctx->count++;
+    }
+    else
+    {
+        /* 第二遍：计算 delta，累加到 total_delta */
+        for (int i = 0; i < ctx->count; i++)
+        {
+            if (ctx->entries[i].th == th)
+            {
+                ctx->entries[i].delta_ns = th->runtime_ns - ctx->entries[i].snap_ns;
+                ctx->total_delta += ctx->entries[i].delta_ns;
+                break;
+            }
+        }
+    }
+    return TRUE;
+}
+
+/**
+ * @brief top — 每秒刷新线程 delta CPU 占用率（归一化，总和=100%），按 q 退出
+ */
+#define TOP_INTERVAL_TICKS (CONFIG_SYS_SCHE_HZ / 10) /* 100ms per chunk */
+#define TOP_CHUNKS 10                                /* 10 chunks = 1s */
+
+static int cmd_top(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(s, "top: press 'q' to quit\r\n");
+
+    for (;;)
+    {
+        struct top_ctx *ctx = kmem_alloc(sizeof(struct top_ctx));
+        if (!ctx)
+        {
+            shellWriteString(s, "top: no memory\r\n");
+            return -1;
+        }
+
+        ctx->s = s;
+        ctx->pass = 0;
+        ctx->count = 0;
+        ctx->total_delta = 0;
+
+        /* 第一遍：快照所有线程的 runtime_ns */
+        thread_foreach(top_cb, ctx);
+
+        /* 睡眠约 1 秒，每 100ms 检查一次是否有 'q' 输入 */
+        int quit = 0;
+        for (int i = 0; i < TOP_CHUNKS; i++)
+        {
+            schedule_timeout(TOP_INTERVAL_TICKS);
+
+            if (chardev_poll(shell_uart, POLLIN) & POLLIN)
+            {
+                uint8_t ch;
+                while (chardev_read(shell_uart, &ch, 1, O_NONBLOCK) > 0)
+                {
+                    if (ch == 'q' || ch == 'Q')
+                        quit = 1;
+                }
+                if (quit)
+                    break;
+            }
+        }
+
+        /* 第二遍：计算每个线程的 delta，累加 total_delta */
+        ctx->pass = 1;
+        thread_foreach(top_cb, ctx);
+
+        /* 基于总 delta 显示，舍入修正保证总和 = 100% */
+        {
+            uint32_t pcts[TOP_MAX_THREADS];
+            uint32_t sum_pct = 0;
+            int last_valid = -1;
+
+            /* 预计算所有百分比，使用四舍五入减少截断误差 */
+            for (int i = 0; i < ctx->count; i++)
+            {
+                uint32_t pct = (ctx->total_delta > 0)
+                    ? (uint32_t)((ctx->entries[i].delta_ns * 100
+                                  + ctx->total_delta / 2) / ctx->total_delta)
+                    : 0;
+                pcts[i] = pct;
+                sum_pct += pct;
+                if (ctx->entries[i].delta_ns > 0)
+                    last_valid = i;
+            }
+
+            /* 舍入误差修正：确保总和精确 = 100% */
+            if (last_valid >= 0 && sum_pct != 100)
+                pcts[last_valid] = (uint32_t)((int32_t)pcts[last_valid]
+                                              + 100 - (int32_t)sum_pct);
+
+            shellWriteString(s, "\r\nTID  PID  PRI  STATUS  CPU%  STACK(used/total)  NAME\r\n");
+            shellWriteString(s, "---- ---- ---- ------  ----  -----------------  ----\r\n");
+            for (int i = 0; i < ctx->count; i++)
+                thread_print_line(s, ctx->entries[i].th, pcts[i]);
+        }
+
+        kmem_free(ctx);
+
+        if (quit)
+            break;
+    }
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 top, cmd_top,
+                 show delta CPU/stack usage(top, q to quit));
+
+#endif /* CONFIG_THREAD_STAT */
+
+/* ================================================================
+ * uptime — 显示系统开机时间
+ * ================================================================ */
+
+/**
+ * @brief uptime — 显示系统自启动以来的运行时间
+ *
+ * 输出三种格式:
+ *   - 秒 + 微秒    : "123 s 456789 us"
+ *   - 带小数秒      : "123.456789 s"
+ *   - 总毫秒        : "123456 ms"
+ */
+static int cmd_uptime(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    (void)argc;
+    (void)argv;
+
+    uint64_t ns = time_now_ns();
+    uint64_t seconds = ns / 1000000000ULL;
+    uint64_t us      = (ns % 1000000000ULL) / 1000ULL;
+    uint64_t ms      = ns / 1000000ULL;
+
+    char buf[128];
+    xsnprintf(buf, sizeof(buf),
+              "uptime: %lu s %lu us  |  %lu.%06lu s  |  %lu ms\r\n",
+              (unsigned long)seconds,
+              (unsigned long)us,
+              (unsigned long)seconds,
+              (unsigned long)us,
+              (unsigned long)ms);
+    shellWriteString(s, buf);
+
+    return 0;
+}
+
+SHELL_EXPORT_CMD(
+    SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+    uptime, cmd_uptime,
+    show system uptime (s+us | decimal s | ms));
