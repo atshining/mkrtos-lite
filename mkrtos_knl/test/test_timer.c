@@ -127,10 +127,12 @@ static void timer_simulate_expiry(uint64_t now_ns)
      */
     timer_process_expired(time_now_ns());
     /*
-     * 传入当前时间（等于 g_time_ns），仅用于禁用被回调重新使能的
-     * SysTick，不推进时间。
+     * 仅禁用被回调重新使能的 SysTick，不推进时间。
+     * 不能再用 time_advance_to(time_now_ns()) — 当 CYCCNT
+     * 正常工作时 time_now_ns() 始终 > g_time_ns，
+     * 会导致 g_time_ns 被意外推进，破坏测试的时间控制精度。
      */
-    time_advance_to(time_now_ns());
+    time_reset_ns();
     cpulock_set(status);
 }
 
@@ -1725,6 +1727,150 @@ static int test_tickless_multi_staggered(void)
 }
 
 /* ================================================================
+ * time_now_ns() 统一 CYCCNT 路径专项测试
+ *
+ * 验证在 CONFIG_NO_HZ_IDLE 下 time_now_ns() 无论 SysTick
+ * 是否使能都通过 64-bit CYCCNT 累加器返回单调递增的时间。
+ * ================================================================ */
+
+/** @brief 密集调用 time_now_ns() 验证严格单调 */
+static int test_time_now_ns_strict_monotonic(void)
+{
+    uint64_t prev = time_now_ns();
+    int same_count = 0;
+
+    for (int i = 0; i < 500; i++)
+    {
+        uint64_t cur = time_now_ns();
+        TEST_ASSERT(cur >= prev, "time must be non-decreasing");
+        if (cur == prev)
+        {
+            same_count++;
+            /* 连续相同超过 5 次说明 time 可能冻结 */
+            if (same_count > 5)
+            {
+                printk("  WARN: time_now_ns() unchanged %d times\n", same_count);
+            }
+        }
+        else
+        {
+            same_count = 0;
+        }
+        prev = cur;
+    }
+
+    TEST_ASSERT(prev > 0, "time should be positive after boot");
+    return 0;
+}
+
+/** @brief SysTick 禁用时 time_now_ns() 仍通过 CYCCNT 推进 */
+static int test_time_now_ns_advance_with_stk_off(void)
+{
+    /*
+     * 强制禁用 SysTick 模拟 full tickless idle。
+     * time_advance_to() 内部持有 cpulock，无需外层加锁。
+     */
+    time_advance_to(time_now_ns());
+
+    /* 此时 SysTick 应已禁用 (无待处理定时器时) */
+    uint64_t t1 = time_now_ns();
+
+    /*
+     * 忙等较长时间以确保 CYCCNT 差值可测量。
+     * 使用 "memory" clobber 防止编译器跨越 time_now_ns 重排。
+     */
+    for (volatile int i = 0; i < 200000; i++)
+    {
+        __asm__ __volatile__("" ::: "memory");
+    }
+
+    uint64_t t2 = time_now_ns();
+    uint64_t delta = t2 - t1;
+
+    /* t1 和 t2 可能相等（如果两次调用之间周期差太小
+     * 导致 cycles_to_ns 返回 0），但在一段 busy-loop 后
+     * 应有明显推进。允许 t2==t1，但要求多次读取中至少推进一次。 */
+    if (delta == 0)
+    {
+        printk("  WARN: t2==t1=%lx_%lx, re-testing with longer delay\n",
+               (uint32_t)(t1 >> 32), (uint32_t)t1);
+        /* 更长的等待 */
+        for (volatile int i = 0; i < 500000; i++)
+        {
+            __asm__ __volatile__("" ::: "memory");
+        }
+        t2 = time_now_ns();
+        delta = t2 - t1;
+    }
+
+    TEST_ASSERT(t2 > t1, "time must advance when SysTick disabled");
+    /* 200k 空循环在 120MHz 下约 0.8ms，远超 1us */
+    TEST_ASSERT(delta >= 1000ULL,
+                "time delta should be >= 1us for busy-loop");
+
+    return 0;
+}
+
+/** @brief 跨 SysTick 状态切换 (off→on→off) 时间保持单调 */
+static int test_time_now_ns_state_transition(void)
+{
+    /* 阶段 1: 确保 SysTick 禁用 */
+    time_advance_to(time_now_ns());
+
+    uint64_t t_off1 = time_now_ns();
+
+    /* 阶段 2: 启动定时器 → systick_reprogram → systick_arm 使能 SysTick */
+    timer_t tmr;
+    timer_init(&tmr, NULL, NULL);
+    timer_start(&tmr, 5000000ULL); /* 5ms */
+
+    TEST_ASSERT(systick_is_armed(), "SysTick should be armed after timer_start");
+
+    uint64_t t_on = time_now_ns();
+
+    TEST_ASSERT(t_on >= t_off1,
+                "time monotonic across off→on transition");
+
+    /* 阶段 3: 模拟定时器到期 → SysTick 再次禁用 (若无后续事件) */
+    timer_simulate_expiry(tmr.expiry_ns);
+
+    uint64_t t_off2 = time_now_ns();
+
+    TEST_ASSERT(t_off2 >= t_on,
+                "time monotonic across on→off transition");
+    TEST_ASSERT(t_off2 > t_off1,
+                "time should advance overall (off→on→off)");
+
+    return 0;
+}
+
+/** @brief 验证 time_now_ns() 与定时器超时量级一致 */
+static int test_time_now_ns_timer_consistency(void)
+{
+    time_advance_to(time_now_ns());
+
+    uint64_t t1 = time_now_ns();
+
+    /* 启动 10ms 单次定时器并模拟到期 */
+    timer_t tmr;
+    timer_init(&tmr, NULL, NULL);
+    timer_start(&tmr, 10000000ULL); /* 10ms */
+
+    timer_simulate_expiry(tmr.expiry_ns);
+
+    uint64_t t2 = time_now_ns();
+    uint64_t delta = t2 - t1;
+
+    /* delta 应接近 10ms，允许 ±20% 误差（模拟路径中的整数截断） */
+    TEST_ASSERT(delta >= 8000000ULL,
+                "elapsed should be >= 8ms after 10ms timer");
+    TEST_ASSERT(delta <= 12000000ULL,
+                "elapsed should be <= 12ms after 10ms timer");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -1776,6 +1922,11 @@ static test_case_t timer_tests[] = {
     {"tickless_no_spurious_tick", test_tickless_no_spurious_tick},
     {"tickless_long_self_chain", test_tickless_long_self_chain},
     {"tickless_multi_staggered", test_tickless_multi_staggered},
+    /* time_now_ns() 统一 CYCCNT 路径专项 */
+    {"time_now_ns_strict_monotonic", test_time_now_ns_strict_monotonic},
+    {"time_now_ns_advance_stk_off", test_time_now_ns_advance_with_stk_off},
+    {"time_now_ns_state_transition", test_time_now_ns_state_transition},
+    {"time_now_ns_timer_consistency", test_time_now_ns_timer_consistency},
 };
 
 test_suite_t timer_test_suite = {

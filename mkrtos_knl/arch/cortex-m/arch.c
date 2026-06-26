@@ -49,13 +49,24 @@ void sys_startup(void)
     // 初始化systick时钟
     SysTick_Config(SystemCoreClock / CONFIG_SYS_SCHE_HZ);
 
-    /* 初始化高精度时间基准 */
-    time_init_ns();
+    /*
+     * DWT CYCCNT 必须在 time_init_ns() 之前使能。
+     * time_init_ns() → time_sync_cyccnt_ref() 会读取 CYCCNT
+     * 作为 64-bit 周期计数器的初始参考点。若 DWT 未使能，
+     * 读取结果为 UNPREDICTABLE (ARMv7-M)，将导致
+     * time_now_ns() 在首次 SysTick ISR 前返回错误值。
+     *
+     * CoreSight 调试组件复位后可能处于锁定状态 (LAR)，
+     * 必须先写入解锁密钥，否则 DWT 寄存器写入会被静默忽略，
+     * CYCCNTENA 无法置位，周期计数器不计数。
+     */
+    (*(volatile uint32_t *)0xE0001FB0) = 0xC5ACCE55;       // DWT LAR unlock
+    (*(volatile uint32_t *)0xE000EDFC) |= (1UL << 24);     // DEMCR.TRCENA
+    (*(volatile uint32_t *)0xE0001004) = 0;                 // DWT_CYCCNT = 0
+    (*(volatile uint32_t *)0xE0001000) |= 1;                // DWT_CTRL.CYCCNTENA
 
-    /* 使能 DWT 周期计数器，用于高精度时间测量 */
-    (*(volatile uint32_t *)0xE000EDFC) |= (1UL << 24);   // DEMCR.TRCENA
-    (*(volatile uint32_t *)0xE0001004) = 0;               // DWT_CYCCNT = 0
-    (*(volatile uint32_t *)0xE0001000) |= 1;              // DWT_CTRL.CYCCNTENA
+    /* 初始化高精度时间基准（依赖已使能的 DWT CYCCNT） */
+    time_init_ns();
 }
 void sys_reset(void)
 {

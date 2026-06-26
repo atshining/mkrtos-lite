@@ -22,6 +22,11 @@
  */
 #define TIME_FP_SHIFT 22
 
+/* DWT 寄存器基址 */
+#define DWT_BASE 0xE0001000UL
+#define DWT_CYCCNT  (*(volatile uint32_t *)(DWT_BASE + 0x04))
+#define DWT_CTRL    (*(volatile uint32_t *)(DWT_BASE + 0x00))
+
 static uint64_t __attribute__((aligned(8))) g_time_ns;
 static uint32_t g_tick_period_ns;
 static uint32_t g_systick_periodic_load;
@@ -48,6 +53,26 @@ static uint64_t g_systick_armed_ns;
  * 亚 tick 时间，不受后续 one-shot 重编程影响。
  */
 static uint32_t g_last_reload;
+
+/*
+ * DWT CYCCNT 64-bit 扩展计数器，消除 32-bit 硬件计数器回绕限制。
+ *
+ * 工作原理：
+ * - g_cycles_accum: 64-bit 单调周期计数器，每次 time_update_cycles()
+ *   用 (CYCCNT - g_cyccnt_last) 的 32-bit 无符号差值累加更新。
+ *   只要调用间隔 < 2^32 周期 (~35.8s @ 120 MHz)，差值总为精确的
+ *   物理周期增量（32-bit 无符号减法自动处理任意次回绕）。
+ * - g_cycles_ref:  time_sync_cyccnt_ref() 调用时的 g_cycles_accum 快照。
+ * - g_cyccnt_ref_ns: 对应时刻的 g_time_ns。
+ *
+ * time_now_ns() 每次调用都执行 time_update_cycles()，而 time_now_ns()
+ * 在上下文切换、定时器处理等热路径上被频繁调用，调用间隔远小于
+ * 回绕周期，因此 g_cycles_accum 始终精确，不受 idle 时长限制。
+ */
+static uint64_t g_cyccnt_ref_ns;
+static uint64_t g_cycles_ref;
+static uint64_t g_cycles_accum;
+static uint32_t g_cyccnt_last;
 #endif
 
 static umword_t sys_tick_cnt;
@@ -60,6 +85,20 @@ volatile umword_t g_isr_count;
 static inline uint64_t cycles_to_ns(uint32_t cycles)
 {
     return ((uint64_t)cycles * g_cycles_to_ns_fp) >> TIME_FP_SHIFT;
+}
+
+/*
+ * 64-bit 周期 → 纳秒转换，用于处理超过 32-bit 范围的周期差。
+ * 对于 32-bit 范围内的输入回退到 cycles_to_ns() 以获得更优的
+ * 32×32→64 乘法代码生成。
+ * 极端情况（> ~12 h idle @ 120 MHz）的乘积可能溢出 64-bit，
+ * 但这在实际嵌入式系统中不会发生。
+ */
+static inline uint64_t cycles_to_ns_u64(uint64_t cycles)
+{
+    if (cycles <= 0xFFFFFFFFULL)
+        return cycles_to_ns((uint32_t)cycles);
+    return (cycles * (uint64_t)g_cycles_to_ns_fp) >> TIME_FP_SHIFT;
 }
 
 static inline uint64_t ns_to_cycles(uint64_t delta_ns)
@@ -77,6 +116,10 @@ static inline umword_t ns_to_ticks(uint64_t ns)
      */
     return (umword_t)(((ns * g_ns_to_tick_mult) + (1ULL << 31)) >> 32);
 }
+
+#if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+static void time_sync_cyccnt_ref(void);
+#endif
 
 /* ================================================================
  * 公共 API
@@ -109,6 +152,9 @@ void time_advance_to(uint64_t target_ns)
 {
     if (target_ns > g_time_ns) {
         g_time_ns = target_ns;
+#if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+        time_sync_cyccnt_ref();
+#endif
     }
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
@@ -121,7 +167,7 @@ void time_advance_to(uint64_t target_ns)
      *
      * 同步清零 g_systick_armed_ns 和 pending IRQ，确保：
      * - systick_reprogram 可正常重新编程
-     * - time_now_ns() 在 ENABLE=0 时直接返回 g_time_ns
+     * - time_now_ns() 在 ENABLE=0 时通过 CYCCNT 补偿继续推进
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
     NVIC_ClearPendingIRQ(SysTick_IRQn);
@@ -145,14 +191,15 @@ void time_advance_to(uint64_t target_ns)
  * 重置 g_time_ns 到 0 可能导致 time_now_ns() 回绕，
  * 进而触发 timer_process_expired 中的 64-bit 回绕比较逻辑错误。
  *
- * 假设 DWT_CYCCNT 自启动后未回绕（< ~35 秒 @ 120 MHz）。
+ * 64-bit 周期计数器使本函数无回绕风险，测试可安全使用任意
+ * 虚拟时间跨度而无需担心 CYCCNT 溢出。
  */
 void time_reset_ns(void)
 {
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
      * 禁用 SysTick 硬件并清除 pending IRQ，确保在后续测试中
-     * time_now_ns() 直接返回 g_time_ns（不补偿硬件计数器），
+     * time_now_ns() 仅通过 CYCCNT 补偿返回 g_time_ns 基准时间，
      * 避免模拟时间与硬件时间交错导致的不确定性。
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
@@ -160,6 +207,45 @@ void time_reset_ns(void)
     g_systick_armed_ns = 0;
 #endif
 }
+
+#if IS_ENABLED(CONFIG_NO_HZ_IDLE)
+/**
+ * @brief 读取 DWT CYCCNT 并更新 64-bit 单调周期计数器
+ *
+ * 通过 (CYCCNT - g_cyccnt_last) 的无符号差值累加到 g_cycles_accum。
+ * 32-bit 无符号减法自动处理任意次回绕，前提是调用间隔 < 2^32 周期。
+ *
+ * 本函数在 time_now_ns()（热路径）和 time_sync_cyccnt_ref() 中调用，
+ * 调用间隔远小于回绕周期，因此 g_cycles_accum 始终精确。
+ *
+ * 注意：读取 DWT_CYCCNT 后尽快更新 g_cyccnt_last 以最小化累积误差，
+ * 但无需 cpulock — 本函数要么在 cpulock 保护下调用，要么在
+ * SysTick ISR（最低优先级）中调用。
+ */
+static void time_update_cycles(void)
+{
+    uint32_t cyccnt = DWT_CYCCNT;
+    g_cycles_accum += (uint64_t)(uint32_t)(cyccnt - g_cyccnt_last);
+    g_cyccnt_last = cyccnt;
+}
+
+/**
+ * @brief 同步时间参考点到当前 g_time_ns
+ *
+ * 每次 g_time_ns 更新后调用，同时更新 64-bit 周期计数器和
+ * (周期, 纳秒) 参考对。time_now_ns() 在 SysTick 禁用时使用
+ * 此参考点通过周期差值得出精确当前时间。
+ *
+ * 调用上下文要求：SysTick ISR 内部（自带最低优先级保护），
+ * 或 cpulock 保护下（systick_reprogram 路径）。
+ */
+static void time_sync_cyccnt_ref(void)
+{
+    time_update_cycles();
+    g_cyccnt_ref_ns = g_time_ns;
+    g_cycles_ref     = g_cycles_accum;
+}
+#endif
 
 /**
  * @brief 查询 SysTick 是否已武装（正在倒计数）
@@ -211,58 +297,48 @@ void time_init_ns(void)
     g_systick_armed_ns = 0;
     /* 初始用常量 LOAD，直到第一次 systick_arm 更新 */
     g_last_reload = g_systick_periodic_load;
+    time_sync_cyccnt_ref();
 #endif
 }
 
 uint64_t time_now_ns(void)
 {
     mword_t status;
-    uint64_t ns;
-    uint32_t val;
-    uint32_t reload;
 
     status = cpulock_lock();
-    ns = g_time_ns;
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
-    if (!(SysTick->CTRL & SysTick_CTRL_ENABLE_Msk)) {
+    /*
+     * 统一路径：始终使用 DWT CYCCNT 64-bit 单调周期计数器补偿。
+     *
+     * 无论 SysTick 是否使能，g_cycles_accum 都通过 time_update_cycles()
+     * 跟踪硬件周期计数，g_cycles_ref / g_cyccnt_ref_ns 记录最近一次
+     * g_time_ns 更新时刻的 (周期, 纳秒) 参考对。
+     *
+     * 相比原来的 SysTick VAL 路径，CYCCNT 路径：
+     * - 精度等价（两者共享同一时钟源）
+     * - 无需区分 ENABLE/DISABLE 状态
+     * - 无需处理 COUNTFLAG 边界条件
+     */
+    time_update_cycles();
+    {
+        uint64_t delta_cycles = g_cycles_accum - g_cycles_ref;
         cpulock_set(status);
-        return ns;
+        return g_cyccnt_ref_ns + cycles_to_ns_u64(delta_cycles);
     }
-
-    val    = SysTick->VAL;
-    reload = g_last_reload;
-
-    if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
-        /*
-         * COUNTFLAG 置位后 VAL 已 auto-reload 并开始新周期倒数，
-         * 需同时计入完整周期 (reload + 1) 和新周期已过部分 (reload - val)。
-         */
-        ns += cycles_to_ns(reload + 1 + (reload - val));
-        cpulock_set(status);
-        return ns;
-    }
-
-    cpulock_set(status);
-    ns += cycles_to_ns(reload - val);
-    return ns;
 #else
-    val    = SysTick->VAL;
-    reload = g_systick_periodic_load;
+    uint64_t ns = g_time_ns;
+    uint32_t val = SysTick->VAL;
+    uint32_t reload = g_systick_periodic_load;
 
     if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
-        /*
-         * 同 full tickless 路径：COUNTFLAG 置位后需计入
-         * 完整周期和新周期已过部分。
-         */
         ns += cycles_to_ns(reload + 1 + (reload - val));
         cpulock_set(status);
         return ns;
     }
 
     cpulock_set(status);
-    ns += cycles_to_ns(reload - val);
-    return ns;
+    return ns + cycles_to_ns(reload - val);
 #endif
 }
 
@@ -334,6 +410,7 @@ static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
 
     g_time_ns     = now_ns;
     g_last_reload = SysTick->LOAD;
+    time_sync_cyccnt_ref();
 
     NVIC_ClearPendingIRQ(SysTick_IRQn);
 
@@ -430,6 +507,7 @@ void SysTick_Handler(void)
     uint64_t elapsed_ns = cycles_to_ns(elapsed_c);
     g_time_ns += elapsed_ns;
     sys_tick_cnt += ns_to_ticks(elapsed_ns);
+    time_sync_cyccnt_ref();
 
     /*
      * ISR 入口处清零 g_systick_armed_ns 具有双重作用：

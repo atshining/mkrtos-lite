@@ -34,7 +34,13 @@ static void timer_simulate_expiry(uint64_t now_ns)
     mword_t status = cpulock_lock();
     time_advance_to(now_ns);
     timer_process_expired(time_now_ns());
-    time_advance_to(time_now_ns());
+    /*
+     * 仅禁用被回调重新使能的 SysTick，不推进时间。
+     * 不能再用 time_advance_to(time_now_ns()) — 当 CYCCNT
+     * 正常工作时 time_now_ns() 始终 > g_time_ns，
+     * 会导致 g_time_ns 被意外推进。
+     */
+    time_reset_ns();
     cpulock_set(status);
 }
 
@@ -669,8 +675,19 @@ static int test_ptimer_gettime_remaining(void)
     timer_simulate_expiry(exp - 1000000000ULL); /* expiry - 1s */
     TEST_ASSERT(pt->overrun == 0, "not yet expired");
     TEST_ASSERT(posix_timer_gettime(pt, &curr) == 0, "gettime #2");
-    TEST_ASSERT(curr.it_value_tv_sec == 1, "remaining ~1s");
-    TEST_ASSERT(curr.it_value_tv_nsec >= 0, "remaining nsec ok");
+    /*
+     * 剩余时间应约为 1s。由于 CYCCNT 正常工作时 timer_simulate_expiry
+     * 与 gettime 之间存在真实的硬件耗时（数十微秒），time_now_ns()
+     * 会略大于 exp-1s，导致 rem_ns 略小于 1s 而 tv_sec=0。
+     * 这是正确的物理行为，非 bug。
+     */
+    TEST_ASSERT(curr.it_value_tv_sec == 0 || curr.it_value_tv_sec == 1,
+                "remaining ~1s");
+    if (curr.it_value_tv_sec == 0)
+        TEST_ASSERT(curr.it_value_tv_nsec >= 900000000,
+                    "remaining ~1s (nsec close to 1e9)");
+    else
+        TEST_ASSERT(curr.it_value_tv_nsec >= 0, "remaining nsec ok");
 
     TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
     return 0;
