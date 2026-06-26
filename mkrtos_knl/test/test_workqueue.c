@@ -881,6 +881,279 @@ static int test_wq_multiple_workqueues(void)
 }
 
 /* ================================================================
+ * 测试 Z: 回调内 schedule_work 自调度（立即重新提交）
+ * ================================================================ */
+
+static volatile int g_self_resched_count;
+static volatile int g_self_resched_err;
+
+static void work_cb_self_resched(work_item_t *work)
+{
+    g_self_resched_count++;
+    if (g_self_resched_count < 3)
+    {
+        /* 自调度：schedule_work 重新提交自身 */
+        int ret = schedule_work(work->wq, work);
+        if (ret != 0)
+            g_self_resched_err = ret;
+    }
+}
+
+static int test_wq_self_reschedule_immediate(void)
+{
+    reset_globals();
+    g_self_resched_count = 0;
+    g_self_resched_err = 0;
+    workqueue_t *wq = workqueue_create("wqSR", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_self_resched, 0);
+
+    schedule_work(wq, &work);
+    flush_workqueue(wq);
+
+    TEST_ASSERT(g_self_resched_err == 0,
+                "self-reschedule should succeed (return 0)");
+    TEST_ASSERT(g_self_resched_count == 3,
+                "self-rescheduled work should execute 3 times");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 AA: 回调内 schedule_delayed_work 自调度（延迟重新提交）
+ * ================================================================ */
+
+static volatile int g_self_delayed_count;
+static volatile int g_self_delayed_err;
+static volatile umword_t g_self_delayed_first_tick;
+
+static void work_cb_self_delayed(work_item_t *work)
+{
+    g_self_delayed_count++;
+    if (g_self_delayed_count == 1)
+    {
+        g_self_delayed_first_tick = sys_tick_cnt_get();
+        int ret = schedule_delayed_work(work->wq, work, time_ms_to_ticks(50));
+        if (ret != 0)
+            g_self_delayed_err = ret;
+    }
+}
+
+static int test_wq_self_reschedule_delayed(void)
+{
+    reset_globals();
+    g_self_delayed_count = 0;
+    g_self_delayed_err = 0;
+    workqueue_t *wq = workqueue_create("wqSD", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_self_delayed, 0);
+
+    schedule_work(wq, &work);
+
+    while (g_self_delayed_count < 2)
+        thread_schedule();
+
+    umword_t elapsed = sys_tick_cnt_get() - g_self_delayed_first_tick;
+    umword_t min_ticks = time_ms_to_ticks(40);
+
+    TEST_ASSERT(g_self_delayed_err == 0,
+                "self-reschedule delayed should succeed (return 0)");
+    TEST_ASSERT(g_self_delayed_count == 2,
+                "self-rescheduled delayed work should execute twice");
+    TEST_ASSERT(elapsed >= min_ticks,
+                "second execution should be delayed");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 AB: flush 正确等待自调度延迟工作
+ * ================================================================ */
+
+static volatile int g_flush_self_count;
+
+static void work_cb_flush_self(work_item_t *work)
+{
+    g_flush_self_count++;
+    if (g_flush_self_count == 1)
+    {
+        /* 自调度延迟工作 — flush 必须等待此重新执行完成 */
+        schedule_delayed_work(work->wq, work, time_ms_to_ticks(100));
+    }
+}
+
+static int test_wq_self_reschedule_flush_waits(void)
+{
+    reset_globals();
+    g_flush_self_count = 0;
+    workqueue_t *wq = workqueue_create("wqSF", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_flush_self, 0);
+
+    schedule_work(wq, &work);
+
+    /* flush 应在自调度延迟工作完成后才返回 */
+    umword_t start = sys_tick_cnt_get();
+    flush_workqueue(wq);
+    umword_t elapsed = sys_tick_cnt_get() - start;
+
+    TEST_ASSERT(g_flush_self_count == 2,
+                "self-rescheduled delayed work should execute twice");
+    TEST_ASSERT(elapsed >= time_ms_to_ticks(90),
+                "flush should have waited for delayed re-execution");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 AC: retry 模式 — 回调未就绪时延迟自调度重试
+ *
+ * 模拟 init_retry_worker 的使用场景：回调通过条件判断决定是
+ * 继续自调度重试还是结束循环。
+ * ================================================================ */
+
+static volatile int g_retry_count;
+static volatile int g_retry_ready_at;
+static volatile int g_retry_err;
+
+static void work_cb_retry(work_item_t *work)
+{
+    g_retry_count++;
+
+    if (g_retry_count >= g_retry_ready_at)
+    {
+        /* 就绪，停止重试（不再自调度） */
+        g_work_done_flag = 1;
+    }
+    else
+    {
+        /* 未就绪，延迟自调度重试 */
+        int ret = schedule_delayed_work(work->wq, work, time_ms_to_ticks(20));
+        if (ret != 0)
+            g_retry_err = ret;
+    }
+}
+
+static int test_wq_self_reschedule_retry_pattern(void)
+{
+    reset_globals();
+    g_retry_count = 0;
+    g_retry_err = 0;
+    g_retry_ready_at = 3;  /* 第 3 次回调时"就绪" */
+    workqueue_t *wq = workqueue_create("wqRT", 5, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_retry, 0);
+
+    schedule_work(wq, &work);
+
+    while (!g_work_done_flag)
+        thread_schedule();
+
+    TEST_ASSERT(g_retry_err == 0,
+                "retry self-reschedule should succeed (return 0)");
+    TEST_ASSERT(g_retry_count == 3,
+                "retry pattern should execute exactly 3 times");
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 AD: 外部线程调度正在 RUNNING 的 work 被拒绝
+ * ================================================================ */
+
+static volatile int g_ext_sched_ready;
+static volatile int g_ext_sched_try_done;
+
+static void work_cb_long_running(work_item_t *work)
+{
+    (void)work;
+    g_ext_sched_ready = 1;
+    /* 自旋直到外部线程尝试调度我们 */
+    while (!g_ext_sched_try_done)
+        schedule_timeout(1);
+}
+
+static int test_wq_external_schedule_running_rejected(void)
+{
+    reset_globals();
+    g_ext_sched_ready = 0;
+    g_ext_sched_try_done = 0;
+
+    workqueue_t *wq = workqueue_create("wqER", 0, 1024);
+    TEST_ASSERT(wq != NULL, "workqueue_create");
+
+    work_item_t work;
+    work_item_init(&work, work_cb_long_running, 0);
+
+    schedule_work(wq, &work);
+
+    /* 等待 worker 开始执行 */
+    while (!g_ext_sched_ready)
+        thread_schedule();
+
+    /* 外部线程（测试线程）尝试调度正在运行的 work */
+    int ret = schedule_work(wq, &work);
+    TEST_ASSERT(ret == -EBUSY,
+                "external thread scheduling running work should return -EBUSY");
+
+    g_ext_sched_try_done = 1;
+    flush_workqueue(wq);
+
+    workqueue_destroy(wq);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 AE: 回调内自调度到不同 wq 被拒绝
+ * ================================================================ */
+
+static workqueue_t *g_wq_other;
+static volatile int g_wrong_wq_err;
+
+static void work_cb_wrong_wq(work_item_t *work)
+{
+    (void)work;
+    /* 尝试自调度到另一个 wq — 应被拒绝 */
+    int ret = schedule_work(g_wq_other, work);
+    g_wrong_wq_err = ret;
+}
+
+static int test_wq_self_reschedule_wrong_wq_rejected(void)
+{
+    reset_globals();
+    g_wrong_wq_err = 0;
+    workqueue_t *wq1 = workqueue_create("wqW1", 0, 1024);
+    workqueue_t *wq2 = workqueue_create("wqW2", 0, 1024);
+    TEST_ASSERT(wq1 != NULL && wq2 != NULL, "workqueue_create");
+    g_wq_other = wq2;
+
+    work_item_t work;
+    work_item_init(&work, work_cb_wrong_wq, 0);
+
+    schedule_work(wq1, &work);
+    flush_workqueue(wq1);
+
+    TEST_ASSERT(g_wrong_wq_err == -EBUSY,
+                "self-reschedule to different wq should return -EBUSY");
+
+    workqueue_destroy(wq1);
+    workqueue_destroy(wq2);
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -909,6 +1182,12 @@ static test_case_t workqueue_tests[] = {
     {"seq_overflow_safety",            test_wq_seq_overflow_safety},
     {"work_resubmits_self",            test_wq_work_resubmits_self},
     {"multiple_workqueues",            test_wq_multiple_workqueues},
+    {"self_reschedule_immediate",          test_wq_self_reschedule_immediate},
+    {"self_reschedule_delayed",            test_wq_self_reschedule_delayed},
+    {"self_reschedule_flush_waits",        test_wq_self_reschedule_flush_waits},
+    {"self_reschedule_retry_pattern",      test_wq_self_reschedule_retry_pattern},
+    {"external_schedule_running_rejected", test_wq_external_schedule_running_rejected},
+    {"self_reschedule_wrong_wq_rejected",  test_wq_self_reschedule_wrong_wq_rejected},
     {"producer_consumer",              test_wq_producer_consumer},
 };
 

@@ -86,6 +86,10 @@ typedef struct workqueue {
     bool_t destroyed;                /**< 销毁哨兵 */
     bool_t worker_exited;            /**< worker 已退出（销毁同步用） */
     bool_t is_static;                /**< 静态初始化标记（deinit 不释放内存） */
+    work_item_t *current_work;       /**< 当前正在执行的工作项（空闲时为 NULL）
+                                         用于在 schedule 函数中检测自调度：
+                                         仅当 work == wq->current_work 时允许
+                                         回调内重新提交自身 */
 } workqueue_t;
 
 /* ================================================================
@@ -272,6 +276,9 @@ int schedule_delayed_work_from_isr_ns(workqueue_t *wq, work_item_t *work, uint64
  * - WORK_STATE_PENDING: 从 pending_list 中移除，状态恢复为 IDLE
  * - WORK_STATE_DELAYED: 停止定时器，从 delayed_list 移除，状态恢复为 IDLE
  * - WORK_STATE_RUNNING: 无法取消，返回 -EBUSY
+ *   （回调正在 worker 线程中执行，无法安全中断。若需要取消，
+ *   应在回调内通过共享标志自行提前返回，或使用 cancel_work 在
+ *   下一次调度前阻止。）
  * - WORK_STATE_IDLE/CANCELLED: 返回 -EALREADY
  *
  * @param work 要取消的工作项

@@ -92,6 +92,7 @@ static void workqueue_common_init(workqueue_t *wq, const char *name,
     wq->destroyed = FALSE;
     wq->worker_exited = FALSE;
     wq->is_static = is_static;
+    wq->current_work = NULL;
 }
 
 workqueue_t *workqueue_create(const char *name, int worker_prio, size_t stack_size)
@@ -158,15 +159,16 @@ static bool_t workqueue_release(kobject_t *kobj)
 static void worker_thread_entry(void *arg)
 {
     workqueue_t *wq = (workqueue_t *)arg;
-
+    bool_t need_sched = FALSE;
     for (;;)
     {
+        need_sched = FALSE;
         mword_t status = cpulock_lock();
 
         if (wq->destroyed)
         {
             wq->worker_exited = TRUE;
-            wake_up_all(&wq->flush_wq);
+            need_sched |= wake_up_all(&wq->flush_wq);
             cpulock_set(status);
             break;
         }
@@ -180,19 +182,30 @@ static void worker_thread_entry(void *arg)
             slist_del(&work->node);
             slist_init(&work->node);
             work->state = WORK_STATE_RUNNING;
+            wq->current_work = work;
 
             /* 开中断执行工作函数 */
             cpulock_set(status);
             work->func(work);
             status = cpulock_lock();
 
-            work->state = WORK_STATE_IDLE;
-            work->wq = NULL;
+            wq->current_work = NULL;
+
+            /*
+             * 若回调内未自调度（state 仍为 RUNNING），正常完成；
+             * 否则（state 已变为 PENDING 或 DELAYED），跳过重置，
+             * 由 schedule_*_inner 中已设置的新状态和 wq 指针接管。
+             */
+            if (work->state == WORK_STATE_RUNNING)
+            {
+                work->state = WORK_STATE_IDLE;
+                work->wq = NULL;
+            }
             wq->complete_seq++;
 
             if (!slist_is_empty(&wq->flush_wq.wait_list))
             {
-                wake_up_all(&wq->flush_wq);
+                need_sched |= wake_up_all(&wq->flush_wq);
             }
         }
 
@@ -212,6 +225,13 @@ static void worker_thread_entry(void *arg)
         }
 
         cpulock_set(status);
+
+        if (need_sched) {
+            thread_schedule();
+        }
+    }
+    if (need_sched) {
+        thread_schedule();
     }
 }
 
@@ -257,8 +277,22 @@ static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_i
 
     if (work->state != WORK_STATE_IDLE)
     {
-        ret = -EBUSY;
-        goto out;
+        /*
+         * 允许回调内自调度：同一 work item 的回调可重新提交自身。
+         * 需同时满足: (1) 状态为 RUNNING (2) 属于此 wq
+         * (3) 是 worker 当前正在执行的那个 work
+         * (4) 调用者是 worker 线程自身。
+         * 外部线程或跨 work 的调度仍返回 -EBUSY。
+         */
+        if (!(work->state == WORK_STATE_RUNNING &&
+              work->wq == wq &&
+              wq->current_work == work &&
+              thread_get_current() == wq->worker))
+        {
+            ret = -EBUSY;
+            goto out;
+        }
+        /* 自调度：继续执行提交逻辑 */
     }
 
     work->state = WORK_STATE_PENDING;
@@ -315,8 +349,20 @@ static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
 
     if (work->state != WORK_STATE_IDLE)
     {
-        ret = -EBUSY;
-        goto out;
+        /*
+         * 允许回调内自调度：同一 work item 的回调可通过
+         * schedule_delayed_work 延迟重新提交自身。
+         * 检查条件同 schedule_work_inner。
+         */
+        if (!(work->state == WORK_STATE_RUNNING &&
+              work->wq == wq &&
+              wq->current_work == work &&
+              thread_get_current() == wq->worker))
+        {
+            ret = -EBUSY;
+            goto out;
+        }
+        /* 自调度：继续执行提交逻辑 */
     }
 
     work->state = WORK_STATE_DELAYED;
@@ -362,6 +408,7 @@ int cancel_work(work_item_t *work)
     mword_t status;
     workqueue_t *wq;
     int ret = 0;
+    bool_t need_sched = FALSE;
     bool_t need_flush_wake = FALSE;
 
     status = cpulock_lock();
@@ -407,8 +454,11 @@ int cancel_work(work_item_t *work)
     cpulock_set(status);
 
     if (need_flush_wake)
-        wake_up_all(&wq->flush_wq);
+        need_sched |= wake_up_all(&wq->flush_wq);
 
+    if (need_sched) {
+        thread_schedule();
+    }
     return ret;
 }
 
@@ -454,6 +504,7 @@ void flush_workqueue(workqueue_t *wq)
 static void do_destroy_cleanup(workqueue_t *wq)
 {
     mword_t status;
+    bool_t need_sched = FALSE;
 
     status = cpulock_lock();
 
@@ -486,8 +537,8 @@ static void do_destroy_cleanup(workqueue_t *wq)
         wq->complete_seq++;
     }
 
-    wake_up(&wq->worker_wq);
-    wake_up_all(&wq->flush_wq);
+    need_sched |= wake_up(&wq->worker_wq);
+    need_sched |= wake_up_all(&wq->flush_wq);
 
     /* 等待 worker 线程退出 */
     {
@@ -508,6 +559,9 @@ static void do_destroy_cleanup(workqueue_t *wq)
     }
 
     cpulock_set(status);
+    if (need_sched) {
+        thread_schedule();
+    }
 }
 
 void workqueue_destroy(workqueue_t *wq)
