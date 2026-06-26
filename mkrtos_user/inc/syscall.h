@@ -73,6 +73,11 @@
 #define SYS_shm_getptr         SYSCALL_SHM_GETPTR
 #define SYS_shm_getsize        SYSCALL_SHM_GETSIZE
 #define SYS_klog_write         SYSCALL_KLOG_WRITE
+#define SYS_condvar_create     SYSCALL_CONDVAR_CREATE
+#define SYS_condvar_wait       SYSCALL_CONDVAR_WAIT
+#define SYS_condvar_signal     SYSCALL_CONDVAR_SIGNAL
+#define SYS_condvar_broadcast  SYSCALL_CONDVAR_BROADCAST
+#define SYS_condvar_destroy    SYSCALL_CONDVAR_DESTROY
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

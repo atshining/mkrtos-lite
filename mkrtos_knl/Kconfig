@@ -84,6 +84,20 @@ config MESSAGE_QUEUE
         Blocking send/receive with timeout, non-blocking try-send,
         and ISR-safe send are all supported.
 
+config CONDVAR
+    bool "Enable condition variable support"
+    default y
+    help
+        Enable condition variable (condvar) support with Mesa semantics.
+        Condition variables allow threads to wait for arbitrary conditions
+        under the protection of a mutex. They are the fundamental building
+        block for producer-consumer patterns, read-write locks, barriers,
+        and other higher-level synchronization primitives.
+
+        Supports priority-sorted wait queues, timeout-based waiting
+        (nanosecond precision), named cross-process condvars,
+        signal/broadcast wakeup, and ISR-safe signal/broadcast.
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000

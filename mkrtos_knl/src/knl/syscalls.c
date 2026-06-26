@@ -10,6 +10,7 @@
 #include <mutex.h>
 #include <semaphore.h>
 #include <message_queue.h>
+#include <condvar.h>
 #include <sync_name.h>
 #include <ref.h>
 #include <task.h>
@@ -477,6 +478,15 @@ static long sys_sync_create_named(entry_frame_t *entry)
         kobj = &q->kobj;
         break;
     }
+#if IS_ENABLED(CONFIG_CONDVAR)
+    case 3: { /* condvar */
+        condvar_t *cv = condvar_create_named(name, &existed);
+        if (!cv)
+            return -ENOMEM;
+        kobj = &cv->kobj;
+        break;
+    }
+#endif
     default:
         return -EINVAL;
     }
@@ -527,6 +537,9 @@ static long sys_sync_open_named(entry_frame_t *entry)
     case 0: ktype = MUTEX_KOBJ_TYPE;        break;
     case 1: ktype = SEMAPHORE_KOBJ_TYPE;    break;
     case 2: ktype = MESSAGE_QUEUE_KOBJ_TYPE;break;
+#if IS_ENABLED(CONFIG_CONDVAR)
+    case 3: ktype = CONDVAR_KOBJ_TYPE;      break;
+#endif
     default: return -EINVAL;
     }
 
@@ -1243,6 +1256,118 @@ static long sys_klog_write(entry_frame_t *entry)
 #endif
 
 /* ================================================================
+ * 条件变量系统调用
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_CONDVAR)
+static long sys_condvar_create(entry_frame_t *entry)
+{
+    (void)entry;
+    task_t *task = task_get_current();
+    condvar_t *cv;
+    int handle;
+
+    cv = condvar_create();
+    if (!cv)
+        return -ENOMEM;
+
+    handle = task_sync_alloc(task, &cv->kobj);
+    if (handle < 0)
+    {
+        /* 仅从全局列表移除即释放内存，无需 condvar_destroy：
+         * 对象刚创建，无等待者，无需 wakeup + thread_schedule */
+        kobject_list_remove(&cv->kobj);
+        return handle;
+    }
+
+    return handle;
+}
+
+static long sys_condvar_wait(entry_frame_t *entry)
+{
+    int cv_handle = (int)SYSCALL_ARG0(entry);
+    int mtx_handle = (int)SYSCALL_ARG1(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
+                        | ((uint64_t)SYSCALL_ARG3(entry) << 32);
+    task_t *task = task_get_current();
+    kobject_t *kobj_cv, *kobj_mtx;
+    condvar_t *cv;
+    mutex_t *mtx;
+
+    kobj_cv = task_sync_get(task, cv_handle);
+    if (!kobj_cv || kobj_cv->kobj_type != CONDVAR_KOBJ_TYPE)
+        return -EINVAL;
+
+    kobj_mtx = task_sync_get(task, mtx_handle);
+    if (!kobj_mtx || kobj_mtx->kobj_type != MUTEX_KOBJ_TYPE)
+        return -EINVAL;
+
+    cv = container_of(kobj_cv, condvar_t, kobj);
+    mtx = container_of(kobj_mtx, mutex_t, kobj);
+    return condvar_wait_timeout_ns(cv, mtx, timeout_ns);
+}
+
+static long sys_condvar_signal(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    condvar_t *cv;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+        return -EINVAL;
+
+    cv = container_of(kobj, condvar_t, kobj);
+    return condvar_signal(cv);
+}
+
+static long sys_condvar_broadcast(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    condvar_t *cv;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+        return -EINVAL;
+
+    cv = container_of(kobj, condvar_t, kobj);
+    return condvar_broadcast(cv);
+}
+
+static long sys_condvar_destroy(entry_frame_t *entry)
+{
+    int handle = (int)SYSCALL_ARG0(entry);
+    task_t *task = task_get_current();
+    kobject_t *kobj;
+    condvar_t *cv;
+
+    kobj = task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+        return -EINVAL;
+
+    cv = container_of(kobj, condvar_t, kobj);
+
+    /* 先解除名称绑定（若有），防止悬空命名 */
+    sync_name_unregister_for_kobj(kobj);
+
+    /* 先从 task 的 handle 表移除，再销毁内核对象 */
+    task_sync_free(task, handle);
+    condvar_destroy(cv);
+
+    return 0;
+}
+#else
+#define sys_condvar_create    NULL
+#define sys_condvar_wait      NULL
+#define sys_condvar_signal    NULL
+#define sys_condvar_broadcast NULL
+#define sys_condvar_destroy   NULL
+#endif /* CONFIG_CONDVAR */
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1305,6 +1430,11 @@ syscall_t *syscall_table[] = {
     sys_shm_getptr,          // 50 SYSCALL_SHM_GETPTR
     sys_shm_getsize,         // 51 SYSCALL_SHM_GETSIZE
     sys_klog_write,          // 52 SYSCALL_KLOG_WRITE
+    sys_condvar_create,      // 53 SYSCALL_CONDVAR_CREATE
+    sys_condvar_wait,        // 54 SYSCALL_CONDVAR_WAIT
+    sys_condvar_signal,      // 55 SYSCALL_CONDVAR_SIGNAL
+    sys_condvar_broadcast,   // 56 SYSCALL_CONDVAR_BROADCAST
+    sys_condvar_destroy,     // 57 SYSCALL_CONDVAR_DESTROY
 };
 
 /* ================================================================

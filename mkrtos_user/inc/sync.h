@@ -421,3 +421,128 @@ static inline int mq_get_count(int handle)
     if (r < 0) { errno = (int)(-r); return -1; }
     return (int)r;
 }
+
+/* ================================================================
+ * 条件变量 (Condvar) 操作
+ *
+ * 与 mutex 配合使用。condvar_wait 原子性地释放 mutex 并阻塞，
+ * 被唤醒后重新获取 mutex 再返回。
+ * ================================================================ */
+
+/**
+ * @brief 创建条件变量
+ * @return >=0 handle，失败返回 -1 并设置 errno
+ */
+static inline int condvar_create(void)
+{
+    long r = __syscall(SYS_condvar_create, 0, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 创建/打开命名条件变量（跨进程共享）
+ * @param name 名称（最多 31 字符）
+ * @return >=0 handle，-1 失败 (errno: ENOMEM)
+ */
+static inline int condvar_create_named(const char *name)
+{
+    long r = __syscall4(SYS_sync_create_named, 3, (long)name, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 打开已存在的命名条件变量
+ * @param name 名称
+ * @return >=0 handle，-1 失败 (errno: ENOENT)
+ */
+static inline int condvar_open_named(const char *name)
+{
+    long r = __syscall(SYS_sync_open_named, 3, (long)name, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 等待条件变量（带毫秒超时）
+ *
+ * 调用者必须先持有 mtx_handle。此函数原子性地：
+ * 1. 释放 mtx_handle
+ * 2. 阻塞等待直到被 signal/broadcast 唤醒或超时
+ * 3. 重新获取 mtx_handle
+ *
+ * @param cv_handle   条件变量句柄
+ * @param mtx_handle  互斥锁句柄（当前线程必须已持有）
+ * @param timeout_ms  超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @return 0 成功，-1 失败 (errno: ETIMEDOUT, EPERM, EIDRM)
+ */
+static inline int condvar_wait(int cv_handle, int mtx_handle,
+                               unsigned long timeout_ms)
+{
+    unsigned long long timeout_ns;
+    if (timeout_ms == WAIT_FOREVER)
+        timeout_ns = WAIT_FOREVER_NS;
+    else
+        timeout_ns = (unsigned long long)timeout_ms * 1000000ULL;
+
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall4(SYS_condvar_wait, cv_handle, mtx_handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 等待条件变量（带纳秒超时）
+ *
+ * @param cv_handle   条件变量句柄
+ * @param mtx_handle  互斥锁句柄
+ * @param timeout_ns  超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @return 0 成功，-1 失败
+ */
+static inline int condvar_wait_ns(int cv_handle, int mtx_handle,
+                                   unsigned long long timeout_ns)
+{
+    long t_lo = (long)(timeout_ns & 0xFFFFFFFFULL);
+    long t_hi = (long)((timeout_ns >> 32) & 0xFFFFFFFFULL);
+    long r = __syscall4(SYS_condvar_wait, cv_handle, mtx_handle, t_lo, t_hi);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 唤醒一个等待者（signal）
+ * @param cv_handle 条件变量句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int condvar_signal(int cv_handle)
+{
+    long r = __syscall(SYS_condvar_signal, cv_handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 唤醒所有等待者（broadcast）
+ * @param cv_handle 条件变量句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int condvar_broadcast(int cv_handle)
+{
+    long r = __syscall(SYS_condvar_broadcast, cv_handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
+
+/**
+ * @brief 销毁条件变量
+ * @param cv_handle 条件变量句柄
+ * @return 0 成功，-1 失败
+ */
+static inline int condvar_destroy(int cv_handle)
+{
+    long r = __syscall(SYS_condvar_destroy, cv_handle, 0, 0);
+    if (r < 0) { errno = (int)(-r); return -1; }
+    return (int)r;
+}
