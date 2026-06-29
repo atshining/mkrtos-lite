@@ -20,10 +20,10 @@ void mpu_region_clr(int inx);
  * @param regions   {region_index, rbar, rasr} 三元组数组
  * @param count     region 数量
  */
-void mpu_region_set_batch(const region_info_t *regions, uint8_t count);
-void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits);
+void mpu_region_set_batch(const mk_region_info_t *regions, uint8_t count);
+void mpu_calc_regs(mk_region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits);
 void mpu_switch_to(void);
-void mpu_switch_to_task(struct task *tk);
+void mpu_switch_to_task(struct mk_task *tk);
 static inline umword_t vpage_attrs_to_page_attrs(enum vpage_prot_attrs attrs)
 {
     umword_t to_attrs = 0;
@@ -53,7 +53,7 @@ static inline void mpu_disable(void)
 static inline void mpu_enable(void)
 {
 }
-static inline void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
+static inline void mpu_calc_regs(mk_region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
 {
 }
 static inline void mpu_region_set(int inx, umword_t rbar, umword_t rasr)
@@ -64,13 +64,13 @@ static inline void mpu_region_clr(int inx)
 {
 }
 void mpu_switch_to(void);
-void mpu_switch_to_task(struct task *tk);
+void mpu_switch_to_task(struct mk_task *tk);
 static inline umword_t vpage_attrs_to_page_attrs(enum vpage_prot_attrs attrs)
 {
     return 0xff;
 }
 #else
-static inline void mpu_switch_to_task(struct task *tk)
+static inline void mpu_switch_to_task(struct mk_task *tk)
 {
 }
 #endif

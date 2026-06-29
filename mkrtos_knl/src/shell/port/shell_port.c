@@ -41,7 +41,7 @@
 
 Shell shell;
 static char shellBuffer[512];
-static chardev_t *shell_uart;
+static mk_chardev_t *shell_uart;
 
 /**
  * @brief 用户 shell 写回调
@@ -52,7 +52,7 @@ static signed short userShellWrite(char *data, unsigned short len)
 
     for (i = 0; i < len; i++)
     {
-        console_putc((int)(unsigned char)data[i]);
+        mk_console_putc((int)(unsigned char)data[i]);
     }
 
     return (signed short)len;
@@ -61,7 +61,7 @@ static signed short userShellWrite(char *data, unsigned short len)
 /**
  * @brief 用户 shell 读回调 - 阻塞读取一个字符
  *
- * 依赖 chardev_open 已设置阻塞模式，chardev_read 在无数据时自动挂起线程。
+ * 依赖 mk_chardev_open 已设置阻塞模式，mk_chardev_read 在无数据时自动挂起线程。
  */
 static signed short userShellRead(char *data, unsigned short len)
 {
@@ -69,7 +69,7 @@ static signed short userShellRead(char *data, unsigned short len)
 
     (void)len;
 
-    ret = chardev_read(shell_uart, (uint8_t *)data, 1, 0);
+    ret = mk_chardev_read(shell_uart, (uint8_t *)data, 1, 0);
     if (ret <= 0)
     {
         return 0;
@@ -194,7 +194,7 @@ static size_t shell_chdir(char *path)
         return 0;
 
     /* 验证目标路径存在且是目录 */
-    if (vfs_stat(resolved, &st) != 0)
+    if (mk_vfs_stat(resolved, &st) != 0)
         return 0;
 
     if (!(st.st_mode & S_IFDIR))
@@ -212,15 +212,15 @@ static size_t shell_chdir(char *path)
 static size_t shell_listdir(char *dir, char *buffer, size_t maxLen)
 {
     int fd;
-    vfs_dirent_t dirent;
+    mk_vfs_dirent_t dirent;
     size_t pos = 0;
     size_t len;
 
-    fd = vfs_open(dir, O_RDONLY | O_DIRECTORY);
+    fd = mk_vfs_open(dir, O_RDONLY | O_DIRECTORY);
     if (fd < 0)
         return 0;
 
-    while (vfs_readdir(fd, &dirent) == 0)
+    while (mk_vfs_readdir(fd, &dirent) == 0)
     {
         len = strlen(dirent.name);
         if (pos + len + 2 < maxLen)
@@ -231,7 +231,7 @@ static size_t shell_listdir(char *dir, char *buffer, size_t maxLen)
         }
     }
 
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     if (pos > 0)
         pos--; /* 去掉末尾的 tab */
@@ -249,11 +249,11 @@ void shell_thread(void *arg)
     (void)arg;
 
     /* 查找 UART 设备并设置为阻塞模式 */
-    shell_uart = chardev_find("uart0");
+    shell_uart = mk_chardev_find("uart0");
     if (!shell_uart)
         return;
 
-    chardev_open(shell_uart, 0);
+    mk_chardev_open(shell_uart, 0);
 
     shell.write = userShellWrite;
     shell.read = userShellRead;
@@ -322,7 +322,7 @@ static int cmd_ls(int argc, char *argv[])
         return -1;
     }
 
-    buf = (char *)kmem_alloc(LS_BUF_SIZE);
+    buf = (char *)mk_kmem_alloc(LS_BUF_SIZE);
     if (!buf)
     {
         shellWriteString(s, "ls: no memory\r\n");
@@ -335,7 +335,7 @@ static int cmd_ls(int argc, char *argv[])
     }
     shellWriteString(s, "\r\n");
 
-    kmem_free(buf);
+    mk_kmem_free(buf);
 
     return 0;
 }
@@ -404,19 +404,19 @@ static int cmd_cat(int argc, char *argv[])
         return -1;
     }
 
-    fd = vfs_open(path, O_RDONLY);
+    fd = mk_vfs_open(path, O_RDONLY);
     if (fd < 0)
     {
         shellWriteString(s, "cat: open failed\r\n");
         return -1;
     }
 
-    while ((n = vfs_read(fd, buf, sizeof(buf))) > 0)
+    while ((n = mk_vfs_read(fd, buf, sizeof(buf))) > 0)
     {
         s->write((char *)buf, (unsigned short)n);
     }
     shellWriteString(s, "\r\n");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     return 0;
 }
@@ -440,34 +440,34 @@ static int cmd_cp(int argc, char *argv[])
         return -1;
     }
 
-    fd_src = vfs_open(src, O_RDONLY);
+    fd_src = mk_vfs_open(src, O_RDONLY);
     if (fd_src < 0)
     {
         shellWriteString(s, "cp: open src failed\r\n");
         return -1;
     }
 
-    fd_dst = vfs_open(dst, O_WRONLY | O_CREAT | O_TRUNC);
+    fd_dst = mk_vfs_open(dst, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd_dst < 0)
     {
         shellWriteString(s, "cp: open dst failed\r\n");
-        vfs_close(fd_src);
+        mk_vfs_close(fd_src);
         return -1;
     }
 
-    while ((n = vfs_read(fd_src, buf, sizeof(buf))) > 0)
+    while ((n = mk_vfs_read(fd_src, buf, sizeof(buf))) > 0)
     {
-        if (vfs_write(fd_dst, buf, (size_t)n) < 0)
+        if (mk_vfs_write(fd_dst, buf, (size_t)n) < 0)
         {
             shellWriteString(s, "cp: write error\r\n");
-            vfs_close(fd_src);
-            vfs_close(fd_dst);
+            mk_vfs_close(fd_src);
+            mk_vfs_close(fd_dst);
             return -1;
         }
     }
 
-    vfs_close(fd_src);
-    vfs_close(fd_dst);
+    mk_vfs_close(fd_src);
+    mk_vfs_close(fd_dst);
 
     return 0;
 }
@@ -488,7 +488,7 @@ static int cmd_mv(int argc, char *argv[])
         return -1;
     }
 
-    if (vfs_rename(old, new) != 0)
+    if (mk_vfs_rename(old, new) != 0)
     {
         shellWriteString(s, "mv: rename failed\r\n");
         return -1;
@@ -513,7 +513,7 @@ static int cmd_mkdir(int argc, char *argv[])
         return -1;
     }
 
-    if (vfs_mkdir(path) != 0)
+    if (mk_vfs_mkdir(path) != 0)
     {
         shellWriteString(s, "mkdir: failed\r\n");
         return -1;
@@ -538,7 +538,7 @@ static int cmd_rm(int argc, char *argv[])
         return -1;
     }
 
-    if (vfs_unlink(path) != 0)
+    if (mk_vfs_unlink(path) != 0)
     {
         shellWriteString(s, "rm: failed\r\n");
         return -1;
@@ -563,7 +563,7 @@ static int cmd_rmdir(int argc, char *argv[])
         return -1;
     }
 
-    if (vfs_rmdir(path) != 0)
+    if (mk_vfs_rmdir(path) != 0)
     {
         shellWriteString(s, "rmdir: failed\r\n");
         return -1;
@@ -623,7 +623,7 @@ static int cmd_free(int argc, char *argv[])
     (void)argc;
     (void)argv;
 
-    kmem_trace();
+    mk_kmem_trace();
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
@@ -651,7 +651,7 @@ static int atoi_n(const char *s, int len)
 static int cmd_date(int argc, char *argv[])
 {
     Shell *s = shellGetCurrent();
-    rtc_time_t rt;
+    mk_rtc_time_t rt;
     char buf[32];
 
     if (argc >= 2 && (strcmp(argv[1], "set") == 0 ||
@@ -741,7 +741,7 @@ struct blkdev_shell_ctx
     int count;
 };
 
-static int blkdev_shell_cb(blkdev_t *dev, void *arg)
+static int blkdev_shell_cb(mk_blkdev_t *dev, void *arg)
 {
     struct blkdev_shell_ctx *c = (struct blkdev_shell_ctx *)arg;
     xsnprintf(c->line, c->line_size,
@@ -764,10 +764,10 @@ static int cmd_blkdev(int argc, char *argv[])
 {
     Shell *s = shellGetCurrent();
     char line[128];
-    blkdev_t *dev;
+    mk_blkdev_t *dev;
     int count = 0;
 #if IS_ENABLED(CONFIG_BLKDEV)
-    boot_info_t *info = arch_get_boot_info();
+    mk_boot_info_t *info = mk_arch_get_boot_info();
 #endif
 
     /* 分区表模式 */
@@ -818,7 +818,7 @@ static int cmd_blkdev(int argc, char *argv[])
         ctx.line = line;
         ctx.line_size = sizeof(line);
         ctx.count = 0;
-        blkdev_foreach(blkdev_shell_cb, &ctx);
+        mk_blkdev_foreach(blkdev_shell_cb, &ctx);
         count = ctx.count;
     }
     if (count == 0)
@@ -834,7 +834,7 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
  * @brief mkfs - 格式化块设备
  *
  * 用法: mkfs -t <fstype> <device> [options]
- *   -t <fstype>  文件系统类型（通过 vfs_fs_ops_t.format 回调分发）
+ *   -t <fstype>  文件系统类型（通过 mk_vfs_fs_ops_t.format 回调分发）
  *   <device>     块设备路径（如 /dev/ram0 或 ram0）
  *   其余参数由各文件系统的 format 回调自行解析
  */
@@ -843,7 +843,7 @@ static int cmd_mkfs(int argc, char *argv[])
     Shell *s = shellGetCurrent();
     const char *fstype = NULL;
     const char *devpath = NULL;
-    vfs_type_t *fs_type;
+    mk_vfs_type_t *fs_type;
     int ret, i, fmt_argc;
     char **fmt_argv;
 
@@ -871,7 +871,7 @@ static int cmd_mkfs(int argc, char *argv[])
     if (strncmp(devpath, "/dev/", 5) == 0)
         devpath += 5;
 
-    fs_type = vfs_find_fs_type(fstype);
+    fs_type = mk_vfs_find_fs_type(fstype);
     if (!fs_type || !fs_type->ops || !fs_type->ops->format)
     {
         shellWriteString(s, "mkfs: unsupported or unknown filesystem type\r\n");
@@ -907,7 +907,7 @@ static int cmd_exec(int argc, char *argv[])
         shellWriteString(s, "usage: exec <app_name>\r\n");
         return -1;
     }
-    return app_lunch(argv[1], argc - 1, argv + 1);
+    return mk_app_lunch(argv[1], argc - 1, argv + 1);
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  exec, cmd_exec, run app.);
@@ -919,11 +919,11 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
  * @brief shell 写回调 — 直接输出到 UART（无时间戳）
  *
  * ymodem 协议传输期间用于替换 shell->write，
- * 使用 console_write_raw 直接输出原始字节。
+ * 使用 mk_console_write_raw 直接输出原始字节。
  */
 static signed short ymodemShellWrite(char *data, unsigned short len)
 {
-    console_write_raw((const uint8_t *)data, (size_t)len);
+    mk_console_write_raw((const uint8_t *)data, (size_t)len);
     return (signed short)len;
 }
 
@@ -949,23 +949,23 @@ static int cmd_ymodem(int argc, char *argv[])
 
     /* 保存原始 shell 写回调，挂起 console */
     orig_write = s->write;
-    console_suspend();
+    mk_console_suspend();
 
     /* 替换为原始输出回调（绕过 console 时间戳和挂起检查） */
     s->write = ymodemShellWrite;
 
     /* 设置接收文件的存放路径为当前工作目录 */
-    ymodem_set_rx_path(cwd);
+    mk_ymodem_set_rx_path(cwd);
 
     if (strcmp(argv[1], "rx") == 0)
     {
         /* 清空 UART 接收缓冲 */
-        chardev_ioctl(shell_uart, UART_IOC_FLUSH_RX, NULL);
+        mk_chardev_ioctl(shell_uart, MK_UART_IOC_FLUSH_RX, NULL);
 
-        ret = ymodem_run_rx(shell_uart);
+        ret = mk_ymodem_run_rx(shell_uart);
 
         /* 恢复 console 输出提示信息 */
-        console_resume();
+        mk_console_resume();
         s->write = orig_write;
 
         if (ret == YMODEM_OK)
@@ -980,21 +980,21 @@ static int cmd_ymodem(int argc, char *argv[])
     else if (strcmp(argv[1], "tx") == 0)
     {
         /* 设置要发送的文件 */
-        if (ymodem_tx_set_file(argv[2]) != YMODEM_OK)
+        if (mk_ymodem_tx_set_file(argv[2]) != YMODEM_OK)
         {
             s->write = orig_write;
-            console_resume();
+            mk_console_resume();
             shellWriteString(s, "ymodem: failed to set tx file\r\n");
             return -1;
         }
 
         /* 清空 UART 接收缓冲 */
-        chardev_ioctl(shell_uart, UART_IOC_FLUSH_RX, NULL);
+        mk_chardev_ioctl(shell_uart, MK_UART_IOC_FLUSH_RX, NULL);
 
-        ret = ymodem_run_tx(shell_uart);
+        ret = mk_ymodem_run_tx(shell_uart);
 
         /* 恢复 console 输出提示信息 */
-        console_resume();
+        mk_console_resume();
         s->write = orig_write;
 
         if (ret == YMODEM_OK)
@@ -1009,7 +1009,7 @@ static int cmd_ymodem(int argc, char *argv[])
     else
     {
         s->write = orig_write;
-        console_resume();
+        mk_console_resume();
         shellWriteString(s, "usage: ymodem rx|tx <filepath>\r\n");
         return -1;
     }
@@ -1034,8 +1034,8 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
  * sync 命令 — 列出所有命名同步对象
  * ================================================================ */
 
-static bool_t cmd_sync_foreach_cb(const char *name, enum knl_obj_type type,
-                                  kobject_t *kobj, int ref_count, void *arg)
+static bool_t cmd_sync_foreach_cb(const char *name, enum mk_knl_obj_type type,
+                                  mk_kobject_t *kobj, int ref_count, void *arg)
 {
     Shell *s = (Shell *)arg;
     const char *type_str;
@@ -1043,9 +1043,9 @@ static bool_t cmd_sync_foreach_cb(const char *name, enum knl_obj_type type,
     (void)kobj;
 
     switch (type) {
-    case MUTEX_KOBJ_TYPE:        type_str = "mutex      "; break;
-    case SEMAPHORE_KOBJ_TYPE:    type_str = "semaphore  "; break;
-    case MESSAGE_QUEUE_KOBJ_TYPE:type_str = "mq         "; break;
+    case MK_MUTEX_KOBJ_TYPE:        type_str = "mutex      "; break;
+    case MK_SEMAPHORE_KOBJ_TYPE:    type_str = "semaphore  "; break;
+    case MK_MESSAGE_QUEUE_KOBJ_TYPE:type_str = "mq         "; break;
     default:                     type_str = "unknown    "; break;
     }
 
@@ -1059,7 +1059,7 @@ static int cmd_sync(int argc, char *argv[])
     (void)argc;
     (void)argv;
 
-    if (sync_name_is_empty())
+    if (mk_sync_name_is_empty())
     {
         shellWriteString(s, "No named sync objects.\r\n");
         return 0;
@@ -1067,7 +1067,7 @@ static int cmd_sync(int argc, char *argv[])
 
     shellWriteString(s, "Type         Name                 RefCount\r\n");
     shellWriteString(s, "--------     ----------------     --------\r\n");
-    sync_name_foreach(cmd_sync_foreach_cb, s);
+    mk_sync_name_foreach(cmd_sync_foreach_cb, s);
 
     return 0;
 }
@@ -1084,16 +1084,16 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
 /**
  * @brief 将线程状态枚举转为可读字符串
  */
-static const char *thread_state_str(enum thread_state status)
+static const char *thread_state_str(enum mk_thread_state status)
 {
-    enum thread_state base = status & ~(THREAD_WAKEUP_SIGNAL |
-                                        THREAD_WAKEUP_FORCE);
+    enum mk_thread_state base = status & ~(MK_THREAD_WAKEUP_SIGNAL |
+                                        MK_THREAD_WAKEUP_FORCE);
     switch (base) {
-    case THREAD_IDLE:    return "IDLE";
-    case THREAD_SUSPEND: return "SUSP";
-    case THREAD_READY:   return "READY";
-    case THREAD_DYING:   return "DYING";
-    case THREAD_DEAD:    return "DEAD";
+    case MK_THREAD_IDLE:    return "IDLE";
+    case MK_THREAD_SUSPEND: return "SUSP";
+    case MK_THREAD_READY:   return "READY";
+    case MK_THREAD_DYING:   return "DYING";
+    case MK_THREAD_DEAD:    return "DEAD";
     default:             return "????";
     }
 }
@@ -1101,10 +1101,10 @@ static const char *thread_state_str(enum thread_state status)
 /**
  * @brief 格式化一行线程信息（ps/top 共用）
  */
-static void thread_print_line(Shell *s, thread_t *th, uint32_t cpu_pct)
+static void thread_print_line(Shell *s, mk_thread_t *th, uint32_t cpu_pct)
 {
-    const char *name = kobject_get_name(&th->kobj);
-    size_t stack_used = thread_stack_max_usage(th);
+    const char *name = mk_kobject_get_name(&th->kobj);
+    size_t stack_used = mk_thread_stack_max_usage(th);
     int pid = th->tk ? (int)th->tk->pid : -1;
     char line[104];
 
@@ -1112,7 +1112,7 @@ static void thread_print_line(Shell *s, thread_t *th, uint32_t cpu_pct)
               "%-4d %-4d %-4d %-6s %-3lu%%  %-4lu/%-4lu %s\r\n",
               th->tid,
               pid,
-              thread_get_prio(th),
+              mk_thread_get_prio(th),
               thread_state_str(th->status),
               (unsigned long)cpu_pct,
               (unsigned long)stack_used,
@@ -1124,10 +1124,10 @@ static void thread_print_line(Shell *s, thread_t *th, uint32_t cpu_pct)
 /**
  * @brief ps — 显示所有线程（CPU% 为启动以来占比）
  */
-static bool_t cmd_ps_cb(thread_t *th, void *arg)
+static bool_t cmd_ps_cb(mk_thread_t *th, void *arg)
 {
     Shell *s = (Shell *)arg;
-    uint64_t now_ns = time_now_ns();
+    uint64_t now_ns = mk_time_now_ns();
     uint32_t cpu_pct = (now_ns > 0)
         ? (uint32_t)(th->runtime_ns * 100 / now_ns) : 0;
 
@@ -1146,7 +1146,7 @@ static int cmd_ps(int argc, char *argv[])
 
     shellWriteString(s, "TID  PID  PRI  STATUS  CPU%  STACK(used/total)  NAME\r\n");
     shellWriteString(s, "---- ---- ---- ------  ----  -----------------  ----\r\n");
-    thread_foreach(cmd_ps_cb, s);
+    mk_thread_foreach(cmd_ps_cb, s);
     return 0;
 }
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
@@ -1158,7 +1158,7 @@ SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
 #define TOP_MAX_THREADS 128
 
 struct top_entry {
-    thread_t *th;
+    mk_thread_t *th;
     uint64_t  snap_ns;   /* pass 0: 快照值 */
     uint64_t  delta_ns;  /* pass 1: 计算出的 delta */
 };
@@ -1171,7 +1171,7 @@ struct top_ctx {
     struct top_entry entries[TOP_MAX_THREADS];
 };
 
-static bool_t top_cb(thread_t *th, void *arg)
+static bool_t top_cb(mk_thread_t *th, void *arg)
 {
     struct top_ctx *ctx = (struct top_ctx *)arg;
 
@@ -1220,7 +1220,7 @@ static int cmd_top(int argc, char *argv[])
 
     for (;;)
     {
-        struct top_ctx *ctx = kmem_alloc(sizeof(struct top_ctx));
+        struct top_ctx *ctx = mk_kmem_alloc(sizeof(struct top_ctx));
         if (!ctx)
         {
             shellWriteString(s, "top: no memory\r\n");
@@ -1233,18 +1233,18 @@ static int cmd_top(int argc, char *argv[])
         ctx->total_delta = 0;
 
         /* 第一遍：快照所有线程的 runtime_ns */
-        thread_foreach(top_cb, ctx);
+        mk_thread_foreach(top_cb, ctx);
 
         /* 睡眠约 1 秒，每 100ms 检查一次是否有 'q' 输入 */
         int quit = 0;
         for (int i = 0; i < TOP_CHUNKS; i++)
         {
-            schedule_timeout(TOP_INTERVAL_TICKS);
+            mk_schedule_timeout(TOP_INTERVAL_TICKS);
 
-            if (chardev_poll(shell_uart, POLLIN) & POLLIN)
+            if (mk_chardev_poll(shell_uart, POLLIN) & POLLIN)
             {
                 uint8_t ch;
-                while (chardev_read(shell_uart, &ch, 1, O_NONBLOCK) > 0)
+                while (mk_chardev_read(shell_uart, &ch, 1, O_NONBLOCK) > 0)
                 {
                     if (ch == 'q' || ch == 'Q')
                         quit = 1;
@@ -1256,7 +1256,7 @@ static int cmd_top(int argc, char *argv[])
 
         /* 第二遍：计算每个线程的 delta，累加 total_delta */
         ctx->pass = 1;
-        thread_foreach(top_cb, ctx);
+        mk_thread_foreach(top_cb, ctx);
 
         /* 基于总 delta 显示，舍入修正保证总和 = 100% */
         {
@@ -1288,7 +1288,7 @@ static int cmd_top(int argc, char *argv[])
                 thread_print_line(s, ctx->entries[i].th, pcts[i]);
         }
 
-        kmem_free(ctx);
+        mk_kmem_free(ctx);
 
         if (quit)
             break;
@@ -1319,7 +1319,7 @@ static int cmd_uptime(int argc, char *argv[])
     (void)argc;
     (void)argv;
 
-    uint64_t ns = time_now_ns();
+    uint64_t ns = mk_time_now_ns();
     uint64_t seconds = ns / 1000000000ULL;
     uint64_t us      = (ns % 1000000000ULL) / 1000ULL;
     uint64_t ms      = ns / 1000000ULL;

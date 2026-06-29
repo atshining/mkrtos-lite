@@ -17,4 +17,4 @@
  *
  * @return int 0 成功，负值失败
  */
-int devfs_init(void);
+int mk_devfs_init(void);

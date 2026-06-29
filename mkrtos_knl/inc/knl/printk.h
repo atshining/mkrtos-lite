@@ -1,5 +1,5 @@
 /**
- * @file printk.h
+ * @file mk_printk.h
  * @author zhagnzheng (1358745329@qq.com)
  * @brief
  * @version 0.1
@@ -18,22 +18,22 @@
  *
  * @param c
  */
-void putc(int c);
+void mk_putc(int c);
 /**
  * @brief 获取io的一个输入
  *
  * @return int
  */
-int getc(void);
-void put_bytes(const uint8_t *data, size_t len);
+int mk_getc(void);
+void mk_put_bytes(const uint8_t *data, size_t len);
 /**
  * @brief 打印内核信息
  *
  * @param fmt
  * @param ...
  */
-void printk(const char *fmt, ...);
-void printkln(const char *fmt, ...);
+void mk_printk(const char *fmt, ...);
+void mk_printkln(const char *fmt, ...);
 
 void dumpstack(void);
 
@@ -41,5 +41,5 @@ void dumpstack(void);
  * @brief 可变参数宏
  *
  */
-#define dbg_print_kobj(kobj, fmt, ...) printk(kobject_get_name(kobj), "[%s]" fmt, __VA_ARGS__)
-#define dbg_printk(fmt, ...) printk("[%d]" fmt, sys_tick_cnt_get(), __VA_ARGS__)
+#define MK_DBG_PRINT_KOBJ(kobj, fmt, ...) mk_printk(mk_kobject_get_name(kobj), "[%s]" fmt, __VA_ARGS__)
+#define MK_DBG_PRINTK(fmt, ...) mk_printk("[%d]" fmt, mk_sys_tick_cnt_get(), __VA_ARGS__)

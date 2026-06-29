@@ -7,7 +7,7 @@
  *
  * @copyright Copyright (c) 2026
  *
- * 提供 struct pollfd、事件标志和 poll_waiter_t，
+ * 提供 struct pollfd、事件标志和 mk_poll_waiter_t，
  * 由 VFS 和用户态 poll.h 共享事件标志值。
  */
 #pragma once
@@ -40,15 +40,15 @@ struct pollfd
 typedef unsigned int nfds_t;
 
 /* ================================================================
- * poll_waiter_t — 每个被等待的 fd 一个实例（栈上分配）
+ * mk_poll_waiter_t — 每个被等待的 fd 一个实例（栈上分配）
  *
- * 挂入 chardev_t.poll_waiters 链表。
- * 当 ISR 有数据到达时，chardev_poll_notify() 遍历此链表
- * 并调用 thread_signal_wakeup() 唤醒等待线程。
+ * 挂入 mk_chardev_t.poll_waiters 链表。
+ * 当 ISR 有数据到达时，mk_chardev_poll_notify() 遍历此链表
+ * 并调用 mk_thread_signal_wakeup() 唤醒等待线程。
  * ================================================================ */
 
-typedef struct poll_waiter
+typedef struct mk_poll_waiter
 {
-    slist_head_t node;       /* 链入 chardev_t.poll_waiters */
-    struct thread *thread;   /* 被唤醒的线程 */
-} poll_waiter_t;
+    mk_slist_head_t node;       /* 链入 mk_chardev_t.poll_waiters */
+    struct mk_thread *thread;   /* 被唤醒的线程 */
+} mk_poll_waiter_t;

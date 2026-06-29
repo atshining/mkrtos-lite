@@ -26,7 +26,7 @@
     {                                                                   \
         if (!(cond))                                                    \
         {                                                               \
-            printkln("  [FAIL] %s (%s:%d)", msg, __FILE__, __LINE__);   \
+            mk_printkln("  [FAIL] %s (%s:%d)", msg, __FILE__, __LINE__);   \
             return -1;                                                  \
         }                                                               \
     } while (0)
@@ -61,15 +61,15 @@ void run_all_tests(void);
  * 用于需要多个线程同时运行的测试场景。
  * 在线程上下文中调用，会立即切换到最高优先级线程执行。
  */
-static inline void batch_run_threads(thread_t **threads, int count)
+static inline void batch_run_threads(mk_thread_t **threads, int count)
 {
-    mword_t status = cpulock_lock();
+    mword_t status = mk_cpulock_lock();
     for (int i = 0; i < count; i++)
     {
-        thread_set_state(threads[i], THREAD_READY);
-        scheduler_add(&threads[i]->sche);
+        mk_thread_set_state(threads[i], MK_THREAD_READY);
+        mk_scheduler_add(&threads[i]->sche);
     }
-    scheduler_next();
+    mk_scheduler_next();
     thread_sche_arch();
-    cpulock_set(status);
+    mk_cpulock_set(status);
 }

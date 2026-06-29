@@ -52,7 +52,7 @@ static rtc_priv_t rtc0_priv;
  * 前向声明
  * ================================================================ */
 
-static chardev_t rtc0_dev;
+static mk_chardev_t rtc0_dev;
 
 /* ================================================================
  * BCD 转换与硬件类型转换辅助
@@ -144,14 +144,14 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
 {
     (void)priv;
 
-    if (!arg && cmd != RTC_IOC_ALARM_ACK)
+    if (!arg && cmd != MK_RTC_IOC_ALARM_ACK)
         return -EINVAL;
 
     switch (cmd)
     {
-    case RTC_IOC_RD_TIME:
+    case MK_RTC_IOC_RD_TIME:
     {
-        rtc_time_t *t = (rtc_time_t *)arg;
+        mk_rtc_time_t *t = (mk_rtc_time_t *)arg;
         RTC_TimeTypeDef hw_time;
         RTC_DateTypeDef hw_date;
 
@@ -176,9 +176,9 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case RTC_IOC_SET_TIME:
+    case MK_RTC_IOC_SET_TIME:
     {
-        const rtc_time_t *t = (const rtc_time_t *)arg;
+        const mk_rtc_time_t *t = (const mk_rtc_time_t *)arg;
         RTC_TimeTypeDef hw_time;
         RTC_DateTypeDef hw_date;
         ErrorStatus status;
@@ -225,9 +225,9 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case RTC_IOC_RD_ALARM:
+    case MK_RTC_IOC_RD_ALARM:
     {
-        rtc_time_t *t = (rtc_time_t *)arg;
+        mk_rtc_time_t *t = (mk_rtc_time_t *)arg;
         RTC_AlarmTypeDef hw_alarm;
 
         RTC_AlarmStructInit(&hw_alarm);
@@ -249,9 +249,9 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case RTC_IOC_SET_ALARM:
+    case MK_RTC_IOC_SET_ALARM:
     {
-        const rtc_time_t *t = (const rtc_time_t *)arg;
+        const mk_rtc_time_t *t = (const mk_rtc_time_t *)arg;
         RTC_AlarmTypeDef hw_alarm;
 
         RTC_AlarmStructInit(&hw_alarm);
@@ -272,7 +272,7 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case RTC_IOC_ALARM_ACK:
+    case MK_RTC_IOC_ALARM_ACK:
         RTC_ClearFlag(RTC_FLAG_ALRAF);
         return 0;
 
@@ -301,7 +301,7 @@ static int rtc_poll(void *priv, int events)
  * 操作接口
  * ================================================================ */
 
-static const chardev_ops_t rtc_ops = {
+static const mk_chardev_ops_t rtc_ops = {
     .open  = rtc_open,
     .close = rtc_close,
     .read  = rtc_read,
@@ -310,7 +310,7 @@ static const chardev_ops_t rtc_ops = {
     .poll  = rtc_poll,
 };
 
-static chardev_t rtc0_dev = {
+static mk_chardev_t rtc0_dev = {
     .name = "rtc0",
     .priv = &rtc0_priv,
     .ops  = &rtc_ops,
@@ -320,14 +320,14 @@ static chardev_t rtc0_dev = {
  * 全局 API — 供 syscall 层使用
  * ================================================================ */
 
-int rtc_read_time(rtc_time_t *t)
+int rtc_read_time(mk_rtc_time_t *t)
 {
-    return chardev_ioctl(&rtc0_dev, RTC_IOC_RD_TIME, t);
+    return mk_chardev_ioctl(&rtc0_dev, MK_RTC_IOC_RD_TIME, t);
 }
 
-int rtc_write_time(const rtc_time_t *t)
+int rtc_write_time(const mk_rtc_time_t *t)
 {
-    return chardev_ioctl(&rtc0_dev, RTC_IOC_SET_TIME, (void *)t);
+    return mk_chardev_ioctl(&rtc0_dev, MK_RTC_IOC_SET_TIME, (void *)t);
 }
 
 /* ================================================================
@@ -435,7 +435,7 @@ static void rtc_init(void)
 
 register_dev:
     /* 注册字符设备 */
-    chardev_register(&rtc0_dev);
+    mk_chardev_register(&rtc0_dev);
 }
 
-INIT_HIGH_HAD(rtc_init);
+MK_INIT_HIGH_HAD(rtc_init);

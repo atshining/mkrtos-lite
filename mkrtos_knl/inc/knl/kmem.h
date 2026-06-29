@@ -4,16 +4,16 @@
 #include <types.h>
 #include <mm_chain.h>
 
-void kmem_init(void);
-void *kmem_alloc(size_t size);
-void kmem_free(void *mem);
-void *kmem_alloc_align(size_t size, size_t align);
-void kmem_free_align(void *mem);
+void mk_kmem_init(void);
+void *mk_kmem_alloc(size_t size);
+void mk_kmem_free(void *mem);
+void *mk_kmem_alloc_align(size_t size, size_t align);
+void mk_kmem_free_align(void *mem);
 
 /**
  * @brief 遍历默认内存节点的空闲块（迭代器）
  *
- * 封装 mem_get_free(&mem_manage[0], ...)，供 MPU 分配器等组件
+ * 封装 mk_mem_get_free(&mem_manage[0], ...)，供 MPU 分配器等组件
  * 扫描空闲块布局。
  *
  * @param next      上次返回的 heap 指针（NULL 表示从头开始），
@@ -22,13 +22,13 @@ void kmem_free_align(void *mem);
  * @param ret_addr  输出可用数据区起始地址
  * @return 找到的空闲块指针，无更多空闲块返回 NULL
  */
-struct mem_heap *kmem_get_free(struct mem_heap *next,
+struct mk_mem_heap *mk_kmem_get_free(struct mk_mem_heap *next,
                                int32_t hope_size, uint32_t *ret_addr);
 
 /**
  * @brief 遍历默认内存节点的空闲块（带 next 指针的迭代器，TOCTOU 安全）
  *
- * 与 kmem_get_free 功能相同，但额外通过 out_next 返回链表中下一个
+ * 与 mk_kmem_get_free 功能相同，但额外通过 out_next 返回链表中下一个
  * 堆块的指针。out_next 在持锁时读取，避免调用者自行访问 heap->next
  * 时可能遇到的 TOCTOU 竞争。
  *
@@ -38,8 +38,8 @@ struct mem_heap *kmem_get_free(struct mem_heap *next,
  * @param out_next  输出下一个 heap 指针（供下次迭代使用）
  * @return 找到的空闲块指针，无更多空闲块返回 NULL
  */
-struct mem_heap *kmem_get_free_next(struct mem_heap *next,
+struct mk_mem_heap *mk_kmem_get_free_next(struct mk_mem_heap *next,
                                     int32_t hope_size, uint32_t *ret_addr,
-                                    struct mem_heap **out_next);
+                                    struct mk_mem_heap **out_next);
 
-void kmem_trace(void);
+void mk_kmem_trace(void);

@@ -26,66 +26,66 @@
  * ================================================================ */
 static int test_condvar_create_destroy(void)
 {
-    condvar_t *cv = condvar_create();
-    TEST_ASSERT(cv != NULL, "condvar_create should return non-NULL");
-    condvar_destroy(cv);
+    mk_condvar_t *cv = mk_condvar_create();
+    TEST_ASSERT(cv != NULL, "mk_condvar_create should return non-NULL");
+    mk_condvar_destroy(cv);
     return 0;
 }
 
 /* ================================================================
  * 测试 B: signal 唤醒 — 单线程 wait + 另一线程 signal
  *
- * holder 线程获取 mutex 后进入 condvar_wait，waiter 线程
+ * holder 线程获取 mutex 后进入 mk_condvar_wait，waiter 线程
  * 通过 signal 唤醒它。验证 holder 被唤醒后 mutex 重新持有。
  * ================================================================ */
 
-static condvar_t g_cv_signal;
-static mutex_t g_mtx_signal;
+static mk_condvar_t g_cv_signal;
+static mk_mutex_t g_mtx_signal;
 static volatile int g_signal_holder_woken;
 static volatile int g_signal_waiter_done;
 
 static void signal_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_signal);
-    condvar_wait(&g_cv_signal, &g_mtx_signal);
+    mk_mutex_lock(&g_mtx_signal);
+    mk_condvar_wait(&g_cv_signal, &g_mtx_signal);
     /* 被唤醒后应重新持有 mutex */
     g_signal_holder_woken = 1;
-    mutex_unlock(&g_mtx_signal);
+    mk_mutex_unlock(&g_mtx_signal);
 }
 
 static void signal_waiter_entry(void *arg)
 {
     (void)arg;
-    /* 等待 holder 进入 condvar_wait 并释放 mutex */
-    mutex_lock(&g_mtx_signal);
+    /* 等待 holder 进入 mk_condvar_wait 并释放 mutex */
+    mk_mutex_lock(&g_mtx_signal);
     /* 此时已成功获取 mutex，说明 holder 已释放 */
-    condvar_signal(&g_cv_signal);
-    mutex_unlock(&g_mtx_signal);
+    mk_condvar_signal(&g_cv_signal);
+    mk_mutex_unlock(&g_mtx_signal);
     g_signal_waiter_done = 1;
 }
 
 static int test_condvar_basic_signal(void)
 {
-    thread_t *holder, *waiter;
+    mk_thread_t *holder, *waiter;
 
-    condvar_init(&g_cv_signal);
-    mutex_init(&g_mtx_signal);
+    mk_condvar_init(&g_cv_signal);
+    mk_mutex_init(&g_mtx_signal);
     g_signal_holder_woken = 0;
     g_signal_waiter_done = 0;
 
-    /* holder (prio 1) 获取锁后 condvar_wait */
-    holder = thread_create_run(1024, 1, signal_holder_entry, NULL);
+    /* holder (prio 1) 获取锁后 mk_condvar_wait */
+    holder = mk_thread_create_run(1024, 1, signal_holder_entry, NULL);
     TEST_ASSERT(holder != NULL, "holder thread creation");
 
     /* waiter (prio 2) 尝试获取 mutex → 获取成功后 signal 唤醒 holder */
-    waiter = thread_create_run(1024, 2, signal_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, 2, signal_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     /* idle 忙等两个线程完成 */
     while (!g_signal_holder_woken || !g_signal_waiter_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_signal_holder_woken == 1,
@@ -102,8 +102,8 @@ static int test_condvar_basic_signal(void)
  * 3 个 holder 在 condvar 上等待，一个 broadcaster 唤醒全部。
  * ================================================================ */
 
-static condvar_t g_cv_bcast;
-static mutex_t g_mtx_bcast;
+static mk_condvar_t g_cv_bcast;
+static mk_mutex_t g_mtx_bcast;
 static volatile int g_bcast_woken_count;
 static volatile int g_bcast_ready_count;
 static volatile int g_bcast_start;
@@ -111,33 +111,33 @@ static volatile int g_bcast_start;
 static void bcast_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_bcast);
+    mk_mutex_lock(&g_mtx_bcast);
     g_bcast_ready_count++;
     /* 等待 broadcast 信号 */
     while (!g_bcast_start)
     {
-        condvar_wait(&g_cv_bcast, &g_mtx_bcast);
+        mk_condvar_wait(&g_cv_bcast, &g_mtx_bcast);
         if (g_bcast_start) break;
     }
     g_bcast_woken_count++;
-    mutex_unlock(&g_mtx_bcast);
+    mk_mutex_unlock(&g_mtx_bcast);
 }
 
 static int test_condvar_broadcast(void)
 {
-    thread_t *holders[3];
-    thread_t *threads[3];
+    mk_thread_t *holders[3];
+    mk_thread_t *threads[3];
 
-    condvar_init(&g_cv_bcast);
-    mutex_init(&g_mtx_bcast);
+    mk_condvar_init(&g_cv_bcast);
+    mk_mutex_init(&g_mtx_bcast);
     g_bcast_woken_count = 0;
     g_bcast_ready_count = 0;
     g_bcast_start = 0;
 
-    /* 创建 3 个 holder，它们都将阻塞在 condvar_wait 上 */
+    /* 创建 3 个 holder，它们都将阻塞在 mk_condvar_wait 上 */
     for (int i = 0; i < 3; i++)
     {
-        holders[i] = thread_create(1024, 1 + i);
+        holders[i] = mk_thread_create(1024, 1 + i);
         TEST_ASSERT(holders[i] != NULL, "holder creation");
         thread_knl_ef_set(holders[i], bcast_holder_entry, 0);
         threads[i] = holders[i];
@@ -147,19 +147,19 @@ static int test_condvar_broadcast(void)
     /* 等待所有线程都进入等待状态 */
     while (g_bcast_ready_count < 3)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     /* 通过 mutex 和直接操作模拟 broadcast */
-    mutex_lock(&g_mtx_bcast);
+    mk_mutex_lock(&g_mtx_bcast);
     g_bcast_start = 1;
-    condvar_broadcast(&g_cv_bcast);
-    mutex_unlock(&g_mtx_bcast);
+    mk_condvar_broadcast(&g_cv_bcast);
+    mk_mutex_unlock(&g_mtx_bcast);
 
     /* 等待所有线程被唤醒 */
     while (g_bcast_woken_count < 3)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_bcast_woken_count == 3,
@@ -171,43 +171,43 @@ static int test_condvar_broadcast(void)
 /* ================================================================
  * 测试 D: 超时等待
  *
- * holder 获取 mutex 后 condvar_wait_timeout(100ms)，
+ * holder 获取 mutex 后 mk_condvar_wait_timeout(100ms)，
  * 无人 signal，应超时返回 -ETIMEDOUT。
  * ================================================================ */
 
-static condvar_t g_cv_timeout;
-static mutex_t g_mtx_timeout;
+static mk_condvar_t g_cv_timeout;
+static mk_mutex_t g_mtx_timeout;
 static volatile int g_timeout_result;
 static volatile umword_t g_timeout_elapsed;
 
 static void timeout_holder_entry(void *arg)
 {
     (void)arg;
-    umword_t start = sys_tick_cnt_get();
-    mutex_lock(&g_mtx_timeout);
-    int ret = condvar_wait_timeout(&g_cv_timeout, &g_mtx_timeout, 100);
-    umword_t end = sys_tick_cnt_get();
+    umword_t start = mk_sys_tick_cnt_get();
+    mk_mutex_lock(&g_mtx_timeout);
+    int ret = mk_condvar_wait_timeout(&g_cv_timeout, &g_mtx_timeout, 100);
+    umword_t end = mk_sys_tick_cnt_get();
     g_timeout_result = ret;
     g_timeout_elapsed = end - start;
-    mutex_unlock(&g_mtx_timeout);
+    mk_mutex_unlock(&g_mtx_timeout);
 }
 
 static int test_condvar_timeout(void)
 {
-    condvar_init(&g_cv_timeout);
-    mutex_init(&g_mtx_timeout);
+    mk_condvar_init(&g_cv_timeout);
+    mk_mutex_init(&g_mtx_timeout);
     g_timeout_result = 999;
 
-    thread_create_run(1024, 1, timeout_holder_entry, NULL);
+    mk_thread_create_run(1024, 1, timeout_holder_entry, NULL);
 
     /* idle 忙等 holder 完成 */
     while (g_timeout_result == 999)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_timeout_result == -ETIMEDOUT,
-                "condvar_wait_timeout should return -ETIMEDOUT");
+                "mk_condvar_wait_timeout should return -ETIMEDOUT");
     TEST_ASSERT(g_timeout_elapsed >= 40,
                 "timeout should take at least ~40 ticks");
     TEST_ASSERT(g_timeout_elapsed <= 200,
@@ -221,11 +221,11 @@ static int test_condvar_timeout(void)
  * ================================================================ */
 static int test_condvar_signal_no_waiter(void)
 {
-    condvar_t cv;
-    condvar_init(&cv);
+    mk_condvar_t cv;
+    mk_condvar_init(&cv);
 
     /* 无等待者时 signal 应正常返回 0 */
-    int ret = condvar_signal(&cv);
+    int ret = mk_condvar_signal(&cv);
     TEST_ASSERT(ret == 0, "signal on empty condvar should return 0");
 
     return 0;
@@ -234,47 +234,47 @@ static int test_condvar_signal_no_waiter(void)
 /* ================================================================
  * 测试 F: wait 期间 mutex 被释放 — 另一线程可获取
  *
- * holder 获取 mutex 后 condvar_wait，waiter 应能成功获取 mutex。
+ * holder 获取 mutex 后 mk_condvar_wait，waiter 应能成功获取 mutex。
  * ================================================================ */
 
-static condvar_t g_cv_unlock;
-static mutex_t g_mtx_unlock;
+static mk_condvar_t g_cv_unlock;
+static mk_mutex_t g_mtx_unlock;
 static volatile int g_waiter_got_mutex;
 
 static void unlock_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_unlock);
-    /* condvar_wait 应释放 mutex，使 waiter 能获取 */
-    condvar_wait(&g_cv_unlock, &g_mtx_unlock);
-    mutex_unlock(&g_mtx_unlock);
+    mk_mutex_lock(&g_mtx_unlock);
+    /* mk_condvar_wait 应释放 mutex，使 waiter 能获取 */
+    mk_condvar_wait(&g_cv_unlock, &g_mtx_unlock);
+    mk_mutex_unlock(&g_mtx_unlock);
 }
 
 static void unlock_waiter_entry(void *arg)
 {
     (void)arg;
     /* 尝试获取 mutex — 若 holder 已释放，应能成功 */
-    int ret = mutex_lock_timeout(&g_mtx_unlock, 200);
+    int ret = mk_mutex_lock_timeout(&g_mtx_unlock, 200);
     if (ret == 0)
     {
         g_waiter_got_mutex = 1;
-        condvar_signal(&g_cv_unlock);
-        mutex_unlock(&g_mtx_unlock);
+        mk_condvar_signal(&g_cv_unlock);
+        mk_mutex_unlock(&g_mtx_unlock);
     }
 }
 
 static int test_condvar_wait_unlocks_mutex(void)
 {
-    condvar_init(&g_cv_unlock);
-    mutex_init(&g_mtx_unlock);
+    mk_condvar_init(&g_cv_unlock);
+    mk_mutex_init(&g_mtx_unlock);
     g_waiter_got_mutex = 0;
 
-    thread_create_run(1024, 1, unlock_holder_entry, NULL);
-    thread_create_run(1024, 2, unlock_waiter_entry, NULL);
+    mk_thread_create_run(1024, 1, unlock_holder_entry, NULL);
+    mk_thread_create_run(1024, 2, unlock_waiter_entry, NULL);
 
     while (!g_waiter_got_mutex)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_waiter_got_mutex == 1,
@@ -286,59 +286,59 @@ static int test_condvar_wait_unlocks_mutex(void)
 /* ================================================================
  * 测试 G: 被唤醒后 mutex 被重新持有
  *
- * holder condvar_wait 返回后应持有 mutex。
+ * holder mk_condvar_wait 返回后应持有 mutex。
  * ================================================================ */
 
-static condvar_t g_cv_relock;
-static mutex_t g_mtx_relock;
+static mk_condvar_t g_cv_relock;
+static mk_mutex_t g_mtx_relock;
 static volatile int g_relock_holder_has_mutex;
 static volatile int g_relock_done;
 
 static void relock_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_relock);
-    condvar_wait(&g_cv_relock, &g_mtx_relock);
+    mk_mutex_lock(&g_mtx_relock);
+    mk_condvar_wait(&g_cv_relock, &g_mtx_relock);
     /* 被唤醒后应持有 mutex */
-    g_relock_holder_has_mutex = (g_mtx_relock.holder == thread_get_current()) ? 1 : 2;
-    mutex_unlock(&g_mtx_relock);
+    g_relock_holder_has_mutex = (g_mtx_relock.holder == mk_thread_get_current()) ? 1 : 2;
+    mk_mutex_unlock(&g_mtx_relock);
     g_relock_done = 1;
 }
 
 static int test_condvar_wait_relocks_mutex(void)
 {
-    thread_t *holder;
+    mk_thread_t *holder;
 
-    condvar_init(&g_cv_relock);
-    mutex_init(&g_mtx_relock);
+    mk_condvar_init(&g_cv_relock);
+    mk_mutex_init(&g_mtx_relock);
     g_relock_holder_has_mutex = 0;
     g_relock_done = 0;
 
-    holder = thread_create_run(1024, 1, relock_holder_entry, NULL);
+    holder = mk_thread_create_run(1024, 1, relock_holder_entry, NULL);
     TEST_ASSERT(holder != NULL, "holder creation");
 
-    /* 等待 holder 进入 condvar_wait */
+    /* 等待 holder 进入 mk_condvar_wait */
     /* 用忙等+锁检查方式确认 holder 已释放锁 */
-    while (g_relock_done == 0 && mutex_trylock(&g_mtx_relock) != 0)
+    while (g_relock_done == 0 && mk_mutex_trylock(&g_mtx_relock) != 0)
     {
         /* holder 还未进入 wait，让出 CPU */
-        thread_schedule();
+        mk_thread_schedule();
     }
     /* 此时要么 holder 已完成，要么我们拿到了锁 */
     if (!g_relock_done)
     {
         /* 成功获取了 mutex，说明 holder 在 wait 中 */
-        condvar_signal(&g_cv_relock);
-        mutex_unlock(&g_mtx_relock);
+        mk_condvar_signal(&g_cv_relock);
+        mk_mutex_unlock(&g_mtx_relock);
     }
 
     while (!g_relock_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_relock_holder_has_mutex == 1,
-                "holder should re-hold mutex after condvar_wait returns");
+                "holder should re-hold mutex after mk_condvar_wait returns");
 
     return 0;
 }
@@ -348,17 +348,17 @@ static int test_condvar_wait_relocks_mutex(void)
  * ================================================================ */
 static int test_condvar_not_owner(void)
 {
-    condvar_t cv;
-    mutex_t mtx;
+    mk_condvar_t cv;
+    mk_mutex_t mtx;
     int ret;
 
-    condvar_init(&cv);
-    mutex_init(&mtx);
+    mk_condvar_init(&cv);
+    mk_mutex_init(&mtx);
 
     /* 不获取 mutex 直接 wait */
-    ret = condvar_wait(&cv, &mtx);
+    ret = mk_condvar_wait(&cv, &mtx);
     TEST_ASSERT(ret == -EPERM,
-                "condvar_wait without holding mutex should return -EPERM");
+                "mk_condvar_wait without holding mutex should return -EPERM");
 
     return 0;
 }
@@ -366,59 +366,59 @@ static int test_condvar_not_owner(void)
 /* ================================================================
  * 测试 I: destroy 时等待者返回 -EIDRM
  *
- * holder 进入 condvar_wait(永久等待)，主线程调用 condvar_destroy。
+ * holder 进入 mk_condvar_wait(永久等待)，主线程调用 mk_condvar_destroy。
  * holder 应被唤醒并返回 -EIDRM。
  * ================================================================ */
 
-static condvar_t g_cv_destroy;
-static mutex_t g_mtx_destroy;
+static mk_condvar_t g_cv_destroy;
+static mk_mutex_t g_mtx_destroy;
 static volatile int g_destroy_result;
 
 static void destroy_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_destroy);
-    int ret = condvar_wait(&g_cv_destroy, &g_mtx_destroy);
+    mk_mutex_lock(&g_mtx_destroy);
+    int ret = mk_condvar_wait(&g_cv_destroy, &g_mtx_destroy);
     g_destroy_result = ret;
     /* 无论是何结果，释放 mutex */
     if (ret != -ECANCELED)
     {
-        mutex_unlock(&g_mtx_destroy);
+        mk_mutex_unlock(&g_mtx_destroy);
     }
 }
 
 static int test_condvar_destroy_wakes_waiters(void)
 {
-    thread_t *holder;
+    mk_thread_t *holder;
 
-    condvar_init(&g_cv_destroy);
-    mutex_init(&g_mtx_destroy);
+    mk_condvar_init(&g_cv_destroy);
+    mk_mutex_init(&g_mtx_destroy);
     g_destroy_result = 999;
 
-    holder = thread_create_run(1024, 1, destroy_holder_entry, NULL);
+    holder = mk_thread_create_run(1024, 1, destroy_holder_entry, NULL);
     TEST_ASSERT(holder != NULL, "holder creation");
 
-    /* 等待 holder 进入 condvar_wait */
+    /* 等待 holder 进入 mk_condvar_wait */
     /* 用 trylock 检查 holder 是否已释放 mutex */
-    while (g_destroy_result == 999 && mutex_trylock(&g_mtx_destroy) != 0)
+    while (g_destroy_result == 999 && mk_mutex_trylock(&g_mtx_destroy) != 0)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
     if (g_destroy_result == 999)
     {
         /* 成功获取了 mutex，holder 在 wait 中 */
-        mutex_unlock(&g_mtx_destroy);
+        mk_mutex_unlock(&g_mtx_destroy);
         /* 销毁 condvar — holder 应被唤醒并返回 -ECANCELED */
-        condvar_destroy(&g_cv_destroy);
+        mk_condvar_destroy(&g_cv_destroy);
     }
 
     while (g_destroy_result == 999)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_destroy_result == -ECANCELED,
-                "condvar_destroy should wake waiters with -ECANCELED");
+                "mk_condvar_destroy should wake waiters with -ECANCELED");
 
     return 0;
 }
@@ -429,13 +429,13 @@ static int test_condvar_destroy_wakes_waiters(void)
 static int test_condvar_named_create(void)
 {
     bool_t existed = FALSE;
-    condvar_t *cv = condvar_create_named("test_cv", &existed);
+    mk_condvar_t *cv = mk_condvar_create_named("test_cv", &existed);
 
     TEST_ASSERT(cv != NULL, "named condvar create");
     TEST_ASSERT(existed == FALSE, "newly created should not exist");
 
-    sync_name_unregister("test_cv", CONDVAR_KOBJ_TYPE);
-    condvar_destroy(cv);
+    mk_sync_name_unregister("test_cv", MK_CONDVAR_KOBJ_TYPE);
+    mk_condvar_destroy(cv);
 
     return 0;
 }
@@ -443,19 +443,19 @@ static int test_condvar_named_create(void)
 static int test_condvar_named_reopen(void)
 {
     bool_t existed = FALSE;
-    condvar_t *cv1, *cv2;
+    mk_condvar_t *cv1, *cv2;
 
-    cv1 = condvar_create_named("test_cv2", &existed);
+    cv1 = mk_condvar_create_named("test_cv2", &existed);
     TEST_ASSERT(cv1 != NULL, "first named create");
     TEST_ASSERT(existed == FALSE, "first should be new");
 
-    cv2 = condvar_create_named("test_cv2", &existed);
+    cv2 = mk_condvar_create_named("test_cv2", &existed);
     TEST_ASSERT(cv2 != NULL, "second named create");
     TEST_ASSERT(existed == TRUE, "second should be existing");
     TEST_ASSERT(cv1 == cv2, "same pointer for same name");
 
-    sync_name_unregister("test_cv2", CONDVAR_KOBJ_TYPE);
-    condvar_destroy(cv1);
+    mk_sync_name_unregister("test_cv2", MK_CONDVAR_KOBJ_TYPE);
+    mk_condvar_destroy(cv1);
 
     return 0;
 }
@@ -463,12 +463,12 @@ static int test_condvar_named_reopen(void)
 /* ================================================================
  * 测试 K: 生产者-消费者模式（condvar 经典用例）
  *
- * 生产者生产一个值，通过 condvar_signal 唤醒消费者。
+ * 生产者生产一个值，通过 mk_condvar_signal 唤醒消费者。
  * 消费者在 condvar 上等待，被唤醒后消费数据。
  * ================================================================ */
 
-static condvar_t g_cv_pc;
-static mutex_t g_mtx_pc;
+static mk_condvar_t g_cv_pc;
+static mk_mutex_t g_mtx_pc;
 static volatile int g_pc_value;
 static volatile int g_pc_data_ready;
 static volatile int g_pc_consumed_count;
@@ -479,11 +479,11 @@ static void pc_producer_entry(void *arg)
     (void)arg;
     for (int i = 0; i < 10; i++)
     {
-        mutex_lock(&g_mtx_pc);
+        mk_mutex_lock(&g_mtx_pc);
         g_pc_value = i * 2 + 1;
         g_pc_data_ready = 1;
-        condvar_signal(&g_cv_pc);
-        mutex_unlock(&g_mtx_pc);
+        mk_condvar_signal(&g_cv_pc);
+        mk_mutex_unlock(&g_mtx_pc);
     }
     g_pc_done = 1;
 }
@@ -491,12 +491,12 @@ static void pc_producer_entry(void *arg)
 static void pc_consumer_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_pc);
+    mk_mutex_lock(&g_mtx_pc);
     while (!g_pc_done || g_pc_data_ready)
     {
         while (!g_pc_data_ready && !g_pc_done)
         {
-            condvar_wait(&g_cv_pc, &g_mtx_pc);
+            mk_condvar_wait(&g_cv_pc, &g_mtx_pc);
         }
         if (g_pc_data_ready)
         {
@@ -512,36 +512,36 @@ static void pc_consumer_entry(void *arg)
             g_pc_consumed_count++;
         }
     }
-    mutex_unlock(&g_mtx_pc);
+    mk_mutex_unlock(&g_mtx_pc);
 }
 
 static int test_condvar_producer_consumer(void)
 {
-    thread_t *producer, *consumer;
+    mk_thread_t *producer, *consumer;
 
-    condvar_init(&g_cv_pc);
-    mutex_init(&g_mtx_pc);
+    mk_condvar_init(&g_cv_pc);
+    mk_mutex_init(&g_mtx_pc);
     g_pc_value = 0;
     g_pc_data_ready = 0;
     g_pc_consumed_count = 0;
     g_pc_done = 0;
 
-    consumer = thread_create(1024, 2);
+    consumer = mk_thread_create(1024, 2);
     TEST_ASSERT(consumer != NULL, "consumer creation");
     thread_knl_ef_set(consumer, pc_consumer_entry, 0);
 
-    producer = thread_create(1024, 1);
+    producer = mk_thread_create(1024, 1);
     TEST_ASSERT(producer != NULL, "producer creation");
     thread_knl_ef_set(producer, pc_producer_entry, 0);
 
     {
-        thread_t *threads[] = {consumer, producer};
+        mk_thread_t *threads[] = {consumer, producer};
         batch_run_threads(threads, 2);
     }
 
     while (g_pc_consumed_count < 10)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_pc_consumed_count == 10,
@@ -556,8 +556,8 @@ static int test_condvar_producer_consumer(void)
  * 测试 L: 优先级顺序 — 高优先级等待者先被唤醒
  * ================================================================ */
 
-static condvar_t g_cv_prio;
-static mutex_t g_mtx_prio;
+static mk_condvar_t g_cv_prio;
+static mk_mutex_t g_mtx_prio;
 static volatile int g_prio_wake_order;
 static volatile int g_prio_woken[3];
 static volatile int g_prio_done;
@@ -565,18 +565,18 @@ static volatile int g_prio_done;
 static void prio_holder_entry(void *arg)
 {
     int id = (int)(uintptr_t)arg;
-    mutex_lock(&g_mtx_prio);
-    condvar_wait(&g_cv_prio, &g_mtx_prio);
+    mk_mutex_lock(&g_mtx_prio);
+    mk_condvar_wait(&g_cv_prio, &g_mtx_prio);
     g_prio_woken[id] = ++g_prio_wake_order;
-    mutex_unlock(&g_mtx_prio);
+    mk_mutex_unlock(&g_mtx_prio);
 }
 
 static int test_condvar_priority_order(void)
 {
-    thread_t *holders[3];
+    mk_thread_t *holders[3];
 
-    condvar_init(&g_cv_prio);
-    mutex_init(&g_mtx_prio);
+    mk_condvar_init(&g_cv_prio);
+    mk_mutex_init(&g_mtx_prio);
     g_prio_wake_order = 0;
     g_prio_done = 0;
     for (int i = 0; i < 3; i++) g_prio_woken[i] = 0;
@@ -585,26 +585,26 @@ static int test_condvar_priority_order(void)
     /* 优先级数值越大越高 */
     for (int i = 0; i < 3; i++)
     {
-        holders[i] = thread_create_run(1024, 1 + i * 2, prio_holder_entry,
+        holders[i] = mk_thread_create_run(1024, 1 + i * 2, prio_holder_entry,
                                         (void *)(uintptr_t)i);
         TEST_ASSERT(holders[i] != NULL, "holder creation");
     }
 
-    /* 等待所有线程进入 condvar_wait */
+    /* 等待所有线程进入 mk_condvar_wait */
     {
         volatile int i;
         for (i = 0; i < 1000; i++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     /* signal 3 次，每次应唤醒最高优先级等待者 */
     /* 优先级最高的 (id=2, prio=5) 应第一个被唤醒，然后 id=1 (prio=3)，最后 id=0 (prio=1) */
     for (int i = 0; i < 3; i++)
     {
-        condvar_signal(&g_cv_prio);
+        mk_condvar_signal(&g_cv_prio);
         /* 让被唤醒者运行 */
         for (volatile int j = 0; j < 100; j++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     /* 验证唤醒顺序：高优先级先被唤醒 */
@@ -619,61 +619,61 @@ static int test_condvar_priority_order(void)
 }
 
 /* ================================================================
- * 测试 M: 纳秒超时 — 直接使用 condvar_wait_timeout_ns
+ * 测试 M: 纳秒超时 — 直接使用 mk_condvar_wait_timeout_ns
  * ================================================================ */
 
-static condvar_t g_cv_timeout_ns;
-static mutex_t g_mtx_timeout_ns;
+static mk_condvar_t g_cv_timeout_ns;
+static mk_mutex_t g_mtx_timeout_ns;
 static volatile int g_timeout_ns_result;
 
 static void timeout_ns_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_timeout_ns);
+    mk_mutex_lock(&g_mtx_timeout_ns);
     /* 50ms = 50_000_000ns，无人 signal 应超时 */
-    int ret = condvar_wait_timeout_ns(&g_cv_timeout_ns, &g_mtx_timeout_ns,
+    int ret = mk_condvar_wait_timeout_ns(&g_cv_timeout_ns, &g_mtx_timeout_ns,
                                        50000000ULL);
     g_timeout_ns_result = ret;
-    mutex_unlock(&g_mtx_timeout_ns);
+    mk_mutex_unlock(&g_mtx_timeout_ns);
 }
 
 static int test_condvar_wait_timeout_ns(void)
 {
-    condvar_init(&g_cv_timeout_ns);
-    mutex_init(&g_mtx_timeout_ns);
+    mk_condvar_init(&g_cv_timeout_ns);
+    mk_mutex_init(&g_mtx_timeout_ns);
     g_timeout_ns_result = 999;
 
-    thread_create_run(1024, 1, timeout_ns_holder_entry, NULL);
+    mk_thread_create_run(1024, 1, timeout_ns_holder_entry, NULL);
 
     while (g_timeout_ns_result == 999)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_timeout_ns_result == -ETIMEDOUT,
-                "condvar_wait_timeout_ns should return -ETIMEDOUT after 50ms");
+                "mk_condvar_wait_timeout_ns should return -ETIMEDOUT after 50ms");
     return 0;
 }
 
 /* ================================================================
- * 测试 N: 零超时 — condvar_wait_timeout(timeout=0) 立即返回
+ * 测试 N: 零超时 — mk_condvar_wait_timeout(timeout=0) 立即返回
  * ================================================================ */
 static int test_condvar_wait_timeout_zero(void)
 {
-    condvar_t cv;
-    mutex_t mtx;
+    mk_condvar_t cv;
+    mk_mutex_t mtx;
     int ret;
 
-    condvar_init(&cv);
-    mutex_init(&mtx);
+    mk_condvar_init(&cv);
+    mk_mutex_init(&mtx);
 
-    mutex_lock(&mtx);
+    mk_mutex_lock(&mtx);
     /* timeout=0 应视为非阻塞，无人 signal 立即超时 */
-    ret = condvar_wait_timeout(&cv, &mtx, 0);
-    mutex_unlock(&mtx);
+    ret = mk_condvar_wait_timeout(&cv, &mtx, 0);
+    mk_mutex_unlock(&mtx);
 
     TEST_ASSERT(ret == -ETIMEDOUT,
-                "condvar_wait_timeout(0) should return -ETIMEDOUT immediately");
+                "mk_condvar_wait_timeout(0) should return -ETIMEDOUT immediately");
     return 0;
 }
 
@@ -681,50 +681,50 @@ static int test_condvar_wait_timeout_zero(void)
  * 测试 O: 多次 signal — 连续 signal 3 次，各唤醒一个等待者
  * ================================================================ */
 
-static condvar_t g_cv_multi_sig;
-static mutex_t g_mtx_multi_sig;
+static mk_condvar_t g_cv_multi_sig;
+static mk_mutex_t g_mtx_multi_sig;
 static volatile int g_multi_sig_woken[3];
 static volatile int g_multi_sig_count;
 
 static void multi_sig_holder_entry(void *arg)
 {
     int id = (int)(uintptr_t)arg;
-    mutex_lock(&g_mtx_multi_sig);
-    condvar_wait(&g_cv_multi_sig, &g_mtx_multi_sig);
+    mk_mutex_lock(&g_mtx_multi_sig);
+    mk_condvar_wait(&g_cv_multi_sig, &g_mtx_multi_sig);
     g_multi_sig_woken[id] = 1;
     g_multi_sig_count++;
-    mutex_unlock(&g_mtx_multi_sig);
+    mk_mutex_unlock(&g_mtx_multi_sig);
 }
 
 static int test_condvar_signal_multiple(void)
 {
-    thread_t *holders[3];
+    mk_thread_t *holders[3];
 
-    condvar_init(&g_cv_multi_sig);
-    mutex_init(&g_mtx_multi_sig);
+    mk_condvar_init(&g_cv_multi_sig);
+    mk_mutex_init(&g_mtx_multi_sig);
     g_multi_sig_count = 0;
     for (int i = 0; i < 3; i++) g_multi_sig_woken[i] = 0;
 
     for (int i = 0; i < 3; i++)
     {
-        holders[i] = thread_create_run(1024, 1, multi_sig_holder_entry,
+        holders[i] = mk_thread_create_run(1024, 1, multi_sig_holder_entry,
                                         (void *)(uintptr_t)i);
         TEST_ASSERT(holders[i] != NULL, "holder creation");
     }
 
-    /* 等待所有线程进入 condvar_wait */
+    /* 等待所有线程进入 mk_condvar_wait */
     {
         volatile int i;
         for (i = 0; i < 1000; i++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     /* 三次 signal，每次唤醒一个 */
     for (int i = 0; i < 3; i++)
     {
-        condvar_signal(&g_cv_multi_sig);
+        mk_condvar_signal(&g_cv_multi_sig);
         for (volatile int j = 0; j < 100; j++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     TEST_ASSERT(g_multi_sig_count == 3,
@@ -741,74 +741,74 @@ static int test_condvar_signal_multiple(void)
  * ================================================================ */
 static int test_condvar_broadcast_empty(void)
 {
-    condvar_t cv;
-    condvar_init(&cv);
+    mk_condvar_t cv;
+    mk_condvar_init(&cv);
 
     /* 空队列上的 broadcast 应正常返回 0 */
-    int ret = condvar_broadcast(&cv);
+    int ret = mk_condvar_broadcast(&cv);
     TEST_ASSERT(ret == 0, "broadcast on empty condvar should return 0");
 
     return 0;
 }
 
 /* ================================================================
- * 测试 Q: ISR 变体 — condvar_signal_from_isr / condvar_broadcast_from_isr
+ * 测试 Q: ISR 变体 — mk_condvar_signal_from_isr / mk_condvar_broadcast_from_isr
  *
  * 在当前线程上下文中调用 _from_isr 变体，验证基本路径正确
- * （使用 thread_schedule_defer 而非 thread_schedule）。
+ * （使用 mk_thread_schedule_defer 而非 mk_thread_schedule）。
  * ================================================================ */
 
-static condvar_t g_cv_isr;
-static mutex_t g_mtx_isr;
+static mk_condvar_t g_cv_isr;
+static mk_mutex_t g_mtx_isr;
 static volatile int g_isr_woken;
 
 static void isr_holder_entry(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_isr);
-    condvar_wait(&g_cv_isr, &g_mtx_isr);
+    mk_mutex_lock(&g_mtx_isr);
+    mk_condvar_wait(&g_cv_isr, &g_mtx_isr);
     g_isr_woken = 1;
-    mutex_unlock(&g_mtx_isr);
+    mk_mutex_unlock(&g_mtx_isr);
 }
 
 static int test_condvar_isr_variants(void)
 {
-    thread_t *holder;
+    mk_thread_t *holder;
 
-    condvar_init(&g_cv_isr);
-    mutex_init(&g_mtx_isr);
+    mk_condvar_init(&g_cv_isr);
+    mk_mutex_init(&g_mtx_isr);
     g_isr_woken = 0;
 
     /* 测试 signal_from_isr */
-    holder = thread_create_run(1024, 1, isr_holder_entry, NULL);
+    holder = mk_thread_create_run(1024, 1, isr_holder_entry, NULL);
     TEST_ASSERT(holder != NULL, "holder creation");
 
-    /* 等待 holder 进入 condvar_wait */
+    /* 等待 holder 进入 mk_condvar_wait */
     {
         volatile int i;
         for (i = 0; i < 1000; i++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     /* 通过 ISR 路径唤醒 */
-    condvar_signal_from_isr(&g_cv_isr);
+    mk_condvar_signal_from_isr(&g_cv_isr);
 
     /* PendSV 是延迟的 — 显式让出 CPU */
     for (volatile int i = 0; i < 1000; i++)
-        thread_schedule();
+        mk_thread_schedule();
 
     TEST_ASSERT(g_isr_woken == 1,
-                "condvar_signal_from_isr should wake the waiter");
+                "mk_condvar_signal_from_isr should wake the waiter");
 
     /* 测试 broadcast_from_isr — 无等待者 */
-    int ret = condvar_broadcast_from_isr(&g_cv_isr);
+    int ret = mk_condvar_broadcast_from_isr(&g_cv_isr);
     TEST_ASSERT(ret == 0,
-                "condvar_broadcast_from_isr on empty condvar should return 0");
+                "mk_condvar_broadcast_from_isr on empty condvar should return 0");
 
     /* 测试 signal_from_isr — 无等待者 */
-    ret = condvar_signal_from_isr(&g_cv_isr);
+    ret = mk_condvar_signal_from_isr(&g_cv_isr);
     TEST_ASSERT(ret == 0,
-                "condvar_signal_from_isr on empty condvar should return 0");
+                "mk_condvar_signal_from_isr on empty condvar should return 0");
 
     return 0;
 }
@@ -818,61 +818,61 @@ static int test_condvar_isr_variants(void)
  *
  * 验证 condvar 不关心与哪个 mutex 配对，只要持有者正确即可。
  * 两个线程使用各自的 mutex 在同一 condvar 上等待，各自被
- * condvar_signal 唤醒后都能正确重获取自己的 mutex。
+ * mk_condvar_signal 唤醒后都能正确重获取自己的 mutex。
  * ================================================================ */
 
-static condvar_t g_cv_diff_mtx;
-static mutex_t g_mtx_a, g_mtx_b;
+static mk_condvar_t g_cv_diff_mtx;
+static mk_mutex_t g_mtx_a, g_mtx_b;
 static volatile int g_diff_woken_a;
 static volatile int g_diff_woken_b;
 
 static void diff_mtx_holder_a(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_a);
-    condvar_wait(&g_cv_diff_mtx, &g_mtx_a);
+    mk_mutex_lock(&g_mtx_a);
+    mk_condvar_wait(&g_cv_diff_mtx, &g_mtx_a);
     g_diff_woken_a = 1;
-    mutex_unlock(&g_mtx_a);
+    mk_mutex_unlock(&g_mtx_a);
 }
 
 static void diff_mtx_holder_b(void *arg)
 {
     (void)arg;
-    mutex_lock(&g_mtx_b);
-    condvar_wait(&g_cv_diff_mtx, &g_mtx_b);
+    mk_mutex_lock(&g_mtx_b);
+    mk_condvar_wait(&g_cv_diff_mtx, &g_mtx_b);
     g_diff_woken_b = 1;
-    mutex_unlock(&g_mtx_b);
+    mk_mutex_unlock(&g_mtx_b);
 }
 
 static int test_condvar_wait_different_mutex(void)
 {
-    thread_t *ha, *hb;
+    mk_thread_t *ha, *hb;
 
-    condvar_init(&g_cv_diff_mtx);
-    mutex_init(&g_mtx_a);
-    mutex_init(&g_mtx_b);
+    mk_condvar_init(&g_cv_diff_mtx);
+    mk_mutex_init(&g_mtx_a);
+    mk_mutex_init(&g_mtx_b);
     g_diff_woken_a = 0;
     g_diff_woken_b = 0;
 
-    ha = thread_create_run(1024, 1, diff_mtx_holder_a, NULL);
+    ha = mk_thread_create_run(1024, 1, diff_mtx_holder_a, NULL);
     TEST_ASSERT(ha != NULL, "holder A creation");
-    hb = thread_create_run(1024, 2, diff_mtx_holder_b, NULL);
+    hb = mk_thread_create_run(1024, 2, diff_mtx_holder_b, NULL);
     TEST_ASSERT(hb != NULL, "holder B creation");
 
-    /* 等待两个线程都进入 condvar_wait */
+    /* 等待两个线程都进入 mk_condvar_wait */
     {
         volatile int i;
         for (i = 0; i < 1000; i++)
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     /* 两次 signal 唤醒两个等待者 */
-    condvar_signal(&g_cv_diff_mtx);
+    mk_condvar_signal(&g_cv_diff_mtx);
     for (volatile int j = 0; j < 100; j++)
-        thread_schedule();
-    condvar_signal(&g_cv_diff_mtx);
+        mk_thread_schedule();
+    mk_condvar_signal(&g_cv_diff_mtx);
     for (volatile int j = 0; j < 100; j++)
-        thread_schedule();
+        mk_thread_schedule();
 
     TEST_ASSERT(g_diff_woken_a == 1, "holder A should be woken");
     TEST_ASSERT(g_diff_woken_b == 1, "holder B should be woken");

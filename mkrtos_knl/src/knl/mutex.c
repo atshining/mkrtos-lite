@@ -30,45 +30,45 @@
  *
  * 优先级数值越大 = 优先级越高，因此最大的在最前面。
  */
-static void mutex_add_waiter_sorted(slist_head_t *head, thread_t *th)
+static void mutex_add_waiter_sorted(mk_slist_head_t *head, mk_thread_t *th)
 {
-    thread_t *entry;
+    mk_thread_t *entry;
 
-    slist_foreach(entry, head, wait_node)
+    mk_slist_foreach(entry, head, wait_node)
     {
-        if (thread_get_prio(th) > thread_get_prio(entry))
+        if (mk_thread_get_prio(th) > mk_thread_get_prio(entry))
         {
             /* th 优先级更高，插入到 entry 之前 */
-            slist_add(entry->wait_node.prev, &th->wait_node);
+            mk_slist_add(entry->wait_node.prev, &th->wait_node);
             return;
         }
     }
     /* th 优先级最低，追加到末尾 */
-    slist_add_append(head, &th->wait_node);
+    mk_slist_add_append(head, &th->wait_node);
 }
 
 /**
  * @brief 优先级继承：如果等待者优先级高于持有者，提升持有者优先级
  */
-static void mutex_boost_priority(thread_t *holder, thread_t *waiter)
+static void mutex_boost_priority(mk_thread_t *holder, mk_thread_t *waiter)
 {
-    if (thread_get_prio(waiter) > thread_get_prio(holder))
+    if (mk_thread_get_prio(waiter) > mk_thread_get_prio(holder))
     {
         /* 首次提升时保存原始优先级 */
-        if (holder->original_prio == thread_get_prio(holder))
+        if (holder->original_prio == mk_thread_get_prio(holder))
         {
-            holder->original_prio = thread_get_prio(holder);
+            holder->original_prio = mk_thread_get_prio(holder);
         }
-        thread_change_prio(holder, thread_get_prio(waiter));
+        mk_thread_change_prio(holder, mk_thread_get_prio(waiter));
     }
 }
 
 /**
  * @brief 恢复持有者的原始优先级
  */
-static void mutex_restore_priority(thread_t *holder)
+static void mutex_restore_priority(mk_thread_t *holder)
 {
-    thread_change_prio(holder, holder->original_prio);
+    mk_thread_change_prio(holder, holder->original_prio);
 }
 
 /**
@@ -79,25 +79,25 @@ static void mutex_restore_priority(thread_t *holder)
  *
  * 必须在 cpulock 保护下调用。
  */
-static void mutex_demote_priority(mutex_t *mutex, thread_t *holder)
+static void mutex_demote_priority(mk_mutex_t *mutex, mk_thread_t *holder)
 {
     if (!holder)
         return;
 
-    thread_t *entry;
+    mk_thread_t *entry;
     int max_prio = holder->original_prio;
 
-    slist_foreach(entry, &mutex->wait_list, wait_node)
+    mk_slist_foreach(entry, &mutex->wait_list, wait_node)
     {
-        if (thread_get_prio(entry) > max_prio)
+        if (mk_thread_get_prio(entry) > max_prio)
         {
-            max_prio = thread_get_prio(entry);
+            max_prio = mk_thread_get_prio(entry);
         }
     }
 
-    if (max_prio != thread_get_prio(holder))
+    if (max_prio != mk_thread_get_prio(holder))
     {
-        thread_change_prio(holder, max_prio);
+        mk_thread_change_prio(holder, max_prio);
     }
 }
 
@@ -108,83 +108,83 @@ static void mutex_demote_priority(mutex_t *mutex, thread_t *holder)
 /**
  * @brief 初始化静态分配的互斥锁（默认 NORMAL 类型）
  */
-void mutex_init(mutex_t *mutex)
+void mk_mutex_init(mk_mutex_t *mutex)
 {
-    mutex_init_typed(mutex, MUTEX_NORMAL);
+    mk_mutex_init_typed(mutex, MK_MUTEX_NORMAL);
 }
 
 /**
  * @brief 初始化静态分配的指定类型互斥锁
  */
-void mutex_init_typed(mutex_t *mutex, int type)
+void mk_mutex_init_typed(mk_mutex_t *mutex, int type)
 {
-    kobject_init(&mutex->kobj, MUTEX_KOBJ_TYPE);
+    mk_kobject_init(&mutex->kobj, MK_MUTEX_KOBJ_TYPE);
     mutex->holder = NULL;
-    slist_init(&mutex->wait_list);
+    mk_slist_init(&mutex->wait_list);
     mutex->saved_prio = 0;
     mutex->lock_count = 0;
     mutex->type = type;
-    kobject_set_name(&mutex->kobj, "mtx");
+    mk_kobject_set_name(&mutex->kobj, "mtx");
 }
 
 /**
  * @brief 动态创建互斥锁
  */
-static bool_t mutex_release(kobject_t *kobj)
+static bool_t mutex_release(mk_kobject_t *kobj)
 {
-    mutex_t *mutex = container_of(kobj, mutex_t, kobj);
-    kmem_free(mutex);
+    mk_mutex_t *mutex = container_of(kobj, mk_mutex_t, kobj);
+    mk_kmem_free(mutex);
     return FALSE;
 }
 
-mutex_t *mutex_create(void)
+mk_mutex_t *mk_mutex_create(void)
 {
-    return mutex_create_typed(MUTEX_NORMAL);
+    return mk_mutex_create_typed(MK_MUTEX_NORMAL);
 }
 
-mutex_t *mutex_create_typed(int type)
+mk_mutex_t *mk_mutex_create_typed(int type)
 {
-    mutex_t *mutex = kmem_alloc(sizeof(mutex_t));
+    mk_mutex_t *mutex = mk_kmem_alloc(sizeof(mk_mutex_t));
     if (!mutex)
     {
         return NULL;
     }
-    mutex_init_typed(mutex, type);
+    mk_mutex_init_typed(mutex, type);
     mutex->kobj.release = mutex_release;
-    kobject_list_add(&mutex->kobj);
+    mk_kobject_list_add(&mutex->kobj);
     return mutex;
 }
 
 /**
  * @brief 创建/打开命名互斥锁（跨进程共享）
  */
-mutex_t *mutex_create_named(const char *name, bool_t *existed)
+mk_mutex_t *mk_mutex_create_named(const char *name, bool_t *existed)
 {
-    kobject_t *existing;
-    mutex_t *mutex;
+    mk_kobject_t *existing;
+    mk_mutex_t *mutex;
 
     if (!name)
         return NULL;
 
     /* 若同名 mutex 已存在，直接返回 */
-    existing = sync_name_lookup(name, MUTEX_KOBJ_TYPE);
+    existing = mk_sync_name_lookup(name, MK_MUTEX_KOBJ_TYPE);
     if (existing)
     {
         if (existed)
             *existed = TRUE;
-        return container_of(existing, mutex_t, kobj);
+        return container_of(existing, mk_mutex_t, kobj);
     }
 
     /* 创建新 mutex */
-    mutex = mutex_create();
+    mutex = mk_mutex_create();
     if (!mutex)
         return NULL;
 
     /* 注册名称 → kobject 映射 */
-    if (sync_name_register(name, &mutex->kobj, MUTEX_KOBJ_TYPE) < 0)
+    if (mk_sync_name_register(name, &mutex->kobj, MK_MUTEX_KOBJ_TYPE) < 0)
     {
         /* 注册失败：销毁对象 */
-        kobject_list_remove(&mutex->kobj);
+        mk_kobject_list_remove(&mutex->kobj);
         return NULL;
     }
 
@@ -197,45 +197,45 @@ mutex_t *mutex_create_named(const char *name, bool_t *existed)
  * @brief 锁定互斥锁的内部实现
  *
  * @param mutex      互斥锁
- * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @param timeout_ns 超时纳秒数。0=不等待，MK_WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
-static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
+static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 快速路径：互斥锁空闲 */
     if (mutex->holder == NULL)
     {
         mutex->holder = cur;
-        mutex->saved_prio = thread_get_prio(cur);
-        cur->original_prio = thread_get_prio(cur);
+        mutex->saved_prio = mk_thread_get_prio(cur);
+        cur->original_prio = mk_thread_get_prio(cur);
         mutex->lock_count = 1;
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     /* 重入检测：根据锁类型处理 */
     if (mutex->holder == cur)
     {
-        if (mutex->type == MUTEX_RECURSIVE)
+        if (mutex->type == MK_MUTEX_RECURSIVE)
         {
             mutex->lock_count++;
-            cpulock_set(status);
+            mk_cpulock_set(status);
             return 0;
         }
         /* NORMAL 和 ERRORCHECK: 重入 = 死锁 */
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EDEADLK;
     }
 
     /* 非阻塞：锁被持有且不是本线程，立即返回 */
     if (timeout_ns == 0)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -ETIMEDOUT;
     }
 
@@ -246,21 +246,21 @@ static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
     mutex_boost_priority(mutex->holder, cur);
 
     {
-        int64_t __ret = schedule_timeout_ns(timeout_ns);
+        int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
         /* 异常唤醒：从等待队列移除，降级 holder 优先级，直接返回 */
         if (__ret < 0)
         {
-            slist_del(&cur->wait_node);
-            slist_init(&cur->wait_node);
+            mk_slist_del(&cur->wait_node);
+            mk_slist_init(&cur->wait_node);
             mutex_demote_priority(mutex, mutex->holder);
-            cpulock_set(status);
+            mk_cpulock_set(status);
             return (int)__ret;
         }
     }
 
     /*
-     * 被唤醒后继续执行。中断仍处于外层 cpulock_lock 的保护下，
+     * 被唤醒后继续执行。中断仍处于外层 mk_cpulock_lock 的保护下，
      * 可以安全地检查 mutex->holder 判断唤醒原因：
      * - unlock 路径将 mutex->holder 设为当前线程
      * - 超时路径不会
@@ -269,45 +269,45 @@ static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
     if (mutex->holder == cur)
     {
         /* 被 unlock 成功唤醒，已获得互斥锁（已从 wait_list 移除） */
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     /* 超时唤醒：从等待队列中移除自身，降级 holder 优先级 */
-    slist_del(&cur->wait_node);
-    slist_init(&cur->wait_node);
+    mk_slist_del(&cur->wait_node);
+    mk_slist_init(&cur->wait_node);
     mutex_demote_priority(mutex, mutex->holder);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return -ETIMEDOUT;
 }
 
 /**
  * @brief 锁定互斥锁 (永久等待)
  */
-int mutex_lock(mutex_t *mutex)
+int mk_mutex_lock(mk_mutex_t *mutex)
 {
-    return mutex_lock_inner(mutex, WAIT_FOREVER_NS);
+    return mutex_lock_inner(mutex, MK_WAIT_FOREVER_NS);
 }
 
 /**
  * @brief 带毫秒超时的锁定互斥锁
  *
- * @param timeout_ms 超时毫秒数。0=不等待，WAIT_FOREVER=永久等待
+ * @param timeout_ms 超时毫秒数。0=不等待，MK_WAIT_FOREVER=永久等待
  */
-int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms)
+int mk_mutex_lock_timeout(mk_mutex_t *mutex, umword_t timeout_ms)
 {
-    if (timeout_ms == WAIT_FOREVER)
-        return mutex_lock_inner(mutex, WAIT_FOREVER_NS);
-    return mutex_lock_inner(mutex, MS_TO_NS(timeout_ms));
+    if (timeout_ms == MK_WAIT_FOREVER)
+        return mutex_lock_inner(mutex, MK_WAIT_FOREVER_NS);
+    return mutex_lock_inner(mutex, MK_MS_TO_NS(timeout_ms));
 }
 
 /**
  * @brief 带纳秒超时的锁定互斥锁
  *
- * @param timeout_ns 超时纳秒数。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @param timeout_ns 超时纳秒数。0=不等待，MK_WAIT_FOREVER_NS=永久等待
  */
-int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns)
+int mk_mutex_lock_timeout_ns(mk_mutex_t *mutex, uint64_t timeout_ns)
 {
     return mutex_lock_inner(mutex, timeout_ns);
 }
@@ -315,23 +315,23 @@ int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns)
 /**
  * @brief 尝试锁定互斥锁 (非阻塞)
  */
-int mutex_trylock(mutex_t *mutex)
+int mk_mutex_trylock(mk_mutex_t *mutex)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
     int ret;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (mutex->holder == NULL)
     {
         mutex->holder = cur;
-        mutex->saved_prio = thread_get_prio(cur);
-        cur->original_prio = thread_get_prio(cur);
+        mutex->saved_prio = mk_thread_get_prio(cur);
+        cur->original_prio = mk_thread_get_prio(cur);
         mutex->lock_count = 1;
         ret = 0;
     }
-    else if (mutex->holder == cur && mutex->type == MUTEX_RECURSIVE)
+    else if (mutex->holder == cur && mutex->type == MK_MUTEX_RECURSIVE)
     {
         mutex->lock_count++;
         ret = 0;
@@ -341,7 +341,7 @@ int mutex_trylock(mutex_t *mutex)
         ret = -EBUSY;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return ret;
 }
 
@@ -351,84 +351,84 @@ int mutex_trylock(mutex_t *mutex)
  * 如果等待队列不为空，将互斥锁转交给最高优先级等待者。
  * 恢复当前持有者的原始优先级（优先级继承回退）。
  */
-int mutex_unlock(mutex_t *mutex)
+int mk_mutex_unlock(mk_mutex_t *mutex)
 {
-    thread_t *cur = thread_get_current();
-    thread_t *waiter;
-    slist_head_t *first;
+    mk_thread_t *cur = mk_thread_get_current();
+    mk_thread_t *waiter;
+    mk_slist_head_t *first;
     mword_t status;
     bool_t need_resched = FALSE;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 权限检查：只有持有者才能解锁 */
     if (mutex->holder != cur)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EPERM;
     }
 
     /* 递归锁：计数 > 1 时仅递减计数，不释放 */
-    if (mutex->type == MUTEX_RECURSIVE && mutex->lock_count > 1)
+    if (mutex->type == MK_MUTEX_RECURSIVE && mutex->lock_count > 1)
     {
         mutex->lock_count--;
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     /* 即将释放：清零计数 */
     mutex->lock_count = 0;
 
-    if (slist_is_empty(&mutex->wait_list))
+    if (mk_slist_is_empty(&mutex->wait_list))
     {
         /* 无等待者，直接释放 */
         mutex->holder = NULL;
         mutex_restore_priority(cur);
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     /* 有等待者：将互斥锁转交给最高优先级等待者 */
-    first = slist_first(&mutex->wait_list);
-    waiter = container_of(first, thread_t, wait_node);
+    first = mk_slist_first(&mutex->wait_list);
+    waiter = container_of(first, mk_thread_t, wait_node);
 
     /* 从等待队列中移除 */
-    slist_del(&waiter->wait_node);
-    slist_init(&waiter->wait_node);
+    mk_slist_del(&waiter->wait_node);
+    mk_slist_init(&waiter->wait_node);
 
     /* 清除等待者的超时定时器 */
-    timer_stop(&waiter->sleep_timer);
+    mk_timer_stop(&waiter->sleep_timer);
 
     /* 转交互斥锁 */
     mutex->holder = waiter;
-    mutex->saved_prio = thread_get_prio(waiter);
+    mutex->saved_prio = mk_thread_get_prio(waiter);
 
     /*
      * 重要：先恢复/降级当前线程的优先级，再将等待者加入就绪队列。
-     * 若先 scheduler_add 再恢复优先级，scheduler_add 时 cur
+     * 若先 mk_scheduler_add 再恢复优先级，mk_scheduler_add 时 cur
      * 仍处于 PI 提升状态 (sche.prio > 实际所在链表)，可能导致
-     * scheduler_next 跨链表轮转计算出无效对象。
+     * mk_scheduler_next 跨链表轮转计算出无效对象。
      *
      * 降级时扫描剩余等待者：若还有高优先级等待者，holder 优先级保持提升。
      */
     mutex_demote_priority(mutex, cur);
 
-    thread_set_state(waiter, THREAD_READY);
-    /* 将等待者加入就绪队列，scheduler_add 返回 1 表示需要重新调度 */
-    need_resched = scheduler_add(&waiter->sche);
+    mk_thread_set_state(waiter, MK_THREAD_READY);
+    /* 将等待者加入就绪队列，mk_scheduler_add 返回 1 表示需要重新调度 */
+    need_resched = mk_scheduler_add(&waiter->sche);
 
     /* 双重检查：等待者优先级是否高于当前线程 */
-    if (!need_resched && thread_get_prio(waiter) > thread_get_prio(cur))
+    if (!need_resched && mk_thread_get_prio(waiter) > mk_thread_get_prio(cur))
     {
         need_resched = TRUE;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /* 触发重新调度 */
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     return 0;
@@ -437,29 +437,29 @@ int mutex_unlock(mutex_t *mutex)
 /**
  * @brief 销毁动态创建的互斥锁
  */
-void mutex_destroy(mutex_t *mutex)
+void mk_mutex_destroy(mk_mutex_t *mutex)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     bool_t need_resched = FALSE;
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 如果有线程正在等待，唤醒所有等待者 */
-    while (!slist_is_empty(&mutex->wait_list))
+    while (!mk_slist_is_empty(&mutex->wait_list))
     {
-        slist_head_t *first = slist_first(&mutex->wait_list);
-        thread_t *waiter = container_of(first, thread_t, wait_node);
+        mk_slist_head_t *first = mk_slist_first(&mutex->wait_list);
+        mk_thread_t *waiter = container_of(first, mk_thread_t, wait_node);
 
-        slist_del(&waiter->wait_node);
-        slist_init(&waiter->wait_node);
-        timer_stop(&waiter->sleep_timer);
-        thread_set_state(waiter, THREAD_READY);
-        if (scheduler_add(&waiter->sche))
+        mk_slist_del(&waiter->wait_node);
+        mk_slist_init(&waiter->wait_node);
+        mk_timer_stop(&waiter->sleep_timer);
+        mk_thread_set_state(waiter, MK_THREAD_READY);
+        if (mk_scheduler_add(&waiter->sche))
         {
             need_resched = TRUE;
         }
-        if (!need_resched && thread_get_prio(waiter) > thread_get_prio(cur))
+        if (!need_resched && mk_thread_get_prio(waiter) > mk_thread_get_prio(cur))
         {
             need_resched = TRUE;
         }
@@ -471,7 +471,7 @@ void mutex_destroy(mutex_t *mutex)
         mutex_restore_priority(cur);
     }
     mutex->holder = NULL;
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /*
      * 让出 CPU 使被唤醒的等待者有机会运行，
@@ -479,16 +479,16 @@ void mutex_destroy(mutex_t *mutex)
      */
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     /*
-     * 从全局对象列表移除，kobject_list_remove 内部会递减引用计数，
+     * 从全局对象列表移除，mk_kobject_list_remove 内部会递减引用计数，
      * 当计数归零时自动调用 mutex_release 释放内存。
-     * 注意：仅对 mutex_create 创建的动态互斥锁有效，
-     * mutex_init 初始化的静态互斥锁不应调用 mutex_destroy。
+     * 注意：仅对 mk_mutex_create 创建的动态互斥锁有效，
+     * mk_mutex_init 初始化的静态互斥锁不应调用 mk_mutex_destroy。
      */
-    kobject_list_remove(&mutex->kobj);
+    mk_kobject_list_remove(&mutex->kobj);
 }
 
 /**
@@ -498,31 +498,31 @@ void mutex_destroy(mutex_t *mutex)
  * 强制唤醒所有等待者并将 holder 置 NULL。
  * 由 thread_release 在 zombie 回收时调用。
  */
-bool_t mutex_cleanup_for_thread(task_t *tk, thread_t *th)
+bool_t mk_mutex_cleanup_for_thread(mk_task_t *tk, mk_thread_t *th)
 {
     bool_t need_resched = FALSE;
-    mword_t status = cpulock_lock();
+    mword_t status = mk_cpulock_lock();
 
-    for (int i = 0; i < TASK_SYNC_MAX; i++)
+    for (int i = 0; i < MK_TASK_SYNC_MAX; i++)
     {
-        kobject_t *kobj_sync = tk->sync_table[i];
+        mk_kobject_t *kobj_sync = tk->sync_table[i];
 
-        if (!kobj_sync || kobj_sync->kobj_type != MUTEX_KOBJ_TYPE)
+        if (!kobj_sync || kobj_sync->kobj_type != MK_MUTEX_KOBJ_TYPE)
             continue;
 
-        mutex_t *mtx = container_of(kobj_sync, mutex_t, kobj);
+        mk_mutex_t *mtx = container_of(kobj_sync, mk_mutex_t, kobj);
 
         if (mtx->holder == th)
         {
-            thread_t *waiter, *tmp;
-            slist_foreach_safe(waiter, tmp, &mtx->wait_list, wait_node)
+            mk_thread_t *waiter, *tmp;
+            mk_slist_foreach_safe(waiter, tmp, &mtx->wait_list, wait_node)
             {
-                need_resched |= thread_force_wakeup(waiter);
+                need_resched |= mk_thread_force_wakeup(waiter);
             }
             mtx->holder = NULL;
         }
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return need_resched;
 }

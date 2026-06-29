@@ -224,7 +224,7 @@ static void get_cur_thread_stack_info(uint32_t *sp, uint32_t *start_addr, size_t
     *size = ptThread->tx_thread_stack_size;
 #elif (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
     {
-        thread_t *cur_th = thread_get_current();
+        mk_thread_t *cur_th = mk_thread_get_current();
         /*
          * If the thread has a user stack (usp_size > 0), it is a user-mode
          * thread and PSP was active. Otherwise it is a kernel thread using MSP.
@@ -273,7 +273,7 @@ static const char *get_cur_thread_name(void)
     TX_THREAD_GET_CURRENT(ptThread);
     return ptThread->tx_thread_name;
 #elif (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
-    return kobject_get_name(&(thread_get_current()->kobj));
+    return mk_kobject_get_name(&(mk_thread_get_current()->kobj));
 #endif
 }
 
@@ -410,7 +410,7 @@ size_t cm_backtrace_call_stack(uint32_t *buffer, size_t size, uint32_t sp)
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
         }
 #if (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
-        else if (thread_get_current() && thread_get_current()->k_stack_size > 0)
+        else if (mk_thread_get_current() && mk_thread_get_current()->k_stack_size > 0)
         {
             /* Kernel thread fault (MSP active, returning to thread mode) */
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
@@ -425,7 +425,7 @@ size_t cm_backtrace_call_stack(uint32_t *buffer, size_t size, uint32_t sp)
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
         }
 #if (CMB_OS_PLATFORM_TYPE == CMB_OS_PLATFORM_MKRTOS)
-        else if (thread_get_current() && thread_get_current()->k_stack_size > 0)
+        else if (mk_thread_get_current() && mk_thread_get_current()->k_stack_size > 0)
         {
             /* Kernel thread running on MSP */
             get_cur_thread_stack_info(&tcb_sp, &stack_start_addr, &stack_size);
@@ -482,14 +482,14 @@ static void print_call_stack(uint32_t sp)
     for (i = 0; i < cur_depth; i++)
     {
         sprintf(call_stack_info + i * (8 + 1), "%08lx",
-                (unsigned long)(call_stack_buf[i] - (umword_t)(task_get_current()->text_addr)));
+                (unsigned long)(call_stack_buf[i] - (umword_t)(mk_task_get_current()->text_addr)));
         call_stack_info[i * (8 + 1) + 8] = ' ';
     }
 
     if (cur_depth)
     {
         cmb_println(print_info[PRINT_CALL_STACK_INFO],
-                    kobject_get_name(&task_get_current()->kobj),
+                    mk_kobject_get_name(&mk_task_get_current()->kobj),
                     CMB_ELF_FILE_EXTENSION_NAME, cur_depth * (8 + 1),
                     call_stack_info);
     }

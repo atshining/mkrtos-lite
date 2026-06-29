@@ -8,10 +8,10 @@
  * @copyright Copyright (c) 2026
  *
  * 引用计数规则：
- * - blkdev_register → ref=0（设备存在但不被持有）
- * - blkdev_find     → ref++（调用者持有引用），须 blkdev_put
- * - blkdev_put      → ref--，ref==0 时若已标记删除则释放
- * - blkdev_foreach  → 回调期间临时持有 ref，出回调释放
+ * - mk_blkdev_register → ref=0（设备存在但不被持有）
+ * - mk_blkdev_find     → ref++（调用者持有引用），须 mk_blkdev_put
+ * - mk_blkdev_put      → ref--，ref==0 时若已标记删除则释放
+ * - mk_blkdev_foreach  → 回调期间临时持有 ref，出回调释放
  */
 #include <blkdev.h>
 #include <string.h>
@@ -24,43 +24,43 @@
  * 全局链表 + 锁
  * ================================================================ */
 
-static slist_head_t blkdev_list = SLIST_HEAD_INIT(blkdev_list);
-static mutex_t      blkdev_list_lock;
+static mk_slist_head_t blkdev_list = SLIST_HEAD_INIT(blkdev_list);
+static mk_mutex_t      blkdev_list_lock;
 
 static void blkdev_list_init(void)
 {
-    mutex_init(&blkdev_list_lock);
+    mk_mutex_init(&blkdev_list_lock);
 }
-INIT_LOW_HARD(blkdev_list_init);
+MK_INIT_LOW_HARD(blkdev_list_init);
 
 /* ================================================================
  * 注册
  * ================================================================ */
 
-int blkdev_register(blkdev_t *dev)
+int mk_blkdev_register(mk_blkdev_t *dev)
 {
-    blkdev_t *exist;
+    mk_blkdev_t *exist;
 
     if (!dev || !dev->name)
         return -EINVAL;
 
-    mutex_lock(&blkdev_list_lock);
+    mk_mutex_lock(&blkdev_list_lock);
 
-    slist_foreach(exist, &blkdev_list, node)
+    mk_slist_foreach(exist, &blkdev_list, node)
     {
         if (exist->name && strcmp(exist->name, dev->name) == 0)
         {
-            mutex_unlock(&blkdev_list_lock);
+            mk_mutex_unlock(&blkdev_list_lock);
             return -EEXIST;
         }
     }
 
-    mutex_init(&dev->lock);
-    ref_counter_init(&dev->ref);
+    mk_mutex_init(&dev->lock);
+    mk_ref_counter_init(&dev->ref);
     INIT_SLIST_HEAD(&dev->node);
-    slist_add_append(&blkdev_list, &dev->node);
+    mk_slist_add_append(&blkdev_list, &dev->node);
 
-    mutex_unlock(&blkdev_list_lock);
+    mk_mutex_unlock(&blkdev_list_lock);
     return 0;
 }
 
@@ -68,25 +68,25 @@ int blkdev_register(blkdev_t *dev)
  * 查找（返回时 ref++）
  * ================================================================ */
 
-blkdev_t *blkdev_find(const char *name)
+mk_blkdev_t *mk_blkdev_find(const char *name)
 {
-    blkdev_t *dev;
+    mk_blkdev_t *dev;
 
     if (!name) return NULL;
 
-    mutex_lock(&blkdev_list_lock);
+    mk_mutex_lock(&blkdev_list_lock);
 
-    slist_foreach(dev, &blkdev_list, node)
+    mk_slist_foreach(dev, &blkdev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
-            ref_counter_inc(&dev->ref);
-            mutex_unlock(&blkdev_list_lock);
+            mk_ref_counter_inc(&dev->ref);
+            mk_mutex_unlock(&blkdev_list_lock);
             return dev;
         }
     }
 
-    mutex_unlock(&blkdev_list_lock);
+    mk_mutex_unlock(&blkdev_list_lock);
     return NULL;
 }
 
@@ -94,42 +94,42 @@ blkdev_t *blkdev_find(const char *name)
  * 归还引用
  * ================================================================ */
 
-void blkdev_put(blkdev_t *dev)
+void mk_blkdev_put(mk_blkdev_t *dev)
 {
 
     if (!dev) return;
 
-    mutex_lock(&blkdev_list_lock);
-    ref_counter_dec(&dev->ref);
-    mutex_unlock(&blkdev_list_lock);
+    mk_mutex_lock(&blkdev_list_lock);
+    mk_ref_counter_dec(&dev->ref);
+    mk_mutex_unlock(&blkdev_list_lock);
 }
 
 /* ================================================================
  * 遍历（回调期间临时持有 ref）
  * ================================================================ */
 
-int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
+int mk_blkdev_foreach(mk_blkdev_foreach_cb_t cb, void *arg)
 {
-    blkdev_t *dev;
+    mk_blkdev_t *dev;
     int ret = 0;
 
     if (!cb) return -EINVAL;
 
-    mutex_lock(&blkdev_list_lock);
+    mk_mutex_lock(&blkdev_list_lock);
 
-    slist_foreach(dev, &blkdev_list, node)
+    mk_slist_foreach(dev, &blkdev_list, node)
     {
-        ref_counter_inc(&dev->ref);
-        mutex_unlock(&blkdev_list_lock);  /* I/O 期间释放列表锁 */
+        mk_ref_counter_inc(&dev->ref);
+        mk_mutex_unlock(&blkdev_list_lock);  /* I/O 期间释放列表锁 */
 
         ret = cb(dev, arg);
 
-        mutex_lock(&blkdev_list_lock);
-        ref_counter_dec(&dev->ref);
+        mk_mutex_lock(&blkdev_list_lock);
+        mk_ref_counter_dec(&dev->ref);
         if (ret != 0) break;
     }
 
-    mutex_unlock(&blkdev_list_lock);
+    mk_mutex_unlock(&blkdev_list_lock);
     return ret;
 }
 
@@ -137,7 +137,7 @@ int blkdev_foreach(blkdev_foreach_cb_t cb, void *arg)
  * 基本 I/O 操作（设备锁）
  * ================================================================ */
 
-int blkdev_read(blkdev_t *dev, uint32_t block, uint32_t off,
+int mk_blkdev_read(mk_blkdev_t *dev, uint32_t block, uint32_t off,
                 void *buf, uint32_t size)
 {
     int ret;
@@ -145,13 +145,13 @@ int blkdev_read(blkdev_t *dev, uint32_t block, uint32_t off,
     if (!dev || !dev->ops || !dev->ops->read || !buf)
         return -EINVAL;
 
-    mutex_lock(&dev->lock);
+    mk_mutex_lock(&dev->lock);
     ret = dev->ops->read(dev->priv, block, off, buf, size);
-    mutex_unlock(&dev->lock);
+    mk_mutex_unlock(&dev->lock);
     return ret;
 }
 
-int blkdev_write(blkdev_t *dev, uint32_t block, uint32_t off,
+int mk_blkdev_write(mk_blkdev_t *dev, uint32_t block, uint32_t off,
                  const void *buf, uint32_t size)
 {
     int ret;
@@ -159,48 +159,48 @@ int blkdev_write(blkdev_t *dev, uint32_t block, uint32_t off,
     if (!dev || !dev->ops || !dev->ops->write || !buf)
         return -EINVAL;
 
-    mutex_lock(&dev->lock);
+    mk_mutex_lock(&dev->lock);
     ret = dev->ops->write(dev->priv, block, off, buf, size);
-    mutex_unlock(&dev->lock);
+    mk_mutex_unlock(&dev->lock);
     return ret;
 }
 
-int blkdev_erase(blkdev_t *dev, uint32_t block)
+int mk_blkdev_erase(mk_blkdev_t *dev, uint32_t block)
 {
     int ret;
 
     if (!dev || !dev->ops || !dev->ops->erase)
         return -EINVAL;
 
-    mutex_lock(&dev->lock);
+    mk_mutex_lock(&dev->lock);
     ret = dev->ops->erase(dev->priv, block);
-    mutex_unlock(&dev->lock);
+    mk_mutex_unlock(&dev->lock);
     return ret;
 }
 
-int blkdev_sync(blkdev_t *dev)
+int mk_blkdev_sync(mk_blkdev_t *dev)
 {
     int ret;
 
     if (!dev || !dev->ops || !dev->ops->sync)
         return -EINVAL;
 
-    mutex_lock(&dev->lock);
+    mk_mutex_lock(&dev->lock);
     ret = dev->ops->sync(dev->priv);
-    mutex_unlock(&dev->lock);
+    mk_mutex_unlock(&dev->lock);
     return ret;
 }
 
-int blkdev_ioctl(blkdev_t *dev, int cmd, void *arg)
+int mk_blkdev_ioctl(mk_blkdev_t *dev, int cmd, void *arg)
 {
     int ret;
 
     if (!dev || !dev->ops || !dev->ops->ioctl)
         return -EINVAL;
 
-    mutex_lock(&dev->lock);
+    mk_mutex_lock(&dev->lock);
     ret = dev->ops->ioctl(dev->priv, cmd, arg);
-    mutex_unlock(&dev->lock);
+    mk_mutex_unlock(&dev->lock);
     return ret;
 }
 
@@ -208,7 +208,7 @@ int blkdev_ioctl(blkdev_t *dev, int cmd, void *arg)
  * 分区支持
  * ================================================================ */
 
-static inline int partition_check(blkdev_partition_t *part, uint32_t block)
+static inline int partition_check(mk_blkdev_partition_t *part, uint32_t block)
 {
     if (block >= part->blkdev.block_count)
         return -EINVAL;
@@ -218,44 +218,44 @@ static inline int partition_check(blkdev_partition_t *part, uint32_t block)
 static int partition_read(void *priv, uint32_t block, uint32_t off,
                           void *buf, uint32_t size)
 {
-    blkdev_partition_t *part = (blkdev_partition_t *)priv;
+    mk_blkdev_partition_t *part = (mk_blkdev_partition_t *)priv;
     int ret = partition_check(part, block);
     if (ret < 0) return ret;
-    return blkdev_read(part->parent, part->start_block + block, off, buf, size);
+    return mk_blkdev_read(part->parent, part->start_block + block, off, buf, size);
 }
 
 static int partition_write(void *priv, uint32_t block, uint32_t off,
                            const void *buf, uint32_t size)
 {
-    blkdev_partition_t *part = (blkdev_partition_t *)priv;
+    mk_blkdev_partition_t *part = (mk_blkdev_partition_t *)priv;
     int ret = partition_check(part, block);
     if (ret < 0) return ret;
-    return blkdev_write(part->parent, part->start_block + block, off, buf, size);
+    return mk_blkdev_write(part->parent, part->start_block + block, off, buf, size);
 }
 
 static int partition_erase(void *priv, uint32_t block)
 {
-    blkdev_partition_t *part = (blkdev_partition_t *)priv;
+    mk_blkdev_partition_t *part = (mk_blkdev_partition_t *)priv;
     int ret = partition_check(part, block);
     if (ret < 0) return ret;
-    return blkdev_erase(part->parent, part->start_block + block);
+    return mk_blkdev_erase(part->parent, part->start_block + block);
 }
 
 static int partition_sync(void *priv)
 {
-    blkdev_partition_t *part = (blkdev_partition_t *)priv;
+    mk_blkdev_partition_t *part = (mk_blkdev_partition_t *)priv;
     if (part->parent->ops && part->parent->ops->sync)
-        return blkdev_sync(part->parent);
+        return mk_blkdev_sync(part->parent);
     return 0;
 }
 
 static int partition_ioctl(void *priv, int cmd, void *arg)
 {
-    blkdev_partition_t *part = (blkdev_partition_t *)priv;
+    mk_blkdev_partition_t *part = (mk_blkdev_partition_t *)priv;
 
     switch (cmd)
     {
-    case BLKDEV_IOC_GET_BASE_ADDR:
+    case MK_BLKDEV_IOC_GET_BASE_ADDR:
     {
         int ret;
         uint32_t parent_addr;
@@ -265,7 +265,7 @@ static int partition_ioctl(void *priv, int cmd, void *arg)
         if (!part->parent->ops || !part->parent->ops->ioctl)
             return -ENOSYS;
 
-        ret = blkdev_ioctl(part->parent, cmd, &parent_addr);
+        ret = mk_blkdev_ioctl(part->parent, cmd, &parent_addr);
         if (ret < 0)
             return ret;
 
@@ -273,9 +273,9 @@ static int partition_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case BLKDEV_IOC_GET_GEOM:
+    case MK_BLKDEV_IOC_GET_GEOM:
     {
-        blkdev_geom_t *geom = (blkdev_geom_t *)arg;
+        mk_blkdev_geom_t *geom = (mk_blkdev_geom_t *)arg;
 
         if (!arg)
             return -EINVAL;
@@ -287,19 +287,19 @@ static int partition_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case BLKDEV_IOC_SET_START:
+    case MK_BLKDEV_IOC_SET_START:
         /* 分区不支持 SET_START，避免意外修改父设备 */
         return -ENOTSUP;
 
     default:
         /* 其他命令转发给父设备 */
         if (part->parent->ops && part->parent->ops->ioctl)
-            return blkdev_ioctl(part->parent, cmd, arg);
+            return mk_blkdev_ioctl(part->parent, cmd, arg);
         return -ENOSYS;
     }
 }
 
-static const blkdev_ops_t partition_ops = {
+static const mk_blkdev_ops_t partition_ops = {
     .read  = partition_read,
     .write = partition_write,
     .erase = partition_erase,
@@ -307,9 +307,9 @@ static const blkdev_ops_t partition_ops = {
     .ioctl = partition_ioctl,
 };
 
-int blkdev_partition_create(blkdev_t *parent, const char *name,
+int mk_blkdev_partition_create(mk_blkdev_t *parent, const char *name,
                              uint32_t start_block, uint32_t block_count,
-                             blkdev_partition_t *part)
+                             mk_blkdev_partition_t *part)
 {
     if (!parent || !name || !part)
         return -EINVAL;
@@ -329,7 +329,7 @@ int blkdev_partition_create(blkdev_t *parent, const char *name,
     part->parent      = parent;
     part->start_block = start_block;
 
-    return blkdev_register(&part->blkdev);
+    return mk_blkdev_register(&part->blkdev);
 }
 
 /**
@@ -338,24 +338,24 @@ int blkdev_partition_create(blkdev_t *parent, const char *name,
  * 仅移除链表节点，不释放设备内存本身。
  * 调用者负责确保设备未被引用且释放其内存。
  */
-void blkdev_unregister(blkdev_t *dev)
+void mk_blkdev_unregister(mk_blkdev_t *dev)
 {
     if (!dev || !dev->name)
         return;
 
-    mutex_lock(&blkdev_list_lock);
-    slist_del(&dev->node);
-    mutex_unlock(&blkdev_list_lock);
+    mk_mutex_lock(&blkdev_list_lock);
+    mk_slist_del(&dev->node);
+    mk_mutex_unlock(&blkdev_list_lock);
 }
 
 /**
- * @brief 销毁通过 kmem_alloc 创建的分区设备
+ * @brief 销毁通过 mk_kmem_alloc 创建的分区设备
  */
-void blkdev_partition_destroy(blkdev_partition_t *part)
+void mk_blkdev_partition_destroy(mk_blkdev_partition_t *part)
 {
     if (!part)
         return;
 
-    blkdev_unregister(&part->blkdev);
-    kmem_free(part);
+    mk_blkdev_unregister(&part->blkdev);
+    mk_kmem_free(part);
 }

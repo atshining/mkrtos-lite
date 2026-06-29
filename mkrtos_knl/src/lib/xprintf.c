@@ -874,10 +874,10 @@ int xatof(			  /* 0:Failed, 1:Successful */
 
 static void xprintf_putc(int c)
 {
-	console_putc(c);
+	mk_console_putc(c);
 }
 static void init_xprintf(void)
 {
 	xdev_out(xprintf_putc);
 }
-INIT_HIGH_HAD(init_xprintf);
+MK_INIT_HIGH_HAD(init_xprintf);

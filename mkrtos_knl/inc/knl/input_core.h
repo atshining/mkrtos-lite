@@ -10,22 +10,22 @@
  * 提供:
  *  - 通用输入事件类型 (EV_SYN / EV_KEY / EV_ABS / EV_REL)
  *  - 多点触控 (MT) 协议事件 (ABS_MT_POSITION_X/Y, ABS_MT_TRACKING_ID)
- *  - 输入设备注册与查找 (input_dev_register / input_dev_find)
- *  - 事件上报接口 (input_report_event / input_report_syn)
+ *  - 输入设备注册与查找 (mk_input_dev_register / mk_input_dev_find)
+ *  - 事件上报接口 (mk_input_report_event / mk_input_report_syn)
  *  - 环形缓冲区事件存储
  *  - 阻塞/非阻塞 read，write 事件注入
  *  - chardev 集成 (/dev/inputN)
  *
  * 用法:
  *   // 驱动侧 — 上报 MT 触控事件:
- *   input_report_event(dev, EV_ABS, ABS_MT_TRACKING_ID, 0);
- *   input_report_event(dev, EV_ABS, ABS_MT_POSITION_X, 64);
- *   input_report_event(dev, EV_ABS, ABS_MT_POSITION_Y, 32);
- *   input_report_event(dev, EV_KEY, BTN_TOUCH, 1);
- *   input_report_syn(dev);
+ *   mk_input_report_event(dev, EV_ABS, ABS_MT_TRACKING_ID, 0);
+ *   mk_input_report_event(dev, EV_ABS, ABS_MT_POSITION_X, 64);
+ *   mk_input_report_event(dev, EV_ABS, ABS_MT_POSITION_Y, 32);
+ *   mk_input_report_event(dev, EV_KEY, BTN_TOUCH, 1);
+ *   mk_input_report_syn(dev);
  *
  *   // 用户侧 — 读取事件:
- *   struct input_event ev;
+ *   struct mk_input_event ev;
  *   read(fd, &ev, sizeof(ev));     // 阻塞
  *   read(fd, &ev, sizeof(ev));     // O_NONBLOCK: -EAGAIN
  *   write(fd, &ev, sizeof(ev));    // 注入测试事件
@@ -70,26 +70,26 @@
 #define ABS_MT_TRACKING_ID   0x39  //!< MT 触控点追踪 ID (-1=抬起, >=0=按下)
 
 /* ================================================================
- * 输入事件结构体 (与 Linux struct input_event 兼容)
+ * 输入事件结构体 (与 Linux struct mk_input_event 兼容)
  * ================================================================ */
 
 /**
  * @brief 单个输入事件
  *
- * 驱动通过 input_report_event() 上报事件，用户态通过
+ * 驱动通过 mk_input_report_event() 上报事件，用户态通过
  * chardev read()/write() 读写。每个事件记录类型、代码和值。
  *
  * EV_SYN 事件表示一组报告结束，用户空间通过 EV_SYN 分隔
  * 独立的输入状态帧。
  *
- * sizeof(input_event_t) = 16 字节 (含填充对齐)
+ * sizeof(mk_input_event_t) = 16 字节 (含填充对齐)
  */
-typedef struct input_event
+typedef struct mk_input_event
 {
     uint32_t type;   //!< 事件类型 (EV_SYN / EV_KEY / EV_ABS / EV_REL)
     uint16_t code;   //!< 事件代码 (BTN_TOUCH / ABS_X / ABS_MT_POSITION_X / ...)
     int32_t  value;  //!< 事件值 (0/1 按键, 坐标值, 追踪 ID ...)
-} input_event_t;
+} mk_input_event_t;
 
 /* ================================================================
  * 设备信息 (IOCTL 查询)
@@ -98,23 +98,23 @@ typedef struct input_event
 /**
  * @brief 输入设备信息
  *
- * 通过 INPUT_IOC_GET_INFO ioctl 查询，描述输入设备的能力
+ * 通过 MK_INPUT_IOC_GET_INFO ioctl 查询，描述输入设备的能力
  * 和参数。
  */
-typedef struct input_info
+typedef struct mk_input_info
 {
     char     name[32];       //!< 设备名称 ("GT911 Touchscreen" 等)
     uint16_t ev_bitmask;     //!< 支持的事件类型位掩码 (bit0=EV_SYN, bit1=EV_KEY, ...)
     uint16_t abs_max[4];     //!< ABS 轴最大值 [ABS_X, ABS_Y, ABS_MT_POSITION_X, ABS_MT_POSITION_Y]
     uint16_t abs_min[4];     //!< ABS 轴最小值
-} input_info_t;
+} mk_input_info_t;
 
 /* ================================================================
  * 输入设备与驱动操作接口
  * ================================================================ */
 
 /* 前向声明 */
-typedef struct input_dev input_dev_t;
+typedef struct mk_input_dev mk_input_dev_t;
 
 /**
  * @brief 输入设备实例
@@ -122,33 +122,33 @@ typedef struct input_dev input_dev_t;
  * 每个输入设备对应一个物理设备（触摸屏、键盘等）。
  * 内嵌 chardev 通过 devfs 暴露为 /dev/inputN 等设备节点。
  *
- * 驱动层负责分配 ev_buf 缓冲区并提供 input_dev_t 实例。
- * 在调用 input_dev_register() 之前，驱动必须设置:
+ * 驱动层负责分配 ev_buf 缓冲区并提供 mk_input_dev_t 实例。
+ * 在调用 mk_input_dev_register() 之前，驱动必须设置:
  *   - name, info, ev_buf, buf_size
  */
-struct input_dev
+struct mk_input_dev
 {
-    slist_head_t   node;         //!< 全局设备链表节点
+    mk_slist_head_t   node;         //!< 全局设备链表节点
     const char    *name;         //!< 设备名称 ("input0", "input1", ...)
-    input_info_t   info;         //!< 设备信息 (支持的事件类型/坐标范围)
+    mk_input_info_t   info;         //!< 设备信息 (支持的事件类型/坐标范围)
 
     /* 事件环形缓冲区 */
-    spinlock_t     lock;         //!< 缓冲锁 (保护 head/tail/count)
-    ref_counter_t  ref;          //!< 引用计数
-    input_event_t *ev_buf;       //!< 环形缓冲区指针 (由驱动分配)
+    mk_spinlock_t     lock;         //!< 缓冲锁 (保护 head/tail/count)
+    mk_ref_counter_t  ref;          //!< 引用计数
+    mk_input_event_t *ev_buf;       //!< 环形缓冲区指针 (由驱动分配)
     int            buf_size;     //!< 缓冲区容量 (事件数)
     int            head;         //!< 写指针 (模 buf_size)
     int            tail;         //!< 读指针 (模 buf_size)
     int            count;        //!< 当前缓冲事件数
 
     /* 阻塞读取同步 */
-    semaphore_t    read_sem;     //!< 读取信号量 (有事件时 post)
-    bool_t         blocking_ready; //!< 阻塞读取是否就绪 (sem_init 已调用)
+    mk_semaphore_t    read_sem;     //!< 读取信号量 (有事件时 post)
+    bool_t         blocking_ready; //!< 阻塞读取是否就绪 (mk_sem_init 已调用)
 
     void          *driver_priv;  //!< 驱动私有数据
 
     /* 字符设备接口 */
-    chardev_t      dev;          //!< 嵌入式字符设备
+    mk_chardev_t      dev;          //!< 嵌入式字符设备
 };
 
 /* ================================================================
@@ -166,7 +166,7 @@ struct input_dev
  * @param dev 输入设备指针
  * @return 0 成功，负值失败
  */
-int input_dev_register(input_dev_t *dev);
+int mk_input_dev_register(mk_input_dev_t *dev);
 
 /**
  * @brief 注销输入设备
@@ -177,35 +177,35 @@ int input_dev_register(input_dev_t *dev);
  * @param dev 输入设备指针
  * @return 0 成功，负值失败
  */
-int input_dev_unregister(input_dev_t *dev);
+int mk_input_dev_unregister(mk_input_dev_t *dev);
 
 /**
  * @brief 释放输入设备引用
  *
- * 对应 input_dev_find 获取的引用。
+ * 对应 mk_input_dev_find 获取的引用。
  * 每次 find 调用成功后必须配对调用 put。
  *
  * @param dev 输入设备指针（可为 NULL）
  */
-void input_dev_put(input_dev_t *dev);
+void mk_input_dev_put(mk_input_dev_t *dev);
 
 /**
  * @brief 按名称查找输入设备
  *
  * 内部持有 input_dev_list_lock mutex 保护链表遍历，
- * 成功时递增引用计数。调用者使用完毕后必须调用 input_dev_put。
+ * 成功时递增引用计数。调用者使用完毕后必须调用 mk_input_dev_put。
  *
  * @param name 设备名称 ("input0", "input1", ...)
  * @return 找到返回设备指针，否则 NULL
  */
-input_dev_t *input_dev_find(const char *name);
+mk_input_dev_t *mk_input_dev_find(const char *name);
 
 /**
  * @brief 向输入设备上报一个事件
  *
  * 将事件写入设备的环形缓冲区。如果缓冲区满，
  * 最旧的事件会被覆盖 (生产者消费者模式)。
- * 写入成功后通过 sem_post 唤醒阻塞的读取者。
+ * 写入成功后通过 mk_sem_post 唤醒阻塞的读取者。
  *
  * 此函数可由任何上下文调用 (线程或 ISR)。
  *
@@ -215,34 +215,34 @@ input_dev_t *input_dev_find(const char *name);
  * @param value 事件值
  * @return 0 成功，负值失败
  */
-int input_report_event(input_dev_t *dev, uint16_t type,
+int mk_input_report_event(mk_input_dev_t *dev, uint16_t type,
                        uint16_t code, int32_t value);
 
 /**
  * @brief 上报 EV_SYN 同步事件
  *
  * 便捷函数，等价于:
- *   input_report_event(dev, EV_SYN, 0, 0);
+ *   mk_input_report_event(dev, EV_SYN, 0, 0);
  *
  * @param dev 输入设备
  * @return 0 成功，负值失败
  */
-int input_report_syn(input_dev_t *dev);
+int mk_input_report_syn(mk_input_dev_t *dev);
 
 /**
  * @brief 启用阻塞读取模式
  *
  * 初始化内部 semaphore，使能阻塞 read() 语义。
- * 必须在 input_dev_register() 之后、首次阻塞 read() 之前调用。
+ * 必须在 mk_input_dev_register() 之后、首次阻塞 read() 之前调用。
  *
  * 阻塞模式: read(fd, buf, len) 无事件时线程阻塞等待，
- * 直至驱动上报事件后由 sem_post 唤醒。
+ * 直至驱动上报事件后由 mk_sem_post 唤醒。
  *
  * 若不调用此函数，read() 始终为非阻塞语义 (无事件返回 -EAGAIN)。
  *
  * @param dev 输入设备
  */
-void input_dev_enable_blocking(input_dev_t *dev);
+void mk_input_dev_enable_blocking(mk_input_dev_t *dev);
 
 /* ================================================================
  * Input ioctl 命令
@@ -257,9 +257,9 @@ void input_dev_enable_blocking(input_dev_t *dev);
  *
  * 查询设备名称、支持的事件类型、坐标范围和按键数量。
  *
- * @arg input_info_t* 输出: 设备信息
+ * @arg mk_input_info_t* 输出: 设备信息
  */
-#define INPUT_IOC_GET_INFO      0x10
+#define MK_INPUT_IOC_GET_INFO      0x10
 
 /**
  * @brief 设置 ABS 轴范围
@@ -269,4 +269,4 @@ void input_dev_enable_blocking(input_dev_t *dev);
  *
  * @arg const uint16_t* 新范围数组
  */
-#define INPUT_IOC_SET_ABS_RANGE 0x20
+#define MK_INPUT_IOC_SET_ABS_RANGE 0x20

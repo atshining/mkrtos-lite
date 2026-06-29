@@ -2,12 +2,12 @@
  * @file test_posix_timer.c
  * @brief POSIX 定时器内核单元测试
  *
- * 测试 posix_timer_t 的创建/设置/查询/删除/超限计数等生命周期，
+ * 测试 mk_posix_timer_t 的创建/设置/查询/删除/超限计数等生命周期，
  * 覆盖单次/周期/绝对时间/边界条件。使用时间模拟避免真实延时。
  *
  * 时间模拟约定:
- * - time_reset_ns() 不重置 g_time_ns 到零（防止回绕错误），
- *   因此所有模拟时间必须基于 time_now_ns() 或 pt->timer.expiry_ns
+ * - mk_time_reset_ns() 不重置 g_time_ns 到零（防止回绕错误），
+ *   因此所有模拟时间必须基于 mk_time_now_ns() 或 pt->timer.expiry_ns
  * - 使用 expiry_ns 作为参考点，而非硬编码绝对值
  */
 
@@ -31,25 +31,25 @@
 
 static void timer_simulate_expiry(uint64_t now_ns)
 {
-    mword_t status = cpulock_lock();
-    time_advance_to(now_ns);
-    timer_process_expired(time_now_ns());
+    mword_t status = mk_cpulock_lock();
+    mk_time_advance_to(now_ns);
+    mk_timer_process_expired(mk_time_now_ns());
     /*
      * 仅禁用被回调重新使能的 SysTick，不推进时间。
-     * 不能再用 time_advance_to(time_now_ns()) — 当 CYCCNT
-     * 正常工作时 time_now_ns() 始终 > g_time_ns，
+     * 不能再用 mk_time_advance_to(mk_time_now_ns()) — 当 CYCCNT
+     * 正常工作时 mk_time_now_ns() 始终 > g_time_ns，
      * 会导致 g_time_ns 被意外推进。
      */
-    time_reset_ns();
-    cpulock_set(status);
+    mk_time_reset_ns();
+    mk_cpulock_set(status);
 }
 
 static void reset_time_base(void)
 {
-    mword_t status = cpulock_lock();
-    time_reset_ns();
-    timer_subsys_reset();
-    cpulock_set(status);
+    mword_t status = mk_cpulock_lock();
+    mk_time_reset_ns();
+    mk_timer_subsys_reset();
+    mk_cpulock_set(status);
 }
 
 /* ================================================================
@@ -61,15 +61,15 @@ static void reset_time_base(void)
  */
 static int test_ptimer_create_delete(void)
 {
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create should succeed");
     TEST_ASSERT(pt->clock_id == CLOCK_MONOTONIC, "clock_id");
     TEST_ASSERT(pt->overrun == 0, "initial overrun=0");
     TEST_ASSERT(pt->interval_ns == 0, "initial interval=0");
     TEST_ASSERT(pt->sem_count == 0, "initial sem_count=0");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "timer not active");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "timer not active");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete should succeed");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete should succeed");
     return 0;
 }
 
@@ -78,7 +78,7 @@ static int test_ptimer_create_delete(void)
  */
 static int test_ptimer_create_bad_clock(void)
 {
-    posix_timer_t *pt = posix_timer_create(999);
+    mk_posix_timer_t *pt = mk_posix_timer_create(999);
     TEST_ASSERT(pt == NULL, "bad clock_id should fail");
     return 0;
 }
@@ -90,7 +90,7 @@ static int test_ptimer_oneshot(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -99,8 +99,8 @@ static int test_ptimer_oneshot(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
-    TEST_ASSERT(timer_is_active(&pt->timer), "timer active after settime");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_timer_is_active(&pt->timer), "timer active after settime");
 
     /* 以定时器自身到期时间为参考 */
     uint64_t expiry = pt->timer.expiry_ns;
@@ -108,9 +108,9 @@ static int test_ptimer_oneshot(void)
 
     TEST_ASSERT(pt->overrun == 1, "overrun should be 1");
     TEST_ASSERT(pt->sem_count == 1, "sem_count should be 1");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "timer should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "timer should be stopped");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -124,7 +124,7 @@ static int test_ptimer_periodic_first_value(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -133,9 +133,9 @@ static int test_ptimer_periodic_first_value(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 20000000; /* 20ms */
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
     TEST_ASSERT(pt->interval_ns == 20000000ULL, "interval_ns stored");
-    TEST_ASSERT(timer_is_active(&pt->timer), "timer active");
+    TEST_ASSERT(mk_timer_is_active(&pt->timer), "timer active");
 
     uint64_t first_expiry = pt->timer.expiry_ns;
 
@@ -147,7 +147,7 @@ static int test_ptimer_periodic_first_value(void)
     timer_simulate_expiry(first_expiry + 5000000ULL);
     TEST_ASSERT(pt->overrun == 1, "first expiry");
     TEST_ASSERT(pt->sem_count == 1, "sem_count after first");
-    TEST_ASSERT(timer_is_active(&pt->timer), "re-armed for periodic");
+    TEST_ASSERT(mk_timer_is_active(&pt->timer), "re-armed for periodic");
 
     /* 第二次到期 */
     uint64_t second_expiry = pt->timer.expiry_ns;
@@ -160,7 +160,7 @@ static int test_ptimer_periodic_first_value(void)
     timer_simulate_expiry(third_expiry + 5000000ULL);
     TEST_ASSERT(pt->overrun == 3, "third expiry");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -171,7 +171,7 @@ static int test_ptimer_periodic_equal(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -180,7 +180,7 @@ static int test_ptimer_periodic_equal(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 10000000; /* 10ms */
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
 
     /* 第 1 次 */
     uint64_t exp = pt->timer.expiry_ns;
@@ -197,7 +197,7 @@ static int test_ptimer_periodic_equal(void)
     timer_simulate_expiry(exp + 5000000ULL);
     TEST_ASSERT(pt->overrun == 3, "expiry #3");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -208,7 +208,7 @@ static int test_ptimer_disarm(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -216,23 +216,23 @@ static int test_ptimer_disarm(void)
     its.it_value_tv_nsec    = 100000000; /* 100ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "arm");
-    TEST_ASSERT(timer_is_active(&pt->timer), "active after arm");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "arm");
+    TEST_ASSERT(mk_timer_is_active(&pt->timer), "active after arm");
 
     uint64_t orig_expiry = pt->timer.expiry_ns;
 
     /* 解武 */
     its.it_value_tv_sec  = 0;
     its.it_value_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "disarm");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "not active after disarm");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "disarm");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "not active after disarm");
     TEST_ASSERT(pt->sem_count == 0, "sem_count reset");
 
     /* 推进到原到期时间之后: 不应触发 */
     timer_simulate_expiry(orig_expiry + 50000000ULL);
     TEST_ASSERT(pt->overrun == 0, "no expiry after disarm");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -243,7 +243,7 @@ static int test_ptimer_gettime(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its, curr;
@@ -251,9 +251,9 @@ static int test_ptimer_gettime(void)
     its.it_value_tv_nsec    = 500000000; /* 1.5s */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 500000000; /* 0.5s */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
 
-    TEST_ASSERT(posix_timer_gettime(pt, &curr) == 0, "gettime");
+    TEST_ASSERT(mk_posix_timer_gettime(pt, &curr) == 0, "gettime");
     TEST_ASSERT(curr.it_value_tv_sec >= 1, "remaining sec >= 1");
     TEST_ASSERT(curr.it_interval_tv_sec == 0, "interval sec");
     TEST_ASSERT(curr.it_interval_tv_nsec == 500000000, "interval nsec");
@@ -263,12 +263,12 @@ static int test_ptimer_gettime(void)
     its.it_value_tv_nsec = 0;
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "disarm");
-    TEST_ASSERT(posix_timer_gettime(pt, &curr) == 0, "gettime disarmed");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "disarm");
+    TEST_ASSERT(mk_posix_timer_gettime(pt, &curr) == 0, "gettime disarmed");
     TEST_ASSERT(curr.it_value_tv_sec == 0, "value sec=0");
     TEST_ASSERT(curr.it_value_tv_nsec == 0, "value nsec=0");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -279,7 +279,7 @@ static int test_ptimer_settime_ovalue(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its, old;
@@ -287,20 +287,20 @@ static int test_ptimer_settime_ovalue(void)
     its.it_value_tv_nsec    = 100000000; /* 100ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 30000000;  /* 30ms */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime #1");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime #1");
 
     its.it_value_tv_sec     = 0;
     its.it_value_tv_nsec    = 200000000; /* 200ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 50000000;  /* 50ms */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, &old) == 0, "settime #2");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, &old) == 0, "settime #2");
 
     TEST_ASSERT(old.it_interval_tv_sec == 0, "old interval sec");
     TEST_ASSERT(old.it_interval_tv_nsec == 30000000, "old interval nsec");
     TEST_ASSERT(old.it_value_tv_nsec > 0 || old.it_value_tv_sec >= 0,
                 "old value has remaining time");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -311,7 +311,7 @@ static int test_ptimer_getoverrun(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -319,7 +319,7 @@ static int test_ptimer_getoverrun(void)
     its.it_value_tv_nsec    = 10000000; /* 10ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 10000000; /* 10ms */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
 
     /* 连续模拟 4 次到期 */
     uint64_t exp;
@@ -328,22 +328,22 @@ static int test_ptimer_getoverrun(void)
         exp = pt->timer.expiry_ns;
         timer_simulate_expiry(exp + 5000000ULL);
     }
-    int ov = posix_timer_getoverrun(pt);
+    int ov = mk_posix_timer_getoverrun(pt);
     if (ov < 3) {
-        printk("  [FAIL] overrun=%d, expected >=3 (%s:%d)\n",
+        mk_printk("  [FAIL] overrun=%d, expected >=3 (%s:%d)\n",
                ov, __FILE__, __LINE__);
         return -1;
     }
 
     /* 查询后清零 */
-    int ov2 = posix_timer_getoverrun(pt);
+    int ov2 = mk_posix_timer_getoverrun(pt);
     if (ov2 != 0) {
-        printk("  [FAIL] after-reset overrun=%d, expected 0 (%s:%d)\n",
+        mk_printk("  [FAIL] after-reset overrun=%d, expected 0 (%s:%d)\n",
                ov2, __FILE__, __LINE__);
         return -1;
     }
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -354,7 +354,7 @@ static int test_ptimer_bad_timespec(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -363,21 +363,21 @@ static int test_ptimer_bad_timespec(void)
     its.it_value_tv_nsec    = 1000000000L;
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == -EINVAL,
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == -EINVAL,
                 "tv_nsec >= 1e9");
 
     its.it_value_tv_nsec = -1;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == -EINVAL,
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == -EINVAL,
                 "negative tv_nsec");
 
     its.it_value_tv_nsec = 1000000;
-    TEST_ASSERT(posix_timer_settime(pt, 999, &its, NULL) == -EINVAL,
+    TEST_ASSERT(mk_posix_timer_settime(pt, 999, &its, NULL) == -EINVAL,
                 "bad flags");
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, NULL, NULL) == -EFAULT,
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, NULL, NULL) == -EFAULT,
                 "NULL value");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -388,7 +388,7 @@ static int test_ptimer_zero_timeout(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -397,14 +397,14 @@ static int test_ptimer_zero_timeout(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime zero");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "disarmed, not active");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime zero");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "disarmed, not active");
 
-    uint64_t now = time_now_ns();
+    uint64_t now = mk_time_now_ns();
     timer_simulate_expiry(now + 100000000ULL);
     TEST_ASSERT(pt->overrun == 0, "no expiry for disarmed timer");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -415,7 +415,7 @@ static int test_ptimer_zero_value_nonzero_interval(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -424,32 +424,32 @@ static int test_ptimer_zero_value_nonzero_interval(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 10000000;
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "disarmed");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "disarmed");
     TEST_ASSERT(pt->interval_ns == 0, "interval cleared on disarm");
 
-    uint64_t now = time_now_ns();
+    uint64_t now = mk_time_now_ns();
     timer_simulate_expiry(now + 50000000ULL);
     TEST_ASSERT(pt->overrun == 0, "no expiry");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
 /**
- * @brief TIMER_ABSTIME 基本功能: 单调时钟绝对时间
+ * @brief MK_TIMER_ABSTIME 基本功能: 单调时钟绝对时间
  */
 static int test_ptimer_abstime_monotonic(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     /*
      * 绝对时间: 以当前时间为基准，指定 30ms 后的绝对时刻。
      */
-    uint64_t now = time_now_ns();
+    uint64_t now = mk_time_now_ns();
     uint64_t abs_target = now + 30000000ULL;
     struct itimerspec its;
     its.it_value_tv_sec     = (long)(abs_target / 1000000000ULL);
@@ -457,7 +457,7 @@ static int test_ptimer_abstime_monotonic(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
 
-    TEST_ASSERT(posix_timer_settime(pt, TIMER_ABSTIME, &its, NULL) == 0,
+    TEST_ASSERT(mk_posix_timer_settime(pt, MK_TIMER_ABSTIME, &its, NULL) == 0,
                 "settime abstime");
 
     uint64_t expiry = pt->timer.expiry_ns;
@@ -470,7 +470,7 @@ static int test_ptimer_abstime_monotonic(void)
     timer_simulate_expiry(expiry + 5000000ULL);
     TEST_ASSERT(pt->overrun == 1, "expired");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -481,9 +481,9 @@ static int test_ptimer_create_delete_cycle(void)
 {
     for (int i = 0; i < 10; i++)
     {
-        posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+        mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
         TEST_ASSERT(pt != NULL, "create in loop");
-        TEST_ASSERT(posix_timer_delete(pt) == 0, "delete in loop");
+        TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete in loop");
     }
     return 0;
 }
@@ -495,7 +495,7 @@ static int test_ptimer_rearm(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -503,7 +503,7 @@ static int test_ptimer_rearm(void)
     its.it_value_tv_nsec    = 100000000; /* 100ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "arm #1");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "arm #1");
 
     uint64_t first_expiry = pt->timer.expiry_ns;
 
@@ -512,7 +512,7 @@ static int test_ptimer_rearm(void)
     TEST_ASSERT(pt->overrun == 0, "not yet at 50ms");
 
     its.it_value_tv_nsec = 200000000; /* 改为 200ms 后 */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "re-arm #2");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "re-arm #2");
 
     /* 原到期时间 100ms: 不应触发（已被替换） */
     timer_simulate_expiry(first_expiry + 10000000ULL);
@@ -523,7 +523,7 @@ static int test_ptimer_rearm(void)
     timer_simulate_expiry(new_expiry + 10000000ULL);
     TEST_ASSERT(pt->overrun == 1, "new expiry should fire");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -535,12 +535,12 @@ static int test_ptimer_concurrent(void)
 #define CONCURRENT_NUM 5
     reset_time_base();
 
-    posix_timer_t *pts[CONCURRENT_NUM];
+    mk_posix_timer_t *pts[CONCURRENT_NUM];
     struct itimerspec its;
 
     for (int i = 0; i < CONCURRENT_NUM; i++)
     {
-        pts[i] = posix_timer_create(CLOCK_MONOTONIC);
+        pts[i] = mk_posix_timer_create(CLOCK_MONOTONIC);
         TEST_ASSERT(pts[i] != NULL, "create");
     }
 
@@ -551,7 +551,7 @@ static int test_ptimer_concurrent(void)
         its.it_value_tv_nsec    = (long)((i + 1) * 20000000); /* 20*(i+1) ms */
         its.it_interval_tv_sec  = 0;
         its.it_interval_tv_nsec = 0;
-        TEST_ASSERT(posix_timer_settime(pts[i], 0, &its, NULL) == 0, "arm");
+        TEST_ASSERT(mk_posix_timer_settime(pts[i], 0, &its, NULL) == 0, "arm");
     }
 
     /* 按顺序触发: 保存各定时器的到期时间 */
@@ -568,7 +568,7 @@ static int test_ptimer_concurrent(void)
     }
 
     for (int i = 0; i < CONCURRENT_NUM; i++)
-        TEST_ASSERT(posix_timer_delete(pts[i]) == 0, "delete");
+        TEST_ASSERT(mk_posix_timer_delete(pts[i]) == 0, "delete");
 
 #undef CONCURRENT_NUM
     return 0;
@@ -581,7 +581,7 @@ static int test_ptimer_switch_to_periodic(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     /* 先武装单次 */
@@ -590,19 +590,19 @@ static int test_ptimer_switch_to_periodic(void)
     its.it_value_tv_nsec    = 50000000; /* 50ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "arm oneshot");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "arm oneshot");
 
     uint64_t first_expiry = pt->timer.expiry_ns;
     timer_simulate_expiry(first_expiry + 10000000ULL);
     TEST_ASSERT(pt->overrun == 1, "oneshot fired");
-    TEST_ASSERT(!timer_is_active(&pt->timer), "oneshot stopped");
+    TEST_ASSERT(!mk_timer_is_active(&pt->timer), "oneshot stopped");
 
     /* 重新武装为周期 */
     its.it_value_tv_sec     = 0;
     its.it_value_tv_nsec    = 10000000; /* 10ms */
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 20000000; /* 20ms 周期 */
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "arm periodic");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "arm periodic");
     TEST_ASSERT(pt->interval_ns == 20000000ULL, "now periodic");
 
     /* 首次到期 */
@@ -615,7 +615,7 @@ static int test_ptimer_switch_to_periodic(void)
     timer_simulate_expiry(exp + 5000000ULL);
     TEST_ASSERT(pt->overrun == 3, "periodic second fire");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -626,7 +626,7 @@ static int test_ptimer_very_short(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its;
@@ -635,14 +635,14 @@ static int test_ptimer_very_short(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime 1ns");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime 1ns");
 
     /* 推进到到期时间 */
     uint64_t exp = pt->timer.expiry_ns;
     timer_simulate_expiry(exp + 10000000ULL); /* 多推进一些 */
     TEST_ASSERT(pt->overrun == 1, "1ns timer should fire");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 
@@ -653,7 +653,7 @@ static int test_ptimer_gettime_remaining(void)
 {
     reset_time_base();
 
-    posix_timer_t *pt = posix_timer_create(CLOCK_MONOTONIC);
+    mk_posix_timer_t *pt = mk_posix_timer_create(CLOCK_MONOTONIC);
     TEST_ASSERT(pt != NULL, "create");
 
     struct itimerspec its, curr;
@@ -662,8 +662,8 @@ static int test_ptimer_gettime_remaining(void)
     its.it_interval_tv_sec  = 0;
     its.it_interval_tv_nsec = 0;
 
-    TEST_ASSERT(posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
-    TEST_ASSERT(posix_timer_gettime(pt, &curr) == 0, "gettime #1");
+    TEST_ASSERT(mk_posix_timer_settime(pt, 0, &its, NULL) == 0, "settime");
+    TEST_ASSERT(mk_posix_timer_gettime(pt, &curr) == 0, "gettime #1");
 
     /* 剩余时间接近 2s */
     TEST_ASSERT(curr.it_value_tv_sec == 1 || curr.it_value_tv_sec == 2,
@@ -674,10 +674,10 @@ static int test_ptimer_gettime_remaining(void)
     uint64_t exp = pt->timer.expiry_ns;
     timer_simulate_expiry(exp - 1000000000ULL); /* expiry - 1s */
     TEST_ASSERT(pt->overrun == 0, "not yet expired");
-    TEST_ASSERT(posix_timer_gettime(pt, &curr) == 0, "gettime #2");
+    TEST_ASSERT(mk_posix_timer_gettime(pt, &curr) == 0, "gettime #2");
     /*
      * 剩余时间应约为 1s。由于 CYCCNT 正常工作时 timer_simulate_expiry
-     * 与 gettime 之间存在真实的硬件耗时（数十微秒），time_now_ns()
+     * 与 gettime 之间存在真实的硬件耗时（数十微秒），mk_time_now_ns()
      * 会略大于 exp-1s，导致 rem_ns 略小于 1s 而 tv_sec=0。
      * 这是正确的物理行为，非 bug。
      */
@@ -689,7 +689,7 @@ static int test_ptimer_gettime_remaining(void)
     else
         TEST_ASSERT(curr.it_value_tv_nsec >= 0, "remaining nsec ok");
 
-    TEST_ASSERT(posix_timer_delete(pt) == 0, "delete");
+    TEST_ASSERT(mk_posix_timer_delete(pt) == 0, "delete");
     return 0;
 }
 

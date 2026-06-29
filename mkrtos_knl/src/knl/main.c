@@ -8,12 +8,12 @@
 void start_kernel(void *boot_info)
 {
     cli();
-    arch_set_boot_info(boot_info);
-    scheduler_init();
-    kobject_list_init();
-    arch_init();
+    mk_arch_set_boot_info(boot_info);
+    mk_scheduler_init();
+    mk_kobject_list_init();
+    mk_arch_init();
 
-    knl_task_init();
+    mk_knl_task_init();
     while (1)
     {
     }

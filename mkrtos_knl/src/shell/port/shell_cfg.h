@@ -15,9 +15,9 @@
  * shell 源文件不直接依赖 MKRTOS 头文件，通过此配置强制预包含后，
  * 所有 shell 源文件都能使用以下声明。
  */
-#include <arch.h>       /* sys_tick_cnt_get() */
+#include <arch.h>       /* mk_sys_tick_cnt_get() */
 #include <xprintf.h>    /* xvsnprintf() */
-#include <kmem.h>       /* kmem_alloc() / kmem_free() */
+#include <kmem.h>       /* mk_kmem_alloc() / mk_kmem_free() */
 
 /**
  * @brief 将标准 vsnprintf 映射到 MKRTOS 的 xvsnprintf
@@ -130,9 +130,9 @@
 
 /**
  * @brief 获取系统时间(ms)
- *        使用 MKRTOS 的 sys_tick_cnt_get()
+ *        使用 MKRTOS 的 mk_sys_tick_cnt_get()
  */
-#define     SHELL_GET_TICK()            sys_tick_cnt_get()
+#define     SHELL_GET_TICK()            mk_sys_tick_cnt_get()
 
 /**
  * @brief 使用锁
@@ -142,12 +142,12 @@
 /**
  * @brief shell内存分配
  */
-#define     SHELL_MALLOC(size)          kmem_alloc(size)
+#define     SHELL_MALLOC(size)          mk_kmem_alloc(size)
 
 /**
  * @brief shell内存释放
  */
-#define     SHELL_FREE(obj)             kmem_free(obj)
+#define     SHELL_FREE(obj)             mk_kmem_free(obj)
 
 /**
  * @brief 是否显示shell信息

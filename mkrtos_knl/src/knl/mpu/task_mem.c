@@ -5,9 +5,9 @@
 #include <mpu_mem.h>
 #endif
 
-void task_mem_init(task_mem_t *mem)
+void mk_task_mem_init(mk_task_mem_t *mem)
 {
-    memset(mem, 0, sizeof(task_mem_t));
+    memset(mem, 0, sizeof(mk_task_mem_t));
 }
 
 /**
@@ -19,7 +19,7 @@ void task_mem_init(task_mem_t *mem)
  * 注意：此函数不释放受保护的内存本身（如用户态 RAM），
  * 内存释放由 thread_release 负责。
  */
-void task_mem_deinit(task_mem_t *mem)
+void mk_task_mem_deinit(mk_task_mem_t *mem)
 {
     if (!mem)
     {
@@ -31,7 +31,7 @@ void task_mem_deinit(task_mem_t *mem)
     {
         if (MK_GET_BIT(mem->pt_regions_bit_map[0], i))
         {
-            mpu_free_region_slot(mem, i);
+            mk_mpu_free_region_slot(mem, i);
         }
     }
 #else

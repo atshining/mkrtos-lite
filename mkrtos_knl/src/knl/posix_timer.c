@@ -1,7 +1,7 @@
 /**
  * @file posix_timer.c
  * @author ATShining (1358745329@qq.com)
- * @brief POSIX 定时器内核实现 — 基于 timer_t 的用户态定时器接口
+ * @brief POSIX 定时器内核实现 — 基于 mk_timer_t 的用户态定时器接口
  * @version 0.1
  * @date 2024-01-01
  *
@@ -59,18 +59,18 @@ static inline int timespec_to_ns(long sec, long nsec, uint64_t *out_ns)
  * 递增 overrun 计数，通过内联信号量唤醒等待线程。
  * 对于周期定时器，重新武装下一次到期（one-shot 模式），
  * 从而实现 it_value ≠ it_interval 的正确 POSIX 语义。
- * 使用 thread_schedule_defer() 请求 PendSV 延迟调度。
+ * 使用 mk_thread_schedule_defer() 请求 PendSV 延迟调度。
  */
-static bool_t posix_timer_callback(timer_t *ktimer, void *arg)
+static bool_t posix_timer_callback(mk_timer_t *ktimer, void *arg)
 {
-    posix_timer_t *pt = container_of(ktimer, posix_timer_t, timer);
+    mk_posix_timer_t *pt = container_of(ktimer, mk_posix_timer_t, timer);
     mword_t status;
     bool_t need_resched = FALSE;
     uint64_t interval_ns;
 
     (void)arg;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 递增 overrun 计数 */
     pt->overrun++;
@@ -79,36 +79,36 @@ static bool_t posix_timer_callback(timer_t *ktimer, void *arg)
     pt->sem_count++;
 
     /* 若有等待者，唤醒最高优先级者 */
-    if (!slist_is_empty(&pt->wait_list))
+    if (!mk_slist_is_empty(&pt->wait_list))
     {
-        wait_wake_highest_prio(&pt->wait_list, &need_resched);
+        mk_wait_wake_highest_prio(&pt->wait_list, &need_resched);
     }
 
     /* 保存周期值（cpulock 内读取，保证一致性） */
     interval_ns = pt->interval_ns;
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /* ISR 上下文: 通过 PendSV 延迟上下文切换 */
     if (need_resched)
     {
-        thread_schedule_defer();
+        mk_thread_schedule_defer();
     }
 
     /*
      * 周期定时器: 重新武装下一次到期。
      *
-     * 在 cpulock 外部调用 timer_start 是安全的:
-     * - timer_start 内部自行持有 cpulock
-     * - 从 timer_process_expired 的回调中调用 timer_start 是已支持的模式
-     *   (timer_process_expired 在回调后检查 tmr->state != TIMER_FIRED
+     * 在 cpulock 外部调用 mk_timer_start 是安全的:
+     * - mk_timer_start 内部自行持有 cpulock
+     * - 从 mk_timer_process_expired 的回调中调用 mk_timer_start 是已支持的模式
+     *   (mk_timer_process_expired 在回调后检查 tmr->state != MK_TIMER_FIRED
      *    时跳过自己的重装逻辑，由本回调接管)
      * - 首次到期使用 it_value (由 timer_settime 设置)，
      *   后续到期使用 it_interval (由此处重装)
      */
     if (interval_ns > 0)
     {
-        timer_start(&pt->timer, interval_ns);
+        mk_timer_start(&pt->timer, interval_ns);
     }
 
     return need_resched;
@@ -119,21 +119,21 @@ static bool_t posix_timer_callback(timer_t *ktimer, void *arg)
  * ================================================================ */
 
 /**
- * @brief kobject release 回调 — 释放 posix_timer_t 内存
+ * @brief kobject release 回调 — 释放 mk_posix_timer_t 内存
  */
-static bool_t posix_timer_release(kobject_t *kobj)
+static bool_t posix_timer_release(mk_kobject_t *kobj)
 {
-    posix_timer_t *pt = container_of(kobj, posix_timer_t, kobj);
-    kmem_free(pt);
+    mk_posix_timer_t *pt = container_of(kobj, mk_posix_timer_t, kobj);
+    mk_kmem_free(pt);
     return FALSE;
 }
 
 /**
  * @brief 创建 POSIX 定时器
  */
-posix_timer_t *posix_timer_create(int clock_id)
+mk_posix_timer_t *mk_posix_timer_create(int clock_id)
 {
-    posix_timer_t *pt;
+    mk_posix_timer_t *pt;
 
     /* 校验 clock_id */
     if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_REALTIME)
@@ -144,17 +144,17 @@ posix_timer_t *posix_timer_create(int clock_id)
         return NULL;
 #endif
 
-    pt = kmem_alloc(sizeof(posix_timer_t));
+    pt = mk_kmem_alloc(sizeof(mk_posix_timer_t));
     if (!pt)
         return NULL;
 
     /* 初始化 kobject */
-    kobject_init(&pt->kobj, POSIX_TIMER_KOBJ_TYPE);
+    mk_kobject_init(&pt->kobj, MK_POSIX_TIMER_KOBJ_TYPE);
     pt->kobj.release = posix_timer_release;
-    kobject_set_name(&pt->kobj, "ptmr");
+    mk_kobject_set_name(&pt->kobj, "ptmr");
 
     /* 初始化内核定时器 */
-    timer_init(&pt->timer, posix_timer_callback, NULL);
+    mk_timer_init(&pt->timer, posix_timer_callback, NULL);
 
     /* 初始化字段 */
     pt->clock_id = clock_id;
@@ -163,10 +163,10 @@ posix_timer_t *posix_timer_create(int clock_id)
     pt->interval_ns = 0;
     pt->value_ns = 0;
     pt->sem_count = 0;
-    slist_init(&pt->wait_list);
+    mk_slist_init(&pt->wait_list);
 
     /* 注册到全局 kobject 列表 */
-    kobject_list_add(&pt->kobj);
+    mk_kobject_list_add(&pt->kobj);
 
     return pt;
 }
@@ -178,7 +178,7 @@ posix_timer_t *posix_timer_create(int clock_id)
 /**
  * @brief 设置/武装定时器
  */
-int posix_timer_settime(posix_timer_t *pt, int flags,
+int mk_posix_timer_settime(mk_posix_timer_t *pt, int flags,
                          const struct itimerspec *value,
                          struct itimerspec *ovalue)
 {
@@ -192,7 +192,7 @@ int posix_timer_settime(posix_timer_t *pt, int flags,
     if (!value)
         return -EFAULT;
 
-    if (flags != 0 && flags != TIMER_ABSTIME)
+    if (flags != 0 && flags != MK_TIMER_ABSTIME)
         return -EINVAL;
 
     /* 读取 value->it_value */
@@ -219,16 +219,16 @@ int posix_timer_settime(posix_timer_t *pt, int flags,
      * - 时间值校验和转换（纯算术，无共享状态访问）
      * - RTC 硬件读取（可能耗时数毫秒）
      * - rtc_to_epoch 日历运算（数百周期）
-     * - TIMER_ABSTIME 绝对时间 → 相对偏移转换
+     * - MK_TIMER_ABSTIME 绝对时间 → 相对偏移转换
      * ============================================================
      */
 
     /* 1a. 预计算 ovalue（非原子快照） */
     if (ovalue)
     {
-        if (timer_is_active(&pt->timer))
+        if (mk_timer_is_active(&pt->timer))
         {
-            uint64_t now = time_now_ns();
+            uint64_t now = mk_time_now_ns();
             uint64_t rem_ns = 0;
             if (pt->timer.expiry_ns > now)
                 rem_ns = pt->timer.expiry_ns - now;
@@ -264,10 +264,10 @@ int posix_timer_settime(posix_timer_t *pt, int flags,
         return ret;
 
     /* 1c. 获取当前单调时间 */
-    now_ns = time_now_ns();
+    now_ns = mk_time_now_ns();
 
-    /* 1d. 处理 TIMER_ABSTIME 绝对时间 → 相对偏移 */
-    if (flags & TIMER_ABSTIME)
+    /* 1d. 处理 MK_TIMER_ABSTIME 绝对时间 → 相对偏移 */
+    if (flags & MK_TIMER_ABSTIME)
     {
         if (pt->clock_id == CLOCK_MONOTONIC)
         {
@@ -284,7 +284,7 @@ int posix_timer_settime(posix_timer_t *pt, int flags,
              * rtc_read_time 可能涉及 I²C/SPI 硬件访问，耗时不可控，
              * 必须在 cpulock 外部完成。
              */
-            rtc_time_t rt;
+            mk_rtc_time_t rt;
             ret = rtc_read_time(&rt);
             if (ret < 0)
                 return ret;
@@ -319,18 +319,18 @@ do_state_update:
      * 阶段 2: 最小临界区 — 仅原子状态变更
      *
      * 必须在 cpulock 内完成的操作:
-     * - timer_stop:    防止 ISR 回调在状态变更中间触发旧定时器
+     * - mk_timer_stop:    防止 ISR 回调在状态变更中间触发旧定时器
      * - sem_count = 0: 防止 ISR 回调操作过时的通知计数
      * - interval_ns:   ISR 回调读取此值决定是否重装周期
      * - value_ns:      记录本次 arm 的时间基准
      * - flags:         记录 arm 标志
      *
-     * timer_start 在 cpulock 外部调用 — 其内部自行持有 cpulock。
+     * mk_timer_start 在 cpulock 外部调用 — 其内部自行持有 cpulock。
      * ============================================================
      */
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
-    timer_stop(&pt->timer);
+    mk_timer_stop(&pt->timer);
     pt->sem_count = 0;
 
     if (is_disarm)
@@ -346,7 +346,7 @@ do_state_update:
         pt->value_ns = value_ns;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /*
      * 启动定时器（cpulock 外部）。
@@ -358,7 +358,7 @@ do_state_update:
      */
     if (!is_disarm)
     {
-        timer_start(&pt->timer, value_ns);
+        mk_timer_start(&pt->timer, value_ns);
     }
 
     return 0;
@@ -371,18 +371,18 @@ do_state_update:
 /**
  * @brief 获取定时器剩余时间
  */
-int posix_timer_gettime(posix_timer_t *pt, struct itimerspec *curr)
+int mk_posix_timer_gettime(mk_posix_timer_t *pt, struct itimerspec *curr)
 {
     mword_t status;
 
     if (!curr)
         return -EFAULT;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
-    if (timer_is_active(&pt->timer))
+    if (mk_timer_is_active(&pt->timer))
     {
-        uint64_t now = time_now_ns();
+        uint64_t now = mk_time_now_ns();
         uint64_t rem_ns = 0;
         if (pt->timer.expiry_ns > now)
             rem_ns = pt->timer.expiry_ns - now;
@@ -399,7 +399,7 @@ int posix_timer_gettime(posix_timer_t *pt, struct itimerspec *curr)
     curr->it_interval_tv_sec  = (long)(pt->interval_ns / 1000000000ULL);
     curr->it_interval_tv_nsec = (long)(pt->interval_ns % 1000000000ULL);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return 0;
 }
 
@@ -410,34 +410,34 @@ int posix_timer_gettime(posix_timer_t *pt, struct itimerspec *curr)
 /**
  * @brief 删除定时器
  */
-int posix_timer_delete(posix_timer_t *pt)
+int mk_posix_timer_delete(mk_posix_timer_t *pt)
 {
     bool_t need_resched = FALSE;
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 1. 停止内核定时器，保证无后续回调 */
-    timer_stop(&pt->timer);
+    mk_timer_stop(&pt->timer);
 
     /* 2. 设置哨兵值，唤醒所有等待者 */
     pt->sem_count = -1;
 
-    while (!slist_is_empty(&pt->wait_list))
+    while (!mk_slist_is_empty(&pt->wait_list))
     {
-        wait_wake_highest_prio(&pt->wait_list, &need_resched);
+        mk_wait_wake_highest_prio(&pt->wait_list, &need_resched);
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /* 3. 让出 CPU 使被唤醒的等待者有机会运行 */
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     /* 4. 从全局 kobject 列表移除，引用计数归零时自动释放 */
-    kobject_list_remove(&pt->kobj);
+    mk_kobject_list_remove(&pt->kobj);
 
     return 0;
 }
@@ -449,15 +449,15 @@ int posix_timer_delete(posix_timer_t *pt)
 /**
  * @brief 查询并清零超限计数
  */
-int posix_timer_getoverrun(posix_timer_t *pt)
+int mk_posix_timer_getoverrun(mk_posix_timer_t *pt)
 {
     mword_t status;
     int overrun;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
     overrun = pt->overrun;
     pt->overrun = 0;
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     return overrun;
 }
@@ -471,43 +471,43 @@ int posix_timer_getoverrun(posix_timer_t *pt)
  *
  * 遵循与 sem_wait_inner 相同的模式:
  * - 若 sem_count > 0 → 立即消耗并返回
- * - 否则 → 加入 wait_list，schedule_timeout_ns 阻塞
+ * - 否则 → 加入 wait_list，mk_schedule_timeout_ns 阻塞
  * - 被唤醒后根据 sem_count 判断唤醒原因
  */
-int posix_timer_wait(posix_timer_t *pt, uint64_t timeout_ns)
+int mk_posix_timer_wait(mk_posix_timer_t *pt, uint64_t timeout_ns)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 快速路径: 已有 pending 通知 */
     if (pt->sem_count > 0)
     {
         pt->sem_count--;
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     /* 非阻塞: 无通知，立即返回 */
     if (timeout_ns == 0)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -ETIMEDOUT;
     }
 
     /* 慢速路径: 加入等待队列，阻塞 */
-    wait_add_waiter_prio(&pt->wait_list, cur);
+    mk_wait_add_waiter_prio(&pt->wait_list, cur);
 
     {
-        int64_t __ret = schedule_timeout_ns(timeout_ns);
+        int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
         /* 异常唤醒: 从等待队列移除 */
         if (__ret < 0)
         {
-            slist_del(&cur->wait_node);
-            slist_init(&cur->wait_node);
-            cpulock_set(status);
+            mk_slist_del(&cur->wait_node);
+            mk_slist_init(&cur->wait_node);
+            mk_cpulock_set(status);
             return (int)__ret;
         }
     }
@@ -523,22 +523,22 @@ int posix_timer_wait(posix_timer_t *pt, uint64_t timeout_ns)
     {
         /* 被定时器到期唤醒 */
         pt->sem_count--;
-        slist_del(&cur->wait_node);
-        slist_init(&cur->wait_node);
-        cpulock_set(status);
+        mk_slist_del(&cur->wait_node);
+        mk_slist_init(&cur->wait_node);
+        mk_cpulock_set(status);
         return 0;
     }
 
     if (pt->sem_count < 0)
     {
         /* 定时器已被删除 */
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
     /* 超时唤醒 */
-    slist_del(&cur->wait_node);
-    slist_init(&cur->wait_node);
-    cpulock_set(status);
+    mk_slist_del(&cur->wait_node);
+    mk_slist_init(&cur->wait_node);
+    mk_cpulock_set(status);
     return -ETIMEDOUT;
 }

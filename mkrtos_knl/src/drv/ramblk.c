@@ -14,8 +14,8 @@
  * - 内存只增不减，直至系统复位
  *
  * 使用示例：
- *   blkdev_register(&ram_dev);                // /dev/ram0，初始 block_count=0
- *   vfs_mount_ext("/data", "littlefs", "ram0", 0);  // LittleFS 自动写触发扩展
+ *   mk_blkdev_register(&ram_dev);                // /dev/ram0，初始 block_count=0
+ *   mk_vfs_mount_ext("/data", "littlefs", "ram0", 0);  // LittleFS 自动写触发扩展
  */
 
 #include <util.h>
@@ -73,19 +73,19 @@ static int ramblk_grow(ramblk_priv_t *rp, uint32_t block)
 
     if (rp->buf)
     {
-        new_buf = kmem_alloc(needed);
+        new_buf = mk_kmem_alloc(needed);
         if (!new_buf) return -ENOMEM;
 
         memcpy(new_buf, rp->buf, rp->allocated_blocks * rp->block_size);
         /* 新区域初始化为擦除态 */
         memset(new_buf + rp->allocated_blocks * rp->block_size,
                0xFF, needed - rp->allocated_blocks * rp->block_size);
-        kmem_free(rp->buf);
+        mk_kmem_free(rp->buf);
         rp->buf = new_buf;
     }
     else
     {
-        rp->buf = kmem_alloc(needed);
+        rp->buf = mk_kmem_alloc(needed);
         if (!rp->buf) return -ENOMEM;
         memset(rp->buf, 0xFF, needed); /* 初始化为擦除态 */
     }
@@ -159,7 +159,7 @@ static int ramblk_ioctl(void *priv, int cmd, void *arg)
  * blkdev_ops 实例
  * ================================================================ */
 
-static const blkdev_ops_t ramblk_ops = {
+static const mk_blkdev_ops_t ramblk_ops = {
     .read  = ramblk_read,
     .write = ramblk_write,
     .erase = ramblk_erase,
@@ -168,10 +168,10 @@ static const blkdev_ops_t ramblk_ops = {
 };
 
 /* ================================================================
- * blkdev_t 设备实例 — block_count 动态更新
+ * mk_blkdev_t 设备实例 — block_count 动态更新
  * ================================================================ */
 
-static blkdev_t ram_dev = {
+static mk_blkdev_t ram_dev = {
     .name        = "ram0",
     .priv        = &ram_priv,
     .ops         = &ramblk_ops,
@@ -193,7 +193,7 @@ static void ramblk_init(void)
     ram_priv.block_size      = CONFIG_RAMBLK_BLOCK_SIZE;
     ram_priv.max_blocks      = CONFIG_RAMBLK_MAX_BLOCKS;
 
-    blkdev_register(&ram_dev);
+    mk_blkdev_register(&ram_dev);
 }
 
 /**
@@ -206,12 +206,12 @@ void ramblk_reset(void)
 {
     if (ram_priv.buf)
     {
-        kmem_free(ram_priv.buf);
+        mk_kmem_free(ram_priv.buf);
         ram_priv.buf = NULL;
     }
     ram_priv.allocated_blocks = 0;
 }
 
-INIT_ONBOOT(ramblk_init);
+MK_INIT_ONBOOT(ramblk_init);
 
 #endif /* CONFIG_DRV_RAMBLK */

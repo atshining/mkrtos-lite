@@ -7,7 +7,7 @@
  *
  * @copyright Copyright (c) 2024
  *
- * 挂载方案 (统一通过 vfs_mount_ext)：
+ * 挂载方案 (统一通过 mk_vfs_mount_ext)：
  *   /      → littlefs @ flash-spi1 (W25Q128)，失败回退 ramfs
  *   /dev   → devfs
  *   /data  → littlefs @ ram0 (RAM 工作区)
@@ -29,18 +29,18 @@
 #endif
 
 #if IS_ENABLED(CONFIG_VFS)
-static void vfs_system_init(void)
+static void mk_vfs_system_init(void)
 {
-    vfs_init();
+    mk_vfs_init();
 
-    devfs_init();
-    ramfs_init();
+    mk_devfs_init();
+    mk_ramfs_init();
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
-    littlefs_init();
+    mk_littlefs_init();
 #endif
 
 #if IS_ENABLED(CONFIG_VFS_APPFS)
-    appfs_vfs_init();
+    mk_appfs_vfs_init();
 #endif
 
     /*
@@ -51,34 +51,34 @@ static void vfs_system_init(void)
      */
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS) && IS_ENABLED(CONFIG_DRV_W25QXX)
     {
-        int ret = vfs_mount_ext("/", "littlefs", "flash-spi1_w25q_fs", 0);
+        int ret = mk_vfs_mount_ext("/", "littlefs", "flash-spi1_w25q_fs", 0);
         if (ret < 0)
         {
-            printk("fs_init: mount / on flash-spi1_w25q_fs failed (%d), "
+            mk_printk("fs_init: mount / on flash-spi1_w25q_fs failed (%d), "
                    "fallback to ramfs\n", ret);
-            vfs_mount_ext("/", "ramfs", NULL, 0);
+            mk_vfs_mount_ext("/", "ramfs", NULL, 0);
         }
         else
         {
-            printk("fs_init: / mounted on flash-spi1_w25q_fs (littlefs)\n");
+            mk_printk("fs_init: / mounted on flash-spi1_w25q_fs (littlefs)\n");
         }
     }
 #else
-    vfs_mount_ext("/", "ramfs", NULL, 0);
+    mk_vfs_mount_ext("/", "ramfs", NULL, 0);
 #endif
 
-    /* 挂载前先创建目录，确保 vfs_readdir 可见 */
-    vfs_mkdir("/dev");
-    vfs_mount_ext("/dev", "devfs", NULL, 0);
+    /* 挂载前先创建目录，确保 mk_vfs_readdir 可见 */
+    mk_vfs_mkdir("/dev");
+    mk_vfs_mount_ext("/dev", "devfs", NULL, 0);
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
 #if IS_ENABLED(CONFIG_DRV_RAMBLK)
     {
-        vfs_mkdir("/data");
-        int ret = vfs_mount_ext("/data", "littlefs", "ram0", 0);
+        mk_vfs_mkdir("/data");
+        int ret = mk_vfs_mount_ext("/data", "littlefs", "ram0", 0);
         if (ret < 0)
         {
-            printk("vfs_mount_ext /data failed: %d\n", ret);
+            mk_printk("mk_vfs_mount_ext /data failed: %d\n", ret);
         }
     }
 #endif
@@ -86,15 +86,15 @@ static void vfs_system_init(void)
 
 #if IS_ENABLED(CONFIG_VFS_APPFS)
     {
-        vfs_mkdir("/app");
-        int ret = vfs_mount_ext("/app", "appfs", "flash0_appfs", 0);
+        mk_vfs_mkdir("/app");
+        int ret = mk_vfs_mount_ext("/app", "appfs", "flash0_appfs", 0);
         if (ret < 0)
         {
-            printk("vfs_mount_ext /app failed: %d\n", ret);
+            mk_printk("mk_vfs_mount_ext /app failed: %d\n", ret);
         }
     }
 #endif
 }
 
-INIT_STAGE2(vfs_system_init);
+MK_INIT_STAGE2(mk_vfs_system_init);
 #endif /* CONFIG_VFS */

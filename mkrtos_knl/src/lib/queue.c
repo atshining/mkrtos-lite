@@ -2,14 +2,14 @@
 #include "queue.h"
 #include <assert.h>
 
-void q_init(queue_t *q, uint8_t *data, int size)
+void mk_q_init(mk_queue_t *q, uint8_t *data, int size)
 {
     q->front = 0;
     q->rear = 0;
     q->m = data;
     q->size = size;
 }
-int q_empty(queue_t *q)
+int mk_q_empty(mk_queue_t *q)
 {
     assert(q);
     if (q->front == q->rear)
@@ -21,7 +21,7 @@ int q_empty(queue_t *q)
         return 0;
     }
 }
-int q_enqueue(queue_t *q, uint8_t e)
+int mk_q_enqueue(mk_queue_t *q, uint8_t e)
 {
     if (((q->rear + 1) % q->size) == q->front)
     {
@@ -31,7 +31,7 @@ int q_enqueue(queue_t *q, uint8_t e)
     q->rear = (q->rear + 1) % q->size;
     return 0;
 }
-int q_dequeue(queue_t *q, uint8_t *e)
+int mk_q_dequeue(mk_queue_t *q, uint8_t *e)
 {
     if (q->front == q->rear)
     {
@@ -41,7 +41,7 @@ int q_dequeue(queue_t *q, uint8_t *e)
     q->front = (q->front + 1) % q->size;
     return 0;
 }
-int q_queue_len(queue_t *q)
+int mk_q_queue_len(mk_queue_t *q)
 {
     return (q->rear - q->front + q->size) % q->size;
 }

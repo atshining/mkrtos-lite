@@ -49,7 +49,7 @@ static uint32_t g_ns_to_tick_mult;
 static uint64_t g_systick_armed_ns;
 /*
  * g_time_ns 最近一次更新时 SysTick->LOAD 的快照。
- * time_now_ns() 用 (g_last_reload - SysTick->VAL) 计算
+ * mk_time_now_ns() 用 (g_last_reload - SysTick->VAL) 计算
  * 亚 tick 时间，不受后续 one-shot 重编程影响。
  */
 static uint32_t g_last_reload;
@@ -65,7 +65,7 @@ static uint32_t g_last_reload;
  * - g_cycles_ref:  time_sync_cyccnt_ref() 调用时的 g_cycles_accum 快照。
  * - g_cyccnt_ref_ns: 对应时刻的 g_time_ns。
  *
- * time_now_ns() 每次调用都执行 time_update_cycles()，而 time_now_ns()
+ * mk_time_now_ns() 每次调用都执行 time_update_cycles()，而 mk_time_now_ns()
  * 在上下文切换、定时器处理等热路径上被频繁调用，调用间隔远小于
  * 回绕周期，因此 g_cycles_accum 始终精确，不受 idle 时长限制。
  */
@@ -112,7 +112,7 @@ static inline umword_t ns_to_ticks(uint64_t ns)
      * 加 2^31 做四舍五入，防止持续截断导致 sys_tick_cnt 累进偏小。
      * full-tickless 模式下每个 one-shot ISR 单独计算 elapsed_ticks，
      * 若每次均向下截断，N 次 ISR 可累积 N-1 个 tick 的误差，
-     * 导致 schedule_timeout 返回非零、延迟工作判断过早。
+     * 导致 mk_schedule_timeout 返回非零、延迟工作判断过早。
      */
     return (umword_t)(((ns * g_ns_to_tick_mult) + (1ULL << 31)) >> 32);
 }
@@ -125,12 +125,12 @@ static void time_sync_cyccnt_ref(void);
  * 公共 API
  * ================================================================ */
 
-umword_t sys_tick_cnt_get(void)
+umword_t mk_sys_tick_cnt_get(void)
 {
     return sys_tick_cnt;
 }
 
-umword_t systick_isr_count(void)
+umword_t mk_systick_isr_count(void)
 {
     return g_isr_count;
 }
@@ -141,14 +141,14 @@ umword_t systick_isr_count(void)
  * 本函数承担两个职责：
  * 1. 时间推进：若 target_ns > g_time_ns，将 g_time_ns 设置为 target_ns
  * 2. 硬件隔离：无条件禁用 SysTick 并清除 pending IRQ，
- *    确保 time_now_ns() 返回纯 g_time_ns 值而不掺杂硬件补偿。
+ *    确保 mk_time_now_ns() 返回纯 g_time_ns 值而不掺杂硬件补偿。
  *
- * 职责 2 的存在意味着调用者可通过 time_advance_to(time_now_ns())
+ * 职责 2 的存在意味着调用者可通过 mk_time_advance_to(mk_time_now_ns())
  * 在不推进时间的情况下仅执行硬件隔离 — 这主要用于
- * timer_process_expired 回调中 timer_start → systick_arm 重新
+ * mk_timer_process_expired 回调中 mk_timer_start → systick_arm 重新
  * 使能硬件后，在返回前再次禁用 SysTick。
  */
-void time_advance_to(uint64_t target_ns)
+void mk_time_advance_to(uint64_t target_ns)
 {
     if (target_ns > g_time_ns) {
         g_time_ns = target_ns;
@@ -160,14 +160,14 @@ void time_advance_to(uint64_t target_ns)
     /*
      * 无论时间是否推进，都必须禁用 SysTick：
      * - target_ns >  g_time_ns：推进模拟时间，禁用硬件
-     * - target_ns <= g_time_ns：timer_process_expired 回调中
-     *   timer_start → systick_arm 可能重新使能了硬件，
+     * - target_ns <= g_time_ns：mk_timer_process_expired 回调中
+     *   mk_timer_start → systick_arm 可能重新使能了硬件，
      *   调用者需再次调用本函数以在返回前禁用 SysTick，
      *   防止硬件 ISR 在两次模拟到期之间意外触发。
      *
      * 同步清零 g_systick_armed_ns 和 pending IRQ，确保：
-     * - systick_reprogram 可正常重新编程
-     * - time_now_ns() 在 ENABLE=0 时通过 CYCCNT 补偿继续推进
+     * - mk_systick_reprogram 可正常重新编程
+     * - mk_time_now_ns() 在 ENABLE=0 时通过 CYCCNT 补偿继续推进
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
     NVIC_ClearPendingIRQ(SysTick_IRQn);
@@ -180,26 +180,26 @@ void time_advance_to(uint64_t target_ns)
 /**
  * @brief 将 g_time_ns 重新同步到硬件 DWT 周期计数器，并禁用 SysTick
  *
- * 在测试中 time_advance_to() 会大幅推进 g_time_ns 以模拟定时器超时，
+ * 在测试中 mk_time_advance_to() 会大幅推进 g_time_ns 以模拟定时器超时，
  * 之后需调用本函数以：
  * 1. 禁用硬件 SysTick（防止 ISR 在后续测试中干扰模拟时间）
- * 2. 清除 pending IRQ（防止在 cpulock_set 恢复中断后立即误触发）
+ * 2. 清除 pending IRQ（防止在 mk_cpulock_set 恢复中断后立即误触发）
  * 3. 清零 armed 状态
  *
  * 注意：本函数不重置 g_time_ns 或 sys_tick_cnt 的绝对值 —
  * 定时器测试仅依赖时间差，绝对值不影响测试正确性。
- * 重置 g_time_ns 到 0 可能导致 time_now_ns() 回绕，
- * 进而触发 timer_process_expired 中的 64-bit 回绕比较逻辑错误。
+ * 重置 g_time_ns 到 0 可能导致 mk_time_now_ns() 回绕，
+ * 进而触发 mk_timer_process_expired 中的 64-bit 回绕比较逻辑错误。
  *
  * 64-bit 周期计数器使本函数无回绕风险，测试可安全使用任意
  * 虚拟时间跨度而无需担心 CYCCNT 溢出。
  */
-void time_reset_ns(void)
+void mk_time_reset_ns(void)
 {
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
      * 禁用 SysTick 硬件并清除 pending IRQ，确保在后续测试中
-     * time_now_ns() 仅通过 CYCCNT 补偿返回 g_time_ns 基准时间，
+     * mk_time_now_ns() 仅通过 CYCCNT 补偿返回 g_time_ns 基准时间，
      * 避免模拟时间与硬件时间交错导致的不确定性。
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
@@ -215,7 +215,7 @@ void time_reset_ns(void)
  * 通过 (CYCCNT - g_cyccnt_last) 的无符号差值累加到 g_cycles_accum。
  * 32-bit 无符号减法自动处理任意次回绕，前提是调用间隔 < 2^32 周期。
  *
- * 本函数在 time_now_ns()（热路径）和 time_sync_cyccnt_ref() 中调用，
+ * 本函数在 mk_time_now_ns()（热路径）和 time_sync_cyccnt_ref() 中调用，
  * 调用间隔远小于回绕周期，因此 g_cycles_accum 始终精确。
  *
  * 注意：读取 DWT_CYCCNT 后尽快更新 g_cyccnt_last 以最小化累积误差，
@@ -233,11 +233,11 @@ static void time_update_cycles(void)
  * @brief 同步时间参考点到当前 g_time_ns
  *
  * 每次 g_time_ns 更新后调用，同时更新 64-bit 周期计数器和
- * (周期, 纳秒) 参考对。time_now_ns() 在 SysTick 禁用时使用
+ * (周期, 纳秒) 参考对。mk_time_now_ns() 在 SysTick 禁用时使用
  * 此参考点通过周期差值得出精确当前时间。
  *
  * 调用上下文要求：SysTick ISR 内部（自带最低优先级保护），
- * 或 cpulock 保护下（systick_reprogram 路径）。
+ * 或 cpulock 保护下（mk_systick_reprogram 路径）。
  */
 static void time_sync_cyccnt_ref(void)
 {
@@ -254,7 +254,7 @@ static void time_sync_cyccnt_ref(void)
  * SysTick 武装 = 有未到期定时器或时间片事件，
  * WFI 会停掉 HCLK → SysTick 冻结 → 事件永远不触发。
  */
-bool_t systick_is_armed(void)
+bool_t mk_systick_is_armed(void)
 {
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     return (SysTick->CTRL & SysTick_CTRL_ENABLE_Msk) != 0;
@@ -263,9 +263,9 @@ bool_t systick_is_armed(void)
 #endif
 }
 
-void time_init_ns(void)
+void mk_time_init_ns(void)
 {
-    uint32_t sys_clk = arch_get_sys_clk();
+    uint32_t sys_clk = mk_arch_get_sys_clk();
     uint32_t mhz = sys_clk / 1000000U;
 
     g_tick_period_ns = 1000000000UL / CONFIG_SYS_SCHE_HZ;
@@ -301,11 +301,11 @@ void time_init_ns(void)
 #endif
 }
 
-uint64_t time_now_ns(void)
+uint64_t mk_time_now_ns(void)
 {
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
@@ -323,7 +323,7 @@ uint64_t time_now_ns(void)
     time_update_cycles();
     {
         uint64_t delta_cycles = g_cycles_accum - g_cycles_ref;
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return g_cyccnt_ref_ns + cycles_to_ns_u64(delta_cycles);
     }
 #else
@@ -333,11 +333,11 @@ uint64_t time_now_ns(void)
 
     if (SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) {
         ns += cycles_to_ns(reload + 1 + (reload - val));
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return ns;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return ns + cycles_to_ns(reload - val);
 #endif
 }
@@ -350,7 +350,7 @@ uint64_t time_now_ns(void)
 
 static uint64_t next_event_ns(uint64_t now_ns)
 {
-    uint64_t earliest = timer_next_expiry_ns();
+    uint64_t earliest = mk_timer_next_expiry_ns();
 
 #if CONFIG_TIME_SLICE_TICKS > 0
     /*
@@ -365,18 +365,18 @@ static uint64_t next_event_ns(uint64_t now_ns)
      * 使用调用者传入的 now_ns 避免与 systick_arm 之间的时间漂移。
      */
     {
-        scheduler_t *sche = scheduler_get_current();
-        slist_head_t *prio_head;
+        mk_scheduler_t *sche = mk_scheduler_get_current();
+        mk_slist_head_t *prio_head;
 
         if (!sche->cur_sche)
             goto skip_timeslice;
 
         prio_head = &sche->prio_list[sche->cur_sche->prio];
 
-        if (!slist_is_empty(prio_head) &&
-            slist_first(prio_head)->next != prio_head)
+        if (!mk_slist_is_empty(prio_head) &&
+            mk_slist_first(prio_head)->next != prio_head)
         {
-            umword_t now_tick = sys_tick_cnt_get();
+            umword_t now_tick = mk_sys_tick_cnt_get();
             umword_t elapsed = now_tick - sche->last_schedule_tick;
 
             if (elapsed < CONFIG_TIME_SLICE_TICKS)
@@ -415,7 +415,7 @@ static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
     NVIC_ClearPendingIRQ(SysTick_IRQn);
 
     if (expiry_ns <= now_ns) {
-        // printk("A_EXP: now=%lx_%lx exp=%lx_%lx\n",
+        // mk_printk("A_EXP: now=%lx_%lx exp=%lx_%lx\n",
         //        (uint32_t)(now_ns >> 32), (uint32_t)now_ns,
         //        (uint32_t)(expiry_ns >> 32), (uint32_t)expiry_ns);
         SysTick->LOAD = g_min_systick_cycles;
@@ -432,7 +432,7 @@ static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
     if (delta_cycles < g_min_systick_cycles)
         delta_cycles = g_min_systick_cycles;
 
-    // printk("A_OK: now=%lx_%lx exp=%lx_%lx cyc=%lx\n",
+    // mk_printk("A_OK: now=%lx_%lx exp=%lx_%lx cyc=%lx\n",
     //        (uint32_t)(now_ns >> 32), (uint32_t)now_ns,
     //        (uint32_t)(expiry_ns >> 32), (uint32_t)expiry_ns,
     //        (unsigned long)delta_cycles);
@@ -455,34 +455,34 @@ static void systick_program_next(uint64_t now_ns)
     systick_arm(next_ns, now_ns);
 }
 
-void systick_reprogram(void)
+void mk_systick_reprogram(void)
 {
     mword_t status;
     uint64_t now_ns, next_ns;
 
-    status = cpulock_lock();
-    now_ns = time_now_ns();
+    status = mk_cpulock_lock();
+    now_ns = mk_time_now_ns();
     next_ns = next_event_ns(now_ns);
 
     if (next_ns == 0) {
         SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
         g_systick_armed_ns = 0;
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return;
     }
 
     /* 无条件编程 SysTick — 不再依赖任何历史状态判断 */
-    // printk("R: next=%lx_%lx\n",
+    // mk_printk("R: next=%lx_%lx\n",
     //        (uint32_t)(next_ns >> 32), (uint32_t)next_ns);
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
     __DSB();
     systick_arm(next_ns, now_ns);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 }
 
 #else
-void systick_reprogram(void) { }
+void mk_systick_reprogram(void) { }
 #endif /* CONFIG_NO_HZ_IDLE */
 
 /* ================================================================
@@ -497,7 +497,7 @@ void SysTick_Handler(void)
 #if IS_ENABLED(CONFIG_NO_HZ_IDLE)
     /*
      * 快照 g_last_reload：高优先级 ISR 可能在 SysTick 关闭后
-     * 通过 systick_reprogram() → systick_arm() 覆盖该值。
+     * 通过 mk_systick_reprogram() → systick_arm() 覆盖该值。
      * 本地副本保证 elapsed_c 对应本次实际到期的 one-shot 周期。
      */
     uint32_t last_reload = g_last_reload;
@@ -512,12 +512,12 @@ void SysTick_Handler(void)
     /*
      * ISR 入口处清零 g_systick_armed_ns 具有双重作用：
      *
-     * 1. 标记 SysTick 已到期，后续 systick_reprogram（可能由
-     *    timer_process_expired 回调中的 timer_stop/timer_start
+     * 1. 标记 SysTick 已到期，后续 mk_systick_reprogram（可能由
+     *    mk_timer_process_expired 回调中的 mk_timer_stop/mk_timer_start
      *    间接调用）依靠此值判断是否需要重新武装硬件。
      *
      * 2. 防御性重置：若 SysTick 在 ISR 执行期间再次被意外触发
-     *    （如高优先级 ISR 通过 systick_reprogram 重新武装），
+     *    （如高优先级 ISR 通过 mk_systick_reprogram 重新武装），
      *    此值已被覆盖，不再指向已过期的旧事件。
      */
     g_systick_armed_ns = 0;
@@ -528,22 +528,22 @@ void SysTick_Handler(void)
 
     /*
      * 收集所有子系统的调度需求，ISR 末尾统一切换。
-     * timer_process_expired 返回 TRUE 表示内部有更高优先级
+     * mk_timer_process_expired 返回 TRUE 表示内部有更高优先级
      * 线程被唤醒，需要重新调度。
      */
     bool_t need_sched = FALSE;
 #if IS_ENABLED(CONFIG_HIGH_RES_TIMER)
-    need_sched |= timer_process_expired(g_time_ns);
+    need_sched |= mk_timer_process_expired(g_time_ns);
 #endif
 #if CONFIG_TIME_SLICE_TICKS > 0
-    need_sched |= scheduler_timeslice_expired();
+    need_sched |= mk_scheduler_timeslice_expired();
 #endif
 
     if (need_sched)
-        thread_schedule();
+        mk_thread_schedule();
 
     /*
-     * 必须在 thread_schedule() 之后重新计算下一个事件：
+     * 必须在 mk_thread_schedule() 之后重新计算下一个事件：
      * 线程切换后 last_schedule_tick 已重置为新线程的调度时刻，
      * 此时 elapsed == 0，时间片事件才能被正确调度。
      * 若在切换前调用，next_event_ns 将基于旧线程的

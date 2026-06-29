@@ -12,7 +12,7 @@
  * - 零消息头开销：每个槽位仅存储 msg_size 字节数据。
  * - 无分裂/合并，零碎片，池利用率 100%。
  * - 发送方满阻塞/超时，接收方空阻塞/超时。
- * - 中断上下文通过 mq_send_from_isr 发送（环形写入 + 延迟调度）。
+ * - 中断上下文通过 mk_mq_send_from_isr 发送（环形写入 + 延迟调度）。
  * - 等待队列严格按线程优先级降序排列。
  */
 #include <message_queue.h>
@@ -35,7 +35,7 @@
 /**
  * @brief 获取环形缓冲区中指定索引的槽位地址
  */
-static inline uint8_t *mq_slot_addr(message_queue_t *mq, size_t idx)
+static inline uint8_t *mq_slot_addr(mk_message_queue_t *mq, size_t idx)
 {
     return mq->pool + idx * mq->msg_size;
 }
@@ -45,7 +45,7 @@ static inline uint8_t *mq_slot_addr(message_queue_t *mq, size_t idx)
  *
  * @return TRUE 队列满，FALSE 有空间
  */
-static bool_t mq_is_full(message_queue_t *mq)
+static bool_t mq_is_full(mk_message_queue_t *mq)
 {
     if (mq->max_msgs > 0 && mq->msg_count >= mq->max_msgs)
     {
@@ -67,7 +67,7 @@ static bool_t mq_is_full(message_queue_t *mq)
  *
  * @return TRUE 成功，FALSE 参数无效
  */
-bool_t mq_init(message_queue_t *mq, void *pool, size_t pool_size,
+bool_t mk_mq_init(mk_message_queue_t *mq, void *pool, size_t pool_size,
                size_t max_msgs, size_t msg_size)
 {
     size_t num_slots;
@@ -83,7 +83,7 @@ bool_t mq_init(message_queue_t *mq, void *pool, size_t pool_size,
         return FALSE;
     }
 
-    kobject_init(&mq->kobj, MESSAGE_QUEUE_KOBJ_TYPE);
+    mk_kobject_init(&mq->kobj, MK_MESSAGE_QUEUE_KOBJ_TYPE);
     mq->max_msgs = max_msgs;
     mq->msg_count = 0;
     mq->msg_size = msg_size;
@@ -93,9 +93,9 @@ bool_t mq_init(message_queue_t *mq, void *pool, size_t pool_size,
     mq->tail = 0;
     mq->pool = (uint8_t *)pool;
     mq->pool_is_external = TRUE;
-    slist_init(&mq->recv_wait);
-    slist_init(&mq->send_wait);
-    kobject_set_name(&mq->kobj, "mq  ");
+    mk_slist_init(&mq->recv_wait);
+    mk_slist_init(&mq->send_wait);
+    mk_kobject_set_name(&mq->kobj, "mq  ");
 
     return TRUE;
 }
@@ -103,28 +103,28 @@ bool_t mq_init(message_queue_t *mq, void *pool, size_t pool_size,
 /**
  * @brief 清理静态初始化的消息队列
  */
-void mq_deinit(message_queue_t *mq)
+void mk_mq_deinit(mk_message_queue_t *mq)
 {
     bool_t need_resched = FALSE;
     mword_t status;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /* 唤醒所有接收者 */
-    while (!slist_is_empty(&mq->recv_wait))
+    while (!mk_slist_is_empty(&mq->recv_wait))
     {
         bool_t nr = FALSE;
 
-        wait_wake_highest_prio(&mq->recv_wait, &nr);
+        mk_wait_wake_highest_prio(&mq->recv_wait, &nr);
         need_resched |= nr;
     }
 
     /* 唤醒所有发送者 */
-    while (!slist_is_empty(&mq->send_wait))
+    while (!mk_slist_is_empty(&mq->send_wait))
     {
         bool_t nr = FALSE;
 
-        wait_wake_highest_prio(&mq->send_wait, &nr);
+        mk_wait_wake_highest_prio(&mq->send_wait, &nr);
         need_resched |= nr;
     }
 
@@ -135,32 +135,32 @@ void mq_deinit(message_queue_t *mq)
     /* 销毁哨兵 */
     mq->msg_count = (size_t)-1;
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 }
 
 /**
  * @brief 动态创建消息队列
  */
-static bool_t mq_release(kobject_t *kobj)
+static bool_t mq_release(mk_kobject_t *kobj)
 {
-    message_queue_t *mq = container_of(kobj, message_queue_t, kobj);
+    mk_message_queue_t *mq = container_of(kobj, mk_message_queue_t, kobj);
 
     if (!mq->pool_is_external)
     {
-        kmem_free(mq->pool);
+        mk_kmem_free(mq->pool);
     }
-    kmem_free(mq);
+    mk_kmem_free(mq);
     return FALSE;
 }
 
-message_queue_t *mq_create(size_t max_msgs, size_t msg_size)
+mk_message_queue_t *mk_mq_create(size_t max_msgs, size_t msg_size)
 {
-    message_queue_t *mq;
+    mk_message_queue_t *mq;
     size_t pool_size;
     void *pool;
 
@@ -171,58 +171,58 @@ message_queue_t *mq_create(size_t max_msgs, size_t msg_size)
 
     pool_size = max_msgs * msg_size;
 
-    mq = kmem_alloc(sizeof(message_queue_t));
+    mq = mk_kmem_alloc(sizeof(mk_message_queue_t));
     if (!mq)
     {
         return NULL;
     }
 
-    pool = kmem_alloc(pool_size);
+    pool = mk_kmem_alloc(pool_size);
     if (!pool)
     {
-        kmem_free(mq);
+        mk_kmem_free(mq);
         return NULL;
     }
 
-    mq_init(mq, pool, pool_size, max_msgs, msg_size);
-    /* mq_init 参数已经过 mq_create 入口校验，必定成功 */
+    mk_mq_init(mq, pool, pool_size, max_msgs, msg_size);
+    /* mk_mq_init 参数已经过 mk_mq_create 入口校验，必定成功 */
     mq->pool_is_external = FALSE;
     mq->kobj.release = mq_release;
-    kobject_list_add(&mq->kobj);
+    mk_kobject_list_add(&mq->kobj);
     return mq;
 }
 
 /**
  * @brief 创建/打开命名消息队列（跨进程共享）
  */
-message_queue_t *mq_create_named(const char *name, size_t max_msgs,
+mk_message_queue_t *mk_mq_create_named(const char *name, size_t max_msgs,
                                   size_t msg_size, bool_t *existed)
 {
-    kobject_t *existing;
-    message_queue_t *mq;
+    mk_kobject_t *existing;
+    mk_message_queue_t *mq;
 
     if (!name)
         return NULL;
 
     /* 若同名 mq 已存在，直接返回 */
-    existing = sync_name_lookup(name, MESSAGE_QUEUE_KOBJ_TYPE);
+    existing = mk_sync_name_lookup(name, MK_MESSAGE_QUEUE_KOBJ_TYPE);
     if (existing)
     {
         if (existed)
             *existed = TRUE;
-        return container_of(existing, message_queue_t, kobj);
+        return container_of(existing, mk_message_queue_t, kobj);
     }
 
     /* 创建新 mq */
-    mq = mq_create(max_msgs, msg_size);
+    mq = mk_mq_create(max_msgs, msg_size);
     if (!mq)
         return NULL;
 
     /* 注册名称 → kobject 映射 */
-    if (sync_name_register(name, &mq->kobj, MESSAGE_QUEUE_KOBJ_TYPE) < 0)
+    if (mk_sync_name_register(name, &mq->kobj, MK_MESSAGE_QUEUE_KOBJ_TYPE) < 0)
     {
         /* 注册失败：销毁对象 */
-        kobject_list_remove(&mq->kobj);
+        mk_kobject_list_remove(&mq->kobj);
         return NULL;
     }
 
@@ -234,20 +234,20 @@ message_queue_t *mq_create_named(const char *name, size_t max_msgs,
 /**
  * @brief 销毁动态创建的消息队列
  */
-void mq_destroy(message_queue_t *mq)
+void mk_mq_destroy(mk_message_queue_t *mq)
 {
     /*
-     * 保护：若对 mq_init() 初始化的静态队列误调用 mq_destroy()，
+     * 保护：若对 mk_mq_init() 初始化的静态队列误调用 mk_mq_destroy()，
      * 仅执行清理逻辑，不尝试释放外部管理的内存。
      */
     if (mq->pool_is_external)
     {
-        mq_deinit(mq);
+        mk_mq_deinit(mq);
         return;
     }
 
-    mq_deinit(mq);
-    kobject_list_remove(&mq->kobj);
+    mk_mq_deinit(mq);
+    mk_kobject_list_remove(&mq->kobj);
 }
 
 /* ================================================================
@@ -259,19 +259,19 @@ void mq_destroy(message_queue_t *mq)
  *
  * @return 0 成功，-ETIMEDOUT 超时，-EIDRM 已销毁
  */
-static int mq_send_inner(message_queue_t *mq, const void *data,
+static int mq_send_inner(mk_message_queue_t *mq, const void *data,
                          uint64_t timeout_ns)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
     bool_t need_resched = FALSE;
     uint8_t *dst;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
@@ -284,26 +284,26 @@ static int mq_send_inner(message_queue_t *mq, const void *data,
     /* 非阻塞：队列满，立即返回 */
     if (timeout_ns == 0)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -ETIMEDOUT;
     }
 
     /* 慢速路径：队列满，阻塞等待 */
-    wait_add_waiter_prio(&mq->send_wait, cur);
+    mk_wait_add_waiter_prio(&mq->send_wait, cur);
 
     {
-        int64_t __ret = schedule_timeout_ns(timeout_ns);
+        int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
         if (__ret < 0)
         {
-            cpulock_set(status);
+            mk_cpulock_set(status);
             return (int)__ret;
         }
     }
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
@@ -312,7 +312,7 @@ static int mq_send_inner(message_queue_t *mq, const void *data,
         goto do_send;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return -ETIMEDOUT;
 
 do_send:
@@ -329,32 +329,32 @@ do_send:
     mq->tail = (mq->tail + 1) % mq->capacity;
     mq->msg_count++;
 
-    wait_wake_highest_prio(&mq->recv_wait, &need_resched);
+    mk_wait_wake_highest_prio(&mq->recv_wait, &need_resched);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     return 0;
 }
 
-int mq_send(message_queue_t *mq, const void *data)
+int mk_mq_send(mk_message_queue_t *mq, const void *data)
 {
-    return mq_send_inner(mq, data, WAIT_FOREVER_NS);
+    return mq_send_inner(mq, data, MK_WAIT_FOREVER_NS);
 }
 
-int mq_send_timeout(message_queue_t *mq, const void *data,
+int mk_mq_send_timeout(mk_message_queue_t *mq, const void *data,
                     umword_t timeout_ms)
 {
-    if (timeout_ms == WAIT_FOREVER)
-        return mq_send_inner(mq, data, WAIT_FOREVER_NS);
-    return mq_send_inner(mq, data, MS_TO_NS(timeout_ms));
+    if (timeout_ms == MK_WAIT_FOREVER)
+        return mq_send_inner(mq, data, MK_WAIT_FOREVER_NS);
+    return mq_send_inner(mq, data, MK_MS_TO_NS(timeout_ms));
 }
 
-int mq_send_timeout_ns(message_queue_t *mq, const void *data,
+int mk_mq_send_timeout_ns(mk_message_queue_t *mq, const void *data,
                        uint64_t timeout_ns)
 {
     return mq_send_inner(mq, data, timeout_ns);
@@ -363,24 +363,24 @@ int mq_send_timeout_ns(message_queue_t *mq, const void *data,
 /**
  * @brief 非阻塞发送的公共实现（环形 FIFO 写入）
  */
-static int mq_send_nonblock(message_queue_t *mq, const void *data,
+static int mq_send_nonblock(mk_message_queue_t *mq, const void *data,
                             bool_t from_isr)
 {
     mword_t status;
     bool_t need_resched = FALSE;
     uint8_t *dst;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
     if (mq_is_full(mq))
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EAGAIN;
     }
 
@@ -397,31 +397,31 @@ static int mq_send_nonblock(message_queue_t *mq, const void *data,
     mq->tail = (mq->tail + 1) % mq->capacity;
     mq->msg_count++;
 
-    wait_wake_highest_prio(&mq->recv_wait, &need_resched);
+    mk_wait_wake_highest_prio(&mq->recv_wait, &need_resched);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_resched)
     {
         if (from_isr)
         {
-            thread_schedule_defer();
+            mk_thread_schedule_defer();
         }
         else
         {
-            thread_schedule();
+            mk_thread_schedule();
         }
     }
 
     return 0;
 }
 
-int mq_try_send(message_queue_t *mq, const void *data)
+int mk_mq_try_send(mk_message_queue_t *mq, const void *data)
 {
     return mq_send_nonblock(mq, data, FALSE);
 }
 
-int mq_send_from_isr(message_queue_t *mq, const void *data)
+int mk_mq_send_from_isr(mk_message_queue_t *mq, const void *data)
 {
     return mq_send_nonblock(mq, data, TRUE);
 }
@@ -435,15 +435,15 @@ int mq_send_from_isr(message_queue_t *mq, const void *data)
  *
  * @return msg_size 成功，-ETIMEDOUT 超时，-EIDRM 已销毁
  */
-static ssize_t mq_recv_inner(message_queue_t *mq, void *buf,
+static ssize_t mq_recv_inner(mk_message_queue_t *mq, void *buf,
                              uint64_t timeout_ns)
 {
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
     bool_t need_resched = FALSE;
     ssize_t msg_size;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (mq->msg_count > 0 && mq->msg_count != (size_t)-1)
     {
@@ -452,26 +452,26 @@ static ssize_t mq_recv_inner(message_queue_t *mq, void *buf,
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
     /* 非阻塞：队列空，立即返回 */
     if (timeout_ns == 0)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -ETIMEDOUT;
     }
 
     /* 慢速路径：队列空，阻塞等待 */
-    wait_add_waiter_prio(&mq->recv_wait, cur);
+    mk_wait_add_waiter_prio(&mq->recv_wait, cur);
 
     {
-        int64_t __ret = schedule_timeout_ns(timeout_ns);
+        int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
         if (__ret < 0)
         {
-            cpulock_set(status);
+            mk_cpulock_set(status);
             return (ssize_t)__ret;
         }
     }
@@ -483,11 +483,11 @@ static ssize_t mq_recv_inner(message_queue_t *mq, void *buf,
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EIDRM;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return -ETIMEDOUT;
 
 do_recv:
@@ -506,32 +506,32 @@ do_recv:
     mq->head = (mq->head + 1) % mq->capacity;
     mq->msg_count--;
 
-    wait_wake_highest_prio(&mq->send_wait, &need_resched);
+    mk_wait_wake_highest_prio(&mq->send_wait, &need_resched);
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_resched)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     return msg_size;
 }
 
-ssize_t mq_recv(message_queue_t *mq, void *buf)
+ssize_t mk_mq_recv(mk_message_queue_t *mq, void *buf)
 {
-    return mq_recv_inner(mq, buf, WAIT_FOREVER_NS);
+    return mq_recv_inner(mq, buf, MK_WAIT_FOREVER_NS);
 }
 
-ssize_t mq_recv_timeout(message_queue_t *mq, void *buf,
+ssize_t mk_mq_recv_timeout(mk_message_queue_t *mq, void *buf,
                         umword_t timeout_ms)
 {
-    if (timeout_ms == WAIT_FOREVER)
-        return mq_recv_inner(mq, buf, WAIT_FOREVER_NS);
-    return mq_recv_inner(mq, buf, MS_TO_NS(timeout_ms));
+    if (timeout_ms == MK_WAIT_FOREVER)
+        return mq_recv_inner(mq, buf, MK_WAIT_FOREVER_NS);
+    return mq_recv_inner(mq, buf, MK_MS_TO_NS(timeout_ms));
 }
 
-ssize_t mq_recv_timeout_ns(message_queue_t *mq, void *buf,
+ssize_t mk_mq_recv_timeout_ns(mk_message_queue_t *mq, void *buf,
                            uint64_t timeout_ns)
 {
     return mq_recv_inner(mq, buf, timeout_ns);
@@ -541,37 +541,37 @@ ssize_t mq_recv_timeout_ns(message_queue_t *mq, void *buf,
  * 查询接口
  * ================================================================ */
 
-size_t mq_get_count(message_queue_t *mq)
+size_t mk_mq_get_count(mk_message_queue_t *mq)
 {
     mword_t status;
     size_t count;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
     count = mq->msg_count;
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     /* 哨兵值保护：销毁后返回 0 而非 (size_t)-1 */
     return (count == (size_t)-1) ? 0 : count;
 }
 
-size_t mq_get_free_slots(message_queue_t *mq)
+size_t mk_mq_get_free_slots(mk_message_queue_t *mq)
 {
     mword_t status;
     size_t limit;
     size_t free_slots;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (mq->msg_count == (size_t)-1)
     {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return 0;
     }
 
     limit = (mq->max_msgs > 0 && mq->max_msgs < mq->capacity)
             ? mq->max_msgs : mq->capacity;
     free_slots = limit - mq->msg_count;
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     return free_slots;
 }

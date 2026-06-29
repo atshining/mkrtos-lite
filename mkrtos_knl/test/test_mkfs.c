@@ -2,7 +2,7 @@
  * @file test_mkfs.c
  * @brief 文件系统格式化接口测试
  *
- * 通过 VFS vfs_fs_ops_t.format 回调测试格式化功能，
+ * 通过 VFS mk_vfs_fs_ops_t.format 回调测试格式化功能，
  * 不涉及 shell 命令层，只测 API 接口。
  */
 #include <test.h>
@@ -73,7 +73,7 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
     return 0;
 }
 
-static const blkdev_ops_t mock_blk_ops = {
+static const mk_blkdev_ops_t mock_blk_ops = {
     .read  = mock_read,
     .write = mock_write,
     .erase = mock_erase,
@@ -81,7 +81,7 @@ static const blkdev_ops_t mock_blk_ops = {
     .ioctl = mock_ioctl,
 };
 
-static blkdev_t test_blk = {
+static mk_blkdev_t test_blk = {
     .name        = "testfmt0",
     .priv        = NULL,
     .ops         = &mock_blk_ops,
@@ -102,20 +102,20 @@ static void ensure_device_registered(void)
     /* mock_storage 可能已被上轮测试释放，需重新分配 */
     if (!mock_storage)
     {
-        mock_storage = kmem_alloc(MOCK_TOTAL_SIZE);
+        mock_storage = mk_kmem_alloc(MOCK_TOTAL_SIZE);
     }
     mock_reset();
 
     if (!registered)
     {
-        blkdev_register(&test_blk);
+        mk_blkdev_register(&test_blk);
         registered = 1;
     }
 }
 
 static int do_format(const char *devname, int argc, char *argv[])
 {
-    vfs_type_t *type = vfs_find_fs_type("littlefs");
+    mk_vfs_type_t *type = mk_vfs_find_fs_type("littlefs");
     if (!type || !type->ops || !type->ops->format)
         return -1;
     return type->ops->format(NULL, devname, argc, argv);
@@ -147,32 +147,32 @@ static int test_format_then_mount(void)
     ensure_device_registered();
     mock_reset();
 
-    /* vfs_mount_ext 在 lfs_mount 失败时自动调用 lfs_format */
-    vfs_mkdir(FMT_MNT_PATH);
-    int ret = vfs_mount_ext(FMT_MNT_PATH, "littlefs", "testfmt0", 0);
-    TEST_ASSERT(ret == 0, "vfs_mount_ext should auto-format and mount");
+    /* mk_vfs_mount_ext 在 lfs_mount 失败时自动调用 lfs_format */
+    mk_vfs_mkdir(FMT_MNT_PATH);
+    int ret = mk_vfs_mount_ext(FMT_MNT_PATH, "littlefs", "testfmt0", 0);
+    TEST_ASSERT(ret == 0, "mk_vfs_mount_ext should auto-format and mount");
 
-    int fd = vfs_open(FMT_MNT_PATH "/hello.txt", O_WRONLY | O_CREAT | O_TRUNC);
-    TEST_ASSERT(fd >= 0, "vfs_open for write should succeed");
+    int fd = mk_vfs_open(FMT_MNT_PATH "/hello.txt", O_WRONLY | O_CREAT | O_TRUNC);
+    TEST_ASSERT(fd >= 0, "mk_vfs_open for write should succeed");
 
     const char *msg = "Hello from formatted filesystem!";
-    ssize_t n = vfs_write(fd, (const uint8_t *)msg, strlen(msg));
-    TEST_ASSERT(n == (ssize_t)strlen(msg), "vfs_write should write all bytes");
-    vfs_close(fd);
+    ssize_t n = mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    TEST_ASSERT(n == (ssize_t)strlen(msg), "mk_vfs_write should write all bytes");
+    mk_vfs_close(fd);
 
-    fd = vfs_open(FMT_MNT_PATH "/hello.txt", O_RDONLY);
-    TEST_ASSERT(fd >= 0, "vfs_open for read should succeed");
+    fd = mk_vfs_open(FMT_MNT_PATH "/hello.txt", O_RDONLY);
+    TEST_ASSERT(fd >= 0, "mk_vfs_open for read should succeed");
 
     uint8_t buf[64];
     memset(buf, 0, sizeof(buf));
-    n = vfs_read(fd, buf, sizeof(buf) - 1);
-    TEST_ASSERT(n > 0, "vfs_read should return data");
+    n = mk_vfs_read(fd, buf, sizeof(buf) - 1);
+    TEST_ASSERT(n > 0, "mk_vfs_read should return data");
     TEST_ASSERT(strcmp((char *)buf, msg) == 0,
                 "read data should match written data");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    ret = littlefs_destroy_mount(FMT_MNT_PATH);
-    TEST_ASSERT(ret == 0, "littlefs_destroy_mount should succeed");
+    ret = mk_littlefs_destroy_mount(FMT_MNT_PATH);
+    TEST_ASSERT(ret == 0, "mk_littlefs_destroy_mount should succeed");
 
     return 0;
 }
@@ -189,16 +189,16 @@ static int test_format_reformat(void)
     int ret = do_format("testfmt0", 0, NULL);
     TEST_ASSERT(ret == 0, "first format should succeed");
 
-    ret = vfs_mount_ext(FMT_MNT_PATH, "littlefs", "testfmt0", 0);
+    ret = mk_vfs_mount_ext(FMT_MNT_PATH, "littlefs", "testfmt0", 0);
     TEST_ASSERT(ret == 0, "mount should succeed after format");
 
-    int fd = vfs_open(FMT_MNT_PATH "/reformatted.txt", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(FMT_MNT_PATH "/reformatted.txt", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "file create should succeed");
     const char *msg = "reformatted!";
-    vfs_write(fd, (const uint8_t *)msg, strlen(msg));
-    vfs_close(fd);
+    mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    mk_vfs_close(fd);
 
-    littlefs_destroy_mount(FMT_MNT_PATH);
+    mk_littlefs_destroy_mount(FMT_MNT_PATH);
     return 0;
 }
 
@@ -218,7 +218,7 @@ static int test_format_bad_device(void)
      */
     if (mock_storage)
     {
-        kmem_free(mock_storage);
+        mk_kmem_free(mock_storage);
         mock_storage = NULL;
     }
 

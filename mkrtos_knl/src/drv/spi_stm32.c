@@ -12,7 +12,7 @@
  *
  * GPIO 引脚配置通过 gpio_core 子系统完成，不再直接调用 BSP API。
  *
- * 中断模式通过 CONFIG_SPI_INTERRUPT 编译期开关 + SPI_IOC_SET_MODE
+ * 中断模式通过 CONFIG_SPI_INTERRUPT 编译期开关 + MK_SPI_IOC_SET_MODE
  * ioctl 运行时切换。默认启动为轮询模式。
  */
 #include <spi_core.h>
@@ -40,7 +40,7 @@
  * 默认 SPI 配置
  * ================================================================ */
 
-static const spi_config_t spi_default_config = {
+static const mk_spi_config_t spi_default_config = {
     .mode       = 0x0104, /* SPI_Mode_Master */
     .direction  = 0x0000, /* SPI_Direction_2Lines_FullDuplex */
     .data_size  = 0x0000, /* SPI_DataSize_8b */
@@ -98,7 +98,7 @@ static const spi_pin_desc_t spi3_pins[] = {
  * @brief 通过 GPIO 子系统配置 SPI 总线的所有引脚
  *
  * 在 stm32_spi_init()（chardev open 回调）中调用，
- * 此时 GPIO 芯片已由 INIT_HIGH_HAD 注册完毕。
+ * 此时 GPIO 芯片已由 MK_INIT_HIGH_HAD 注册完毕。
  *
  * @param pins      引脚描述数组
  * @param pin_count 引脚数量（通常为 4）
@@ -110,14 +110,14 @@ static int spi_gpio_configure_pins(const spi_pin_desc_t *pins, int pin_count)
 
     for (i = 0; i < pin_count; i++)
     {
-        gpio_chip_t *chip;
-        gpio_pin_config_t cfg;
+        mk_gpio_chip_t *chip;
+        mk_gpio_pin_config_t cfg;
         int ret;
 
-        chip = gpio_chip_find(pins[i].chip_id);
+        chip = mk_gpio_chip_find(pins[i].chip_id);
         if (!chip || !chip->ops || !chip->ops->configure_pin)
         {
-            gpio_chip_put(chip);
+            mk_gpio_chip_put(chip);
             return -ENODEV;
         }
 
@@ -129,7 +129,7 @@ static int spi_gpio_configure_pins(const spi_pin_desc_t *pins, int pin_count)
         cfg.af    = pins[i].af;
 
         ret = chip->ops->configure_pin(chip, &cfg);
-        gpio_chip_put(chip);
+        mk_gpio_chip_put(chip);
         if (ret < 0)
         {
             return ret;
@@ -168,25 +168,25 @@ static int get_spi_irq_inx(int bus_id)
  * @brief SPI 通用中断处理函数
  *
  * 处理 TXE（发送缓冲区空）、RXNE（接收数据就绪）和 ERR（错误）中断。
- * TX 字节流由 spi_core_isr_tx / spi_core_isr_rx 管理，
+ * TX 字节流由 mk_spi_core_isr_tx / mk_spi_core_isr_rx 管理，
  * 驱动仅负责往 SPI_DR 写入数据和读取数据。
  */
-static void stm32_spi_irq_handler(irq_entry_t *irq)
+static void stm32_spi_irq_handler(mk_irq_entry_t *irq)
 {
-    spi_bus_t *bus = (spi_bus_t *)irq->priv;
+    mk_spi_bus_t *bus = (mk_spi_bus_t *)irq->priv;
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
     /* RXNE：接收数据就绪 */
     if (SPI_I2S_GetITStatus(spi, SPI_I2S_IT_RXNE) != RESET)
     {
         uint16_t data = SPI_I2S_ReceiveData(spi);
-        spi_core_isr_rx(bus, (uint8_t)data);
+        mk_spi_core_isr_rx(bus, (uint8_t)data);
     }
 
     /* TXE：发送缓冲区空 */
     if (SPI_I2S_GetITStatus(spi, SPI_I2S_IT_TXE) != RESET)
     {
-        uint8_t data = spi_core_isr_tx(bus);
+        uint8_t data = mk_spi_core_isr_tx(bus);
 
         SPI_I2S_SendData(spi, data);
 
@@ -204,8 +204,8 @@ static void stm32_spi_irq_handler(irq_entry_t *irq)
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, DISABLE);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, DISABLE);
 
-        sem_post_from_isr(&bus->transfer_done);
-        thread_schedule_defer();
+        mk_sem_post_from_isr(&bus->transfer_done);
+        mk_thread_schedule_defer();
     }
 }
 
@@ -216,9 +216,9 @@ static void stm32_spi_irq_handler(irq_entry_t *irq)
  * ================================================================ */
 
 /**
- * @brief 应用 spi_config_t 到 STM32 SPI 硬件
+ * @brief 应用 mk_spi_config_t 到 STM32 SPI 硬件
  */
-static void stm32_spi_apply_config(SPI_TypeDef *spi, const spi_config_t *cfg)
+static void stm32_spi_apply_config(SPI_TypeDef *spi, const mk_spi_config_t *cfg)
 {
     SPI_InitTypeDef init;
 
@@ -245,7 +245,7 @@ static void stm32_spi_apply_config(SPI_TypeDef *spi, const spi_config_t *cfg)
  * 配置 GPIO 引脚（通过 gpio_core 子系统）→ 使能 SPI 时钟 →
  * 应用硬件配置 → 恢复中断状态（若曾启用）。
  */
-static int stm32_spi_init(spi_bus_t *bus)
+static int stm32_spi_init(mk_spi_bus_t *bus)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
@@ -320,8 +320,8 @@ static int stm32_spi_init(spi_bus_t *bus)
         int irq_inx = get_spi_irq_inx(bus->bus_id);
         if (irq_inx >= 0)
         {
-            irq_alloc(irq_inx, bus, stm32_spi_irq_handler);
-            irq_enable(irq_inx);
+            mk_irq_alloc(irq_inx, bus, stm32_spi_irq_handler);
+            mk_irq_enable(irq_inx);
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, ENABLE);
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, ENABLE);
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, ENABLE);
@@ -336,7 +336,7 @@ static int stm32_spi_init(spi_bus_t *bus)
 /**
  * @brief 硬件去初始化
  */
-static void stm32_spi_deinit(spi_bus_t *bus)
+static void stm32_spi_deinit(mk_spi_bus_t *bus)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
@@ -356,8 +356,8 @@ static void stm32_spi_deinit(spi_bus_t *bus)
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_TXE, DISABLE);
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, DISABLE);
             SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, DISABLE);
-            irq_disable(irq_inx);
-            irq_free(irq_inx);
+            mk_irq_disable(irq_inx);
+            mk_irq_free(irq_inx);
             spi_irq_allocated[bus->bus_id] = FALSE;
         }
     }
@@ -382,7 +382,7 @@ static void stm32_spi_deinit(spi_bus_t *bus)
 /**
  * @brief 应用配置到硬件
  */
-static int stm32_spi_configure(spi_bus_t *bus, const spi_config_t *cfg)
+static int stm32_spi_configure(mk_spi_bus_t *bus, const mk_spi_config_t *cfg)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
@@ -398,7 +398,7 @@ static int stm32_spi_configure(spi_bus_t *bus, const spi_config_t *cfg)
 /**
  * @brief 轮询模式传输
  */
-static int stm32_spi_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
+static int stm32_spi_transfer_poll(mk_spi_bus_t *bus, const uint8_t *tx,
                                     uint8_t *rx, size_t len)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
@@ -433,7 +433,7 @@ static int stm32_spi_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
 
-static int stm32_spi_transfer_start(spi_bus_t *bus)
+static int stm32_spi_transfer_start(mk_spi_bus_t *bus)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
 
@@ -449,7 +449,7 @@ static int stm32_spi_transfer_start(spi_bus_t *bus)
     return 0;
 }
 
-static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
+static int stm32_spi_set_mode(mk_spi_bus_t *bus, int irq_mode)
 {
     SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
     int irq_inx;
@@ -472,7 +472,7 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
             return 0;
         }
 
-        if (!irq_alloc(irq_inx, bus, stm32_spi_irq_handler))
+        if (!mk_irq_alloc(irq_inx, bus, stm32_spi_irq_handler))
         {
             return -EBUSY;
         }
@@ -480,7 +480,7 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, ENABLE);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, ENABLE);
 
-        irq_enable(irq_inx);
+        mk_irq_enable(irq_inx);
         spi_irq_allocated[bus->bus_id] = TRUE;
     }
     else
@@ -494,8 +494,8 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_RXNE, DISABLE);
         SPI_I2S_ITConfig(spi, SPI_I2S_IT_ERR, DISABLE);
 
-        irq_disable(irq_inx);
-        irq_free(irq_inx);
+        mk_irq_disable(irq_inx);
+        mk_irq_free(irq_inx);
         spi_irq_allocated[bus->bus_id] = FALSE;
     }
 
@@ -507,7 +507,7 @@ static int stm32_spi_set_mode(spi_bus_t *bus, int irq_mode)
 /**
  * @brief STM32 SPI 驱动操作接口
  */
-static const spi_bus_ops_t stm32_spi_ops = {
+static const mk_spi_bus_ops_t stm32_spi_ops = {
     .init           = stm32_spi_init,
     .deinit         = stm32_spi_deinit,
     .configure      = stm32_spi_configure,
@@ -530,7 +530,7 @@ static const spi_bus_ops_t stm32_spi_ops = {
 #define SPI0_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
 #define SPI0_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
 
-static spi_bus_t spi0_bus;
+static mk_spi_bus_t spi0_bus;
 static uint8_t spi0_rx_mq_pool[SPI0_RX_BUF_SIZE * 1];
 static uint8_t spi0_tx_done_mq_pool[SPI0_TX_DONE_SIZE * 1];
 
@@ -541,7 +541,7 @@ static uint8_t spi0_tx_done_mq_pool[SPI0_TX_DONE_SIZE * 1];
 #define SPI1_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
 #define SPI1_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
 
-static spi_bus_t spi1_bus;
+static mk_spi_bus_t spi1_bus;
 static uint8_t spi1_rx_mq_pool[SPI1_RX_BUF_SIZE * 1];
 static uint8_t spi1_tx_done_mq_pool[SPI1_TX_DONE_SIZE * 1];
 
@@ -552,7 +552,7 @@ static uint8_t spi1_tx_done_mq_pool[SPI1_TX_DONE_SIZE * 1];
 #define SPI2_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
 #define SPI2_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
 
-static spi_bus_t spi2_bus;
+static mk_spi_bus_t spi2_bus;
 static uint8_t spi2_rx_mq_pool[SPI2_RX_BUF_SIZE * 1];
 static uint8_t spi2_tx_done_mq_pool[SPI2_TX_DONE_SIZE * 1];
 
@@ -565,7 +565,7 @@ static uint8_t spi2_tx_done_mq_pool[SPI2_TX_DONE_SIZE * 1];
 /**
  * @brief 初始化单个 SPI 总线（通用）
  */
-static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
+static void spi_bus_init_one(mk_spi_bus_t *bus, int bus_id, const char *name,
                               void *hw_base, uint8_t *rx_pool, size_t rx_pool_size,
                               uint8_t *tx_done_pool, size_t tx_done_pool_size)
 {
@@ -577,9 +577,9 @@ static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
     bus->irq_mode = 0;
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-    (void)mq_init(&bus->rx_mq, rx_pool, rx_pool_size,
+    (void)mk_mq_init(&bus->rx_mq, rx_pool, rx_pool_size,
                   rx_pool_size, 1);
-    (void)mq_init(&bus->tx_done_mq, tx_done_pool, tx_done_pool_size,
+    (void)mk_mq_init(&bus->tx_done_mq, tx_done_pool, tx_done_pool_size,
                   tx_done_pool_size, 1);
 #else
     (void)rx_pool;
@@ -588,8 +588,8 @@ static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
     (void)tx_done_pool_size;
 #endif
 
-    /* 注册总线（spi_bus_register 内部完成 chardev 注册） */
-    spi_bus_register(bus);
+    /* 注册总线（mk_spi_bus_register 内部完成 chardev 注册） */
+    mk_spi_bus_register(bus);
 }
 
 /* ================================================================
@@ -600,7 +600,7 @@ static void spi_bus_init_one(spi_bus_t *bus, int bus_id, const char *name,
  * @brief STM32 SPI 驱动总初始化
  *
  * 仅注册总线实例，GPIO 引脚配置延迟到 chardev open 时完成，
- * 以避免与 GPIO 子系统的 INIT_HIGH_HAD 产生顺序依赖。
+ * 以避免与 GPIO 子系统的 MK_INIT_HIGH_HAD 产生顺序依赖。
  */
 static void spi_stm32_init(void)
 {
@@ -624,4 +624,4 @@ static void spi_stm32_init(void)
 #endif
 }
 
-INIT_HIGH_HAD(spi_stm32_init);
+MK_INIT_HIGH_HAD(spi_stm32_init);

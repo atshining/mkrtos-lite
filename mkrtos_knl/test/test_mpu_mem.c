@@ -27,22 +27,22 @@
  * ================================================================ */
 
 /** 验证单个 cover_region 的预期值 */
-static int verify_region(const mpu_cover_region_t *r,
+static int verify_region(const mk_mpu_cover_region_t *r,
                          umword_t exp_base, umword_t exp_size, uint8_t exp_srd)
 {
     if (r->base != exp_base)
     {
-        printkln("  base: expected 0x%lx, got 0x%lx", (unsigned long)exp_base, (unsigned long)r->base);
+        mk_printkln("  base: expected 0x%lx, got 0x%lx", (unsigned long)exp_base, (unsigned long)r->base);
         return -1;
     }
     if (r->size != exp_size)
     {
-        printkln("  size: expected 0x%lx, got 0x%lx", (unsigned long)exp_size, (unsigned long)r->size);
+        mk_printkln("  size: expected 0x%lx, got 0x%lx", (unsigned long)exp_size, (unsigned long)r->size);
         return -1;
     }
     if (r->srd != exp_srd)
     {
-        printkln("  srd: expected 0x%x, got 0x%x", exp_srd, r->srd);
+        mk_printkln("  srd: expected 0x%x, got 0x%x", exp_srd, r->srd);
         return -1;
     }
     return 0;
@@ -77,7 +77,7 @@ static uint32_t rng_range(uint32_t min, uint32_t max)
 /* ---- 覆盖方案验证工具 ---- */
 
 /**
- * @brief 验证 mpu_cover_t 对 [addr, addr+size) 的覆盖是否正确
+ * @brief 验证 mk_mpu_cover_t 对 [addr, addr+size) 的覆盖是否正确
  *
  * 检查:
  * 1. 每个 region 的 size 是 2 的幂次
@@ -87,7 +87,7 @@ static uint32_t rng_range(uint32_t min, uint32_t max)
  *
  * @return 0 = 验证通过, -1 = 失败
  */
-static int verify_cover_coverage(const mpu_cover_t *cover,
+static int verify_cover_coverage(const mk_mpu_cover_t *cover,
                                   umword_t addr, umword_t size)
 {
     umword_t range_end = addr + size;
@@ -96,26 +96,26 @@ static int verify_cover_coverage(const mpu_cover_t *cover,
 
     for (i = 0; i < cover->count; i++)
     {
-        const mpu_cover_region_t *r = &cover->regions[i];
+        const mk_mpu_cover_region_t *r = &cover->regions[i];
         umword_t region_start, region_eff_end;
 
         /* 1. size 必须是 2 的幂次 */
         if (!is_power_of_2(r->size))
         {
-            printkln("  region[%u]: size 0x%lx not power of 2", i, (unsigned long)r->size);
+            mk_printkln("  region[%u]: size 0x%lx not power of 2", i, (unsigned long)r->size);
             return -1;
         }
         /* 2. base 必须对齐到 size */
         if (r->base & (r->size - 1))
         {
-            printkln("  region[%u]: base 0x%lx not aligned to size 0x%lx",
+            mk_printkln("  region[%u]: base 0x%lx not aligned to size 0x%lx",
                      i, (unsigned long)r->base, (unsigned long)r->size);
             return -1;
         }
         /* 3. R < 256 时 srd 必须为 0 */
         if (r->size < 256 && r->srd != 0)
         {
-            printkln("  region[%u]: R=0x%lx < 256 but srd=0x%x != 0",
+            mk_printkln("  region[%u]: R=0x%lx < 256 but srd=0x%x != 0",
                      i, (unsigned long)r->size, r->srd);
             return -1;
         }
@@ -150,7 +150,7 @@ static int verify_cover_coverage(const mpu_cover_t *cover,
 
             if (first_enabled < 0)
             {
-                printkln("  region[%u]: srd=0x%x disables all sub-regions!", i, r->srd);
+                mk_printkln("  region[%u]: srd=0x%x disables all sub-regions!", i, r->srd);
                 return -1;
             }
 
@@ -165,13 +165,13 @@ static int verify_cover_coverage(const mpu_cover_t *cover,
          */
         if (region_eff_end <= covered_end)
         {
-            printkln("  region[%u]: effective range [0x%lx,0x%lx) does not advance coverage (covered_end=0x%lx)",
+            mk_printkln("  region[%u]: effective range [0x%lx,0x%lx) does not advance coverage (covered_end=0x%lx)",
                      i, (unsigned long)region_start, (unsigned long)region_eff_end, (unsigned long)covered_end);
             return -1;
         }
         if (region_start > covered_end)
         {
-            printkln("  region[%u]: gap in coverage: covered_end=0x%lx, region_start=0x%lx",
+            mk_printkln("  region[%u]: gap in coverage: covered_end=0x%lx, region_start=0x%lx",
                      i, (unsigned long)covered_end, (unsigned long)region_start);
             return -1;
         }
@@ -182,7 +182,7 @@ static int verify_cover_coverage(const mpu_cover_t *cover,
     /* 6. 最终覆盖范围必须包含 [addr, addr+size) */
     if (covered_end < range_end)
     {
-        printkln("  coverage incomplete: covered_end=0x%lx, range_end=0x%lx",
+        mk_printkln("  coverage incomplete: covered_end=0x%lx, range_end=0x%lx",
                  (unsigned long)covered_end, (unsigned long)range_end);
         return -1;
     }
@@ -196,7 +196,7 @@ static int verify_cover_coverage(const mpu_cover_t *cover,
  * waste = 保护的总字节数 - 请求的字节数。
  * 验证 waste >= 0 且在合理范围内（不超过最后一个 region 的 sub_sz * 7）。
  */
-static int verify_waste_consistency(const mpu_cover_t *cover,
+static int verify_waste_consistency(const mk_mpu_cover_t *cover,
                                     umword_t addr, umword_t size)
 {
     uint32_t total_protected = 0;
@@ -206,7 +206,7 @@ static int verify_waste_consistency(const mpu_cover_t *cover,
 
     for (i = 0; i < cover->count && cursor < range_end; i++)
     {
-        const mpu_cover_region_t *r = &cover->regions[i];
+        const mk_mpu_cover_region_t *r = &cover->regions[i];
         uint32_t prot;
 
         if (r->size < 256 || r->srd == 0)
@@ -231,7 +231,7 @@ static int verify_waste_consistency(const mpu_cover_t *cover,
     /* waste 应该 >= 0 */
     if (cover->waste > total_protected)
     {
-        printkln("  waste %u > total_protected %u", cover->waste, total_protected);
+        mk_printkln("  waste %u > total_protected %u", cover->waste, total_protected);
         return -1;
     }
 
@@ -239,7 +239,7 @@ static int verify_waste_consistency(const mpu_cover_t *cover,
 }
 
 /* ================================================================
- * A 类：mpu_decompose 单元测试（纯函数，不涉及堆）
+ * A 类：mk_mpu_decompose 单元测试（纯函数，不涉及堆）
  * ================================================================ */
 
 /**
@@ -247,10 +247,10 @@ static int verify_waste_consistency(const mpu_cover_t *cover,
  */
 static int test_decompose_aligned_pow2(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x20004000, 4096, 3, &cover);
+    ret = mk_mpu_decompose(0x20004000, 4096, 3, &cover);
     TEST_ASSERT(ret == 1, "aligned pow2 should use 1 region");
     TEST_ASSERT(cover.count == 1, "count should be 1");
     TEST_ASSERT(verify_region(&cover.regions[0], 0x20004000, 4096, 0) == 0,
@@ -267,12 +267,12 @@ static int test_decompose_aligned_pow2(void)
  */
 static int test_decompose_10kb_subregions(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
     umword_t addr = 0x20002000;
     umword_t size = 0x2800; /* 10KB */
 
-    ret = mpu_decompose(addr, size, 3, &cover);
+    ret = mk_mpu_decompose(addr, size, 3, &cover);
     TEST_ASSERT(ret >= 1, "10KB at 8KB-aligned should succeed");
     /* 最优点: 2 region 精确覆盖 [0x20002000,0x20004800)，waste=0 */
     TEST_ASSERT(cover.waste == 0, "waste should be 0 with multi-region optimum");
@@ -286,10 +286,10 @@ static int test_decompose_10kb_subregions(void)
  */
 static int test_decompose_small_subregion(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x20000100, 256, 3, &cover);
+    ret = mk_mpu_decompose(0x20000100, 256, 3, &cover);
     TEST_ASSERT(ret == 1, "256B at 256B-aligned should use 1 region");
     TEST_ASSERT(cover.waste == 0, "waste should be 0");
     return 0;
@@ -300,10 +300,10 @@ static int test_decompose_small_subregion(void)
  */
 static int test_decompose_unaligned_subregion(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x20000020, 64, 3, &cover);
+    ret = mk_mpu_decompose(0x20000020, 64, 3, &cover);
     TEST_ASSERT(ret == 1, "unaligned 64B should use 1 region with sub-regions");
     TEST_ASSERT(cover.regions[0].base == 0x20000000, "base should be 256-aligned");
     TEST_ASSERT(cover.regions[0].size == 256, "size should be 256");
@@ -317,11 +317,11 @@ static int test_decompose_unaligned_subregion(void)
  */
 static int test_decompose_two_regions(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* 10KB 用 1 个 region 应成功 */
-    ret = mpu_decompose(0x20001000, 0x2800, 1, &cover);
+    ret = mk_mpu_decompose(0x20001000, 0x2800, 1, &cover);
     TEST_ASSERT(ret == 1, "10KB with 1 region should work via sub-regions");
     TEST_ASSERT(cover.count == 1, "should use exactly 1 region");
 
@@ -331,7 +331,7 @@ static int test_decompose_two_regions(void)
      * 3-region 拆分 (28KB-sub + 32KB + 4KB) waste=1。
      * 算法正确选择了 waste=1 的 3-region 方案。
      */
-    ret = mpu_decompose(0x1000, 0xFFFF, 3, &cover);
+    ret = mk_mpu_decompose(0x1000, 0xFFFF, 3, &cover);
     TEST_ASSERT(ret >= 1, "64KB-1 at 4KB-aligned should succeed");
     TEST_ASSERT(cover.waste == 1, "waste should be 1 (minimum for 2^16-1 bytes)");
     TEST_ASSERT(verify_cover_coverage(&cover, 0x1000, 0xFFFF) == 0,
@@ -345,16 +345,16 @@ static int test_decompose_two_regions(void)
  */
 static int test_decompose_limit_regions(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* 10KB 用 1 个 region 应成功 */
-    ret = mpu_decompose(0x20002000, 0x2800, 1, &cover);
+    ret = mk_mpu_decompose(0x20002000, 0x2800, 1, &cover);
     TEST_ASSERT(ret == 1, "10KB should work with max_regions=1 via sub-regions");
     TEST_ASSERT(cover.count == 1, "should use exactly 1 region");
 
     /* 0 regions 应失败 */
-    ret = mpu_decompose(0x20002000, 4096, 0, &cover);
+    ret = mk_mpu_decompose(0x20002000, 4096, 0, &cover);
     TEST_ASSERT(ret == -1, "max_regions=0 should fail");
 
     return 0;
@@ -365,19 +365,19 @@ static int test_decompose_limit_regions(void)
  */
 static int test_decompose_edge_cases(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* size=0 应返回 -1 */
-    ret = mpu_decompose(0x20000000, 0, 3, &cover);
+    ret = mk_mpu_decompose(0x20000000, 0, 3, &cover);
     TEST_ASSERT(ret == -1, "size=0 should fail");
 
     /* overflow: addr + size 回绕 */
-    ret = mpu_decompose(0xFFFFFF00, 0x1000, 3, &cover);
+    ret = mk_mpu_decompose(0xFFFFFF00, 0x1000, 3, &cover);
     TEST_ASSERT(ret == -1, "overflow should fail");
 
     /* NULL 输出指针 */
-    ret = mpu_decompose(0x20000000, 4096, 3, NULL);
+    ret = mk_mpu_decompose(0x20000000, 4096, 3, NULL);
     TEST_ASSERT(ret == -1, "NULL out pointer should fail");
 
     return 0;
@@ -388,13 +388,13 @@ static int test_decompose_edge_cases(void)
  */
 static int test_subregion_bit_correctness(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /*
      * 用例 1: 地址 0x20 恰好在 32B 边界上，32B 大小被 32B region 精确覆盖。
      */
-    ret = mpu_decompose(0x20, 32, 3, &cover);
+    ret = mk_mpu_decompose(0x20, 32, 3, &cover);
     TEST_ASSERT(ret == 1, "should succeed with exact 32B region");
     TEST_ASSERT(cover.regions[0].base == 0x20, "base at exact alignment");
     TEST_ASSERT(cover.regions[0].size == 32, "32B region");
@@ -406,7 +406,7 @@ static int test_subregion_bit_correctness(void)
      * sub_sz=32, first=(0x24-0)/32=1, last=(0x34-1-0)/32=1
      * srd = ~(1<<1) & 0xFF = 0xFD, waste=16 (sub-region 32B 粒度限制)
      */
-    ret = mpu_decompose(0x24, 16, 3, &cover);
+    ret = mk_mpu_decompose(0x24, 16, 3, &cover);
     TEST_ASSERT(ret == 1, "should succeed with sub-regions");
     TEST_ASSERT(cover.regions[0].base == 0, "base should be 256-aligned");
     TEST_ASSERT(cover.regions[0].size == 256, "256B region with sub-region");
@@ -422,10 +422,10 @@ static int test_subregion_bit_correctness(void)
  */
 static int test_decompose_12kb(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x20002000, 0x3000, 3, &cover);
+    ret = mk_mpu_decompose(0x20002000, 0x3000, 3, &cover);
     TEST_ASSERT(ret == 1, "12KB should work with sub-regions");
     TEST_ASSERT(cover.regions[0].size == 0x8000,
                 "should use 32KB region");
@@ -448,12 +448,12 @@ static int test_decompose_multi_sizes(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = 0x20000000;
         int ret;
 
         /* 地址对齐到 size：应该得到 exact region */
-        ret = mpu_decompose(addr, sizes[i], 3, &cover);
+        ret = mk_mpu_decompose(addr, sizes[i], 3, &cover);
         TEST_ASSERT(ret == 1, "aligned size should use 1 region");
         TEST_ASSERT(cover.regions[0].base == addr, "base should match address");
         TEST_ASSERT(cover.regions[0].size == sizes[i], "size should match");
@@ -468,11 +468,11 @@ static int test_decompose_multi_sizes(void)
  */
 static int test_decompose_min_size(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* 4 字节在 32B 对齐地址 */
-    ret = mpu_decompose(0x20000020, 4, 3, &cover);
+    ret = mk_mpu_decompose(0x20000020, 4, 3, &cover);
     TEST_ASSERT(ret == 1, "4B at 32B-aligned should use 32B region");
     TEST_ASSERT(cover.regions[0].size == 32, "should use 32B region");
     TEST_ASSERT(cover.waste <= 31, "waste should be <= 31");
@@ -491,7 +491,7 @@ static int test_decompose_min_size(void)
  */
 static int test_decompose_subregion_boundary(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /*
@@ -517,11 +517,11 @@ static int test_decompose_subregion_boundary(void)
 
     for (i = 0; i < (int)ARRARY_LEN(cases); i++)
     {
-        ret = mpu_decompose(0x20000100, cases[i].size, 3, &cover);
+        ret = mk_mpu_decompose(0x20000100, cases[i].size, 3, &cover);
         TEST_ASSERT(ret >= 1, "pow2 size should work");
         if (cover.waste != cases[i].exp_waste)
         {
-            printkln("  size=0x%lx: expected waste=%u, got %u",
+            mk_printkln("  size=0x%lx: expected waste=%u, got %u",
                      (unsigned long)cases[i].size,
                      cases[i].exp_waste, cover.waste);
             TEST_ASSERT(0, "waste mismatch");
@@ -536,11 +536,11 @@ static int test_decompose_subregion_boundary(void)
  */
 static int test_decompose_high_address(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* 高位地址 + 小 size */
-    ret = mpu_decompose(0xC0000000, 4096, 3, &cover);
+    ret = mk_mpu_decompose(0xC0000000, 4096, 3, &cover);
     TEST_ASSERT(ret == 1, "high address should work");
 
     /* 验证 base 正确对齐 */
@@ -557,19 +557,19 @@ static int test_decompose_high_address(void)
  */
 static int test_decompose_region_limit(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
     /* 任意 size 用 max_regions=0 应失败 */
-    ret = mpu_decompose(0x20000000, 4096, 0, &cover);
+    ret = mk_mpu_decompose(0x20000000, 4096, 0, &cover);
     TEST_ASSERT(ret == -1, "max_regions=0 should always fail");
 
     /* 合理 size + max_regions=1 应成功 */
-    ret = mpu_decompose(0x20000000, 4096, 1, &cover);
+    ret = mk_mpu_decompose(0x20000000, 4096, 1, &cover);
     TEST_ASSERT(ret == 1, "4KB aligned should work with 1 region");
 
     /* max_regions=3 应成功（最通用情况） */
-    ret = mpu_decompose(0x20000020, 64, 3, &cover);
+    ret = mk_mpu_decompose(0x20000020, 64, 3, &cover);
     TEST_ASSERT(ret == 1, "unaligned 64B with 3 regions should work");
 
     return 0;
@@ -593,7 +593,7 @@ static int test_random_coverage(void)
 
     for (i = 0; i < RANDOM_ITERATIONS; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr, size;
         int ret;
 
@@ -602,10 +602,10 @@ static int test_random_coverage(void)
         /* 生成 size (4 ~ 128KB) */
         size = rng_range(4, 131072);
 
-        ret = mpu_decompose(addr, size, 3, &cover);
+        ret = mk_mpu_decompose(addr, size, 3, &cover);
         if (ret <= 0)
         {
-            printkln("  R1 iter %d: decompose failed addr=0x%lx size=0x%lx",
+            mk_printkln("  R1 iter %d: decompose failed addr=0x%lx size=0x%lx",
                      i, (unsigned long)addr, (unsigned long)size);
             failures++;
             continue;
@@ -614,7 +614,7 @@ static int test_random_coverage(void)
         /* 验证覆盖正确性 */
         if (verify_cover_coverage(&cover, addr, size) != 0)
         {
-            printkln("  R1 iter %d: coverage verification failed addr=0x%lx size=0x%lx",
+            mk_printkln("  R1 iter %d: coverage verification failed addr=0x%lx size=0x%lx",
                      i, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
@@ -622,7 +622,7 @@ static int test_random_coverage(void)
         /* 验证 waste 一致性 */
         if (verify_waste_consistency(&cover, addr, size) != 0)
         {
-            printkln("  R1 iter %d: waste consistency failed addr=0x%lx size=0x%lx",
+            mk_printkln("  R1 iter %d: waste consistency failed addr=0x%lx size=0x%lx",
                      i, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
@@ -644,24 +644,24 @@ static int test_random_fixed_4kb(void)
 
     for (i = 0; i < RANDOM_ITERATIONS; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr;
         int ret;
 
         /* 随机 4B 对齐地址 */
         addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
 
-        ret = mpu_decompose(addr, 4096, 3, &cover);
+        ret = mk_mpu_decompose(addr, 4096, 3, &cover);
         if (ret <= 0)
         {
-            printkln("  R2 iter %d: 4KB decompose failed addr=0x%lx", i, (unsigned long)addr);
+            mk_printkln("  R2 iter %d: 4KB decompose failed addr=0x%lx", i, (unsigned long)addr);
             failures++;
             continue;
         }
 
         if (verify_cover_coverage(&cover, addr, 4096) != 0)
         {
-            printkln("  R2 iter %d: coverage fail addr=0x%lx", i, (unsigned long)addr);
+            mk_printkln("  R2 iter %d: coverage fail addr=0x%lx", i, (unsigned long)addr);
             failures++;
         }
 
@@ -670,7 +670,7 @@ static int test_random_fixed_4kb(void)
         {
             if (cover.waste != 0)
             {
-                printkln("  R2 iter %d: aligned 4KB should have waste=0, got %u",
+                mk_printkln("  R2 iter %d: aligned 4KB should have waste=0, got %u",
                          i, cover.waste);
                 failures++;
             }
@@ -693,7 +693,7 @@ static int test_random_boundary(void)
 
     for (i = 0; i < RANDOM_ITERATIONS; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t base, addr, size;
         int ret;
 
@@ -707,10 +707,10 @@ static int test_random_boundary(void)
         /* 防止溢出 */
         if (addr + size < addr) continue;
 
-        ret = mpu_decompose(addr, size, 3, &cover);
+        ret = mk_mpu_decompose(addr, size, 3, &cover);
         if (ret <= 0)
         {
-            printkln("  R3 iter %d: decompose failed base=0x%lx addr=0x%lx size=0x%lx",
+            mk_printkln("  R3 iter %d: decompose failed base=0x%lx addr=0x%lx size=0x%lx",
                      i, (unsigned long)base, (unsigned long)addr, (unsigned long)size);
             failures++;
             continue;
@@ -718,7 +718,7 @@ static int test_random_boundary(void)
 
         if (verify_cover_coverage(&cover, addr, size) != 0)
         {
-            printkln("  R3 iter %d: coverage fail", i);
+            mk_printkln("  R3 iter %d: coverage fail", i);
             failures++;
         }
     }
@@ -740,7 +740,7 @@ static int test_random_srd_valid(void)
 
     for (i = 0; i < RANDOM_ITERATIONS; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr, size;
         int ret;
         uint8_t j;
@@ -748,7 +748,7 @@ static int test_random_srd_valid(void)
         addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         size = rng_range(4, 65536);
 
-        ret = mpu_decompose(addr, size, 3, &cover);
+        ret = mk_mpu_decompose(addr, size, 3, &cover);
         if (ret <= 0)
         {
             failures++;
@@ -757,14 +757,14 @@ static int test_random_srd_valid(void)
 
         for (j = 0; j < cover.count; j++)
         {
-            const mpu_cover_region_t *r = &cover.regions[j];
+            const mk_mpu_cover_region_t *r = &cover.regions[j];
 
             /* R < 256: srd 必须为 0 */
             if (r->size < 256)
             {
                 if (r->srd != 0)
                 {
-                    printkln("  R4 iter %d: R<256 but srd=0x%x", i, r->srd);
+                    mk_printkln("  R4 iter %d: R<256 but srd=0x%x", i, r->srd);
                     failures++;
                 }
                 continue;
@@ -779,7 +779,7 @@ static int test_random_srd_valid(void)
             /* srd 不能禁用所有子区域 */
             if (r->srd == 0xFF)
             {
-                printkln("  R4 iter %d: srd=0xFF disables all sub-regions", i);
+                mk_printkln("  R4 iter %d: srd=0xFF disables all sub-regions", i);
                 failures++;
             }
         }
@@ -802,14 +802,14 @@ static int test_random_waste_reasonable(void)
 
     for (i = 0; i < RANDOM_ITERATIONS; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr, size;
         int ret;
 
         addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         size = rng_range(4, 65536);
 
-        ret = mpu_decompose(addr, size, 3, &cover);
+        ret = mk_mpu_decompose(addr, size, 3, &cover);
         if (ret <= 0)
         {
             failures++;
@@ -825,7 +825,7 @@ static int test_random_waste_reasonable(void)
          */
         if (cover.count > 0)
         {
-            const mpu_cover_region_t *last = &cover.regions[cover.count - 1];
+            const mk_mpu_cover_region_t *last = &cover.regions[cover.count - 1];
             uint32_t max_waste;
 
             if (last->size < 256)
@@ -839,7 +839,7 @@ static int test_random_waste_reasonable(void)
 
             if (cover.waste > max_waste && cover.waste > size * 2)
             {
-                printkln("  R5 iter %d: waste %u exceeds reasonable max %u (size=%u)",
+                mk_printkln("  R5 iter %d: waste %u exceeds reasonable max %u (size=%u)",
                          i, cover.waste, max_waste, (uint32_t)size);
                 failures++;
             }
@@ -864,10 +864,10 @@ static int test_verify_srd_coverage(void)
      * 256B region, base=0, srd=0xFC (sub 0+1 启用，其余禁用)
      * 保护范围: [0, 64)
      */
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x00, 64, 3, &cover);
+    ret = mk_mpu_decompose(0x00, 64, 3, &cover);
     TEST_ASSERT(ret == 1, "64B at 0 should work");
     TEST_ASSERT(cover.regions[0].base == 0, "base=0");
     /* 如果 srd=0，说明找到了精确的 64B region */
@@ -892,10 +892,10 @@ static int test_verify_srd_coverage(void)
  */
 static int test_verify_no_gaps(void)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
 
-    ret = mpu_decompose(0x24, 32, 3, &cover);
+    ret = mk_mpu_decompose(0x24, 32, 3, &cover);
     TEST_ASSERT(ret == 1, "32B unaligned should work");
     TEST_ASSERT(verify_cover_coverage(&cover, 0x24, 32) == 0,
                 "coverage should have no gaps");
@@ -914,18 +914,18 @@ static int test_verify_no_gaps(void)
  */
 static int test_slot_alloc_sequential(void)
 {
-    task_mem_t mem;
+    mk_task_mem_t mem;
     int i;
 
-    task_mem_init(&mem);
+    mk_task_mem_init(&mem);
 
     for (i = 0; i < CONFIG_REGION_NUM; i++)
     {
-        int slot = mpu_alloc_region_slot(&mem);
+        int slot = mk_mpu_alloc_region_slot(&mem);
         TEST_ASSERT(slot == i, "should get sequential slots");
     }
 
-    TEST_ASSERT(mpu_alloc_region_slot(&mem) == -1,
+    TEST_ASSERT(mk_mpu_alloc_region_slot(&mem) == -1,
                 "allocation beyond CONFIG_REGION_NUM should fail");
 
     return 0;
@@ -936,20 +936,20 @@ static int test_slot_alloc_sequential(void)
  */
 static int test_slot_free_reuse(void)
 {
-    task_mem_t mem;
+    mk_task_mem_t mem;
     int i, slot;
 
-    task_mem_init(&mem);
+    mk_task_mem_init(&mem);
 
     for (i = 0; i < CONFIG_REGION_NUM; i++)
     {
-        mpu_alloc_region_slot(&mem);
+        mk_mpu_alloc_region_slot(&mem);
     }
 
-    /* 手动释放 slot 3（仅位图，不调 mpu_free_region_slot 避免碰硬件） */
+    /* 手动释放 slot 3（仅位图，不调 mk_mpu_free_region_slot 避免碰硬件） */
     MK_CLR_BIT(mem.pt_regions_bit_map[0], 3);
 
-    slot = mpu_alloc_region_slot(&mem);
+    slot = mk_mpu_alloc_region_slot(&mem);
     TEST_ASSERT(slot == 3, "should get freed slot back");
 
     return 0;
@@ -960,17 +960,17 @@ static int test_slot_free_reuse(void)
  */
 static int test_slot_count(void)
 {
-    task_mem_t mem;
+    mk_task_mem_t mem;
 
-    task_mem_init(&mem);
+    mk_task_mem_init(&mem);
 
-    TEST_ASSERT(mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
+    TEST_ASSERT(mk_mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
                 "initial free count should match CONFIG_REGION_NUM");
 
-    mpu_alloc_region_slot(&mem);
-    mpu_alloc_region_slot(&mem);
+    mk_mpu_alloc_region_slot(&mem);
+    mk_mpu_alloc_region_slot(&mem);
 
-    TEST_ASSERT(mpu_count_free_slots(&mem) == CONFIG_REGION_NUM - 2,
+    TEST_ASSERT(mk_mpu_count_free_slots(&mem) == CONFIG_REGION_NUM - 2,
                 "free count should decrease by 2");
 
     return 0;
@@ -981,24 +981,24 @@ static int test_slot_count(void)
  */
 static int test_slot_random_alloc_free(void)
 {
-    task_mem_t mem;
+    mk_task_mem_t mem;
     int i;
     int failures = 0;
 
-    task_mem_init(&mem);
+    mk_task_mem_init(&mem);
     rng_seed(0x51075E57);
 
     for (i = 0; i < 200; i++)
     {
         if (rng_next() & 1)
         {
-            int slot = mpu_alloc_region_slot(&mem);
+            int slot = mk_mpu_alloc_region_slot(&mem);
             if (slot >= CONFIG_REGION_NUM)
             {
-                int free = mpu_count_free_slots(&mem);
+                int free = mk_mpu_count_free_slots(&mem);
                 if (free != 0)
                 {
-                    printkln("  B4 iter %d: alloc failed but free_slots=%d", i, free);
+                    mk_printkln("  B4 iter %d: alloc failed but free_slots=%d", i, free);
                     failures++;
                 }
             }
@@ -1013,7 +1013,7 @@ static int test_slot_random_alloc_free(void)
 
     /* 清零位图 */
     memset(mem.pt_regions_bit_map, 0, sizeof(mem.pt_regions_bit_map));
-    TEST_ASSERT(mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
+    TEST_ASSERT(mk_mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
                 "after free-all, count should be CONFIG_REGION_NUM");
 
     TEST_ASSERT(failures == 0, "random slot test should have 0 failures");
@@ -1025,18 +1025,18 @@ static int test_slot_random_alloc_free(void)
  */
 static int test_slot_invalid_params(void)
 {
-    task_mem_t mem;
+    mk_task_mem_t mem;
     int i;
 
-    task_mem_init(&mem);
+    mk_task_mem_init(&mem);
 
     /* 无效 slot: 手动清位图（限合法范围防移位溢出） */
 
-    TEST_ASSERT(mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
+    TEST_ASSERT(mk_mpu_count_free_slots(&mem) == CONFIG_REGION_NUM,
                 "invalid free should not affect state");
 
     for (i = 0; i < CONFIG_REGION_NUM; i++)
-        mpu_alloc_region_slot(&mem);
+        mk_mpu_alloc_region_slot(&mem);
 
     return 0;
 }
@@ -1057,14 +1057,14 @@ static int test_decompose_just_above_pow2(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         /* 地址对齐到比 size 大的 2 的幂次 */
         umword_t addr = 0x20000000;
-        int ret = mpu_decompose(addr, sizes[i], 3, &cover);
+        int ret = mk_mpu_decompose(addr, sizes[i], 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D1: size %lu failed", (unsigned long)sizes[i]);
+            mk_printkln("  D1: size %lu failed", (unsigned long)sizes[i]);
             failures++;
             continue;
         }
@@ -1085,13 +1085,13 @@ static int test_decompose_just_below_pow2(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = 0x20000000;
-        int ret = mpu_decompose(addr, sizes[i], 3, &cover);
+        int ret = mk_mpu_decompose(addr, sizes[i], 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D2: size %lu failed", (unsigned long)sizes[i]);
+            mk_printkln("  D2: size %lu failed", (unsigned long)sizes[i]);
             failures++;
             continue;
         }
@@ -1112,19 +1112,19 @@ static int test_decompose_addr_zero(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        mpu_cover_t cover;
-        int ret = mpu_decompose(0, sizes[i], 3, &cover);
+        mk_mpu_cover_t cover;
+        int ret = mk_mpu_decompose(0, sizes[i], 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D3: addr=0 size=%lu failed", (unsigned long)sizes[i]);
+            mk_printkln("  D3: addr=0 size=%lu failed", (unsigned long)sizes[i]);
             failures++;
             continue;
         }
         /* 地址 0 也是 0 对齐到任何值，所以 base 应为 0 */
         if (cover.regions[0].base != 0)
         {
-            printkln("  D3: addr=0 expected base=0 got 0x%lx",
+            mk_printkln("  D3: addr=0 expected base=0 got 0x%lx",
                      (unsigned long)cover.regions[0].base);
             failures++;
         }
@@ -1144,14 +1144,14 @@ static int test_decompose_fibonacci(void)
 
     for (i = 0; i < 20; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t size = a;
         umword_t addr = 0x20000000 + (i * 256);
-        int ret = mpu_decompose(addr, size, 3, &cover);
+        int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D4: fib size=%lu failed", (unsigned long)size);
+            mk_printkln("  D4: fib size=%lu failed", (unsigned long)size);
             failures++;
         }
         else if (verify_cover_coverage(&cover, addr, size) != 0)
@@ -1178,19 +1178,19 @@ static int test_decompose_waste_zero_aligned(void)
 
     for (i = 0; i < (int)ARRARY_LEN(aligns); i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = aligns[i] * 16; /* 对齐到自身 */
-        int ret = mpu_decompose(addr, aligns[i], 3, &cover);
+        int ret = mk_mpu_decompose(addr, aligns[i], 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D5: align=%lu failed", (unsigned long)aligns[i]);
+            mk_printkln("  D5: align=%lu failed", (unsigned long)aligns[i]);
             failures++;
             continue;
         }
         if (cover.waste != 0)
         {
-            printkln("  D5: align=%lu addr=0x%lx waste=%u (expected 0)",
+            mk_printkln("  D5: align=%lu addr=0x%lx waste=%u (expected 0)",
                      (unsigned long)aligns[i], (unsigned long)addr, cover.waste);
             failures++;
         }
@@ -1210,20 +1210,20 @@ static int test_decompose_large_sizes(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = 0x20000000;
-        int ret = mpu_decompose(addr, sizes[i], 3, &cover);
+        int ret = mk_mpu_decompose(addr, sizes[i], 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D6: size=%lu failed", (unsigned long)sizes[i]);
+            mk_printkln("  D6: size=%lu failed", (unsigned long)sizes[i]);
             failures++;
             continue;
         }
         if (verify_cover_coverage(&cover, addr, sizes[i]) != 0) failures++;
         if (!is_power_of_2(cover.regions[0].size))
         {
-            printkln("  D6: size=%lu region size not pow2", (unsigned long)sizes[i]);
+            mk_printkln("  D6: size=%lu region size not pow2", (unsigned long)sizes[i]);
             failures++;
         }
     }
@@ -1250,12 +1250,12 @@ static int test_decompose_unaligned_nonpow2(void)
 
     for (i = 0; i < (int)ARRARY_LEN(cases); i++)
     {
-        mpu_cover_t cover;
-        int ret = mpu_decompose(cases[i].addr, cases[i].size, 3, &cover);
+        mk_mpu_cover_t cover;
+        int ret = mk_mpu_decompose(cases[i].addr, cases[i].size, 3, &cover);
 
         if (ret <= 0)
         {
-            printkln("  D7: addr=0x%lx size=%lu failed",
+            mk_printkln("  D7: addr=0x%lx size=%lu failed",
                      (unsigned long)cases[i].addr, (unsigned long)cases[i].size);
             failures++;
             continue;
@@ -1286,15 +1286,15 @@ static int test_decompose_idempotent(void)
     {
         umword_t addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(4, 65536);
-        mpu_cover_t cover1, cover2;
+        mk_mpu_cover_t cover1, cover2;
         int ret1, ret2;
 
-        ret1 = mpu_decompose(addr, size, 3, &cover1);
-        ret2 = mpu_decompose(addr, size, 3, &cover2);
+        ret1 = mk_mpu_decompose(addr, size, 3, &cover1);
+        ret2 = mk_mpu_decompose(addr, size, 3, &cover2);
 
         if (ret1 != ret2)
         {
-            printkln("  S1: ret mismatch %d vs %d", ret1, ret2);
+            mk_printkln("  S1: ret mismatch %d vs %d", ret1, ret2);
             failures++;
             continue;
         }
@@ -1303,7 +1303,7 @@ static int test_decompose_idempotent(void)
             if (cover1.count != cover2.count ||
                 cover1.waste != cover2.waste)
             {
-                printkln("  S1: result mismatch count=%u/%u waste=%u/%u",
+                mk_printkln("  S1: result mismatch count=%u/%u waste=%u/%u",
                          cover1.count, cover2.count, cover1.waste, cover2.waste);
                 failures++;
             }
@@ -1315,7 +1315,7 @@ static int test_decompose_idempotent(void)
                     cover1.regions[j].size != cover2.regions[j].size ||
                     cover1.regions[j].srd  != cover2.regions[j].srd)
                 {
-                    printkln("  S1: region[%u] mismatch", j);
+                    mk_printkln("  S1: region[%u] mismatch", j);
                     failures++;
                     break;
                 }
@@ -1342,17 +1342,17 @@ static int test_decompose_monotonic(void)
     {
         umword_t addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(4, 65536);
-        mpu_cover_t c1, c2, c3;
+        mk_mpu_cover_t c1, c2, c3;
         int r1, r2, r3;
 
-        r1 = mpu_decompose(addr, size, 1, &c1);
-        r2 = mpu_decompose(addr, size, 2, &c2);
-        r3 = mpu_decompose(addr, size, 3, &c3);
+        r1 = mk_mpu_decompose(addr, size, 1, &c1);
+        r2 = mk_mpu_decompose(addr, size, 2, &c2);
+        r3 = mk_mpu_decompose(addr, size, 3, &c3);
 
         /* 当 max_regions=1 成功时，count 应为 1 */
         if (r1 > 0 && c1.count != 1)
         {
-            printkln("  S2: max=1 but count=%u", c1.count);
+            mk_printkln("  S2: max=1 but count=%u", c1.count);
             failures++;
         }
 
@@ -1362,13 +1362,13 @@ static int test_decompose_monotonic(void)
          */
         if (r1 > 0 && r2 > 0 && c2.waste > c1.waste)
         {
-            printkln("  S2: max=2 waste=%u > max=1 waste=%u (addr=0x%lx size=%lu)",
+            mk_printkln("  S2: max=2 waste=%u > max=1 waste=%u (addr=0x%lx size=%lu)",
                      c2.waste, c1.waste, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
         if (r2 > 0 && r3 > 0 && c3.waste > c2.waste)
         {
-            printkln("  S2: max=3 waste=%u > max=2 waste=%u (addr=0x%lx size=%lu)",
+            mk_printkln("  S2: max=3 waste=%u > max=2 waste=%u (addr=0x%lx size=%lu)",
                      c3.waste, c2.waste, (unsigned long)addr, (unsigned long)size);
             failures++;
         }
@@ -1388,10 +1388,10 @@ static int test_decompose_stress_200(void)
 
     for (i = 0; i < 200; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(4, 131072);
-        int ret = mpu_decompose(addr, size, 3, &cover);
+        int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
         if (ret <= 0)
         {
@@ -1420,10 +1420,10 @@ static int test_random_seed2(void)
 
     for (i = 0; i < 100; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(4, 65536);
-        int ret = mpu_decompose(addr, size, 3, &cover);
+        int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
         if (ret <= 0) { failures++; continue; }
         if (verify_cover_coverage(&cover, addr, size) != 0) failures++;
@@ -1443,17 +1443,17 @@ static int test_random_small_sizes(void)
 
     for (i = 0; i < 100; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = (rng_next() & 0x00FFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(4, 256);
-        int ret = mpu_decompose(addr, size, 3, &cover);
+        int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
         if (ret <= 0) { failures++; continue; }
         if (verify_cover_coverage(&cover, addr, size) != 0) failures++;
         /* 小 size 通常 1 region 足够 */
         if (cover.count > 2)
         {
-            printkln("  X2: small size=%lu used %u regions (unusual)",
+            mk_printkln("  X2: small size=%lu used %u regions (unusual)",
                      (unsigned long)size, cover.count);
             failures++;
         }
@@ -1473,10 +1473,10 @@ static int test_random_large_sizes(void)
 
     for (i = 0; i < 50; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = (rng_next() & 0x00FFFFFF) & ~((umword_t)3);
         umword_t size = rng_range(65536, 1048576);
-        int ret = mpu_decompose(addr, size, 3, &cover);
+        int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
         if (ret <= 0) { failures++; continue; }
         if (verify_cover_coverage(&cover, addr, size) != 0) failures++;
@@ -1500,10 +1500,10 @@ static int test_random_multi_seed(void)
         rng_seed(seeds[s]);
         for (i = 0; i < 50; i++)
         {
-            mpu_cover_t cover;
+            mk_mpu_cover_t cover;
             umword_t addr = (rng_next() & 0x0FFFFFFF) & ~((umword_t)3);
             umword_t size = rng_range(4, 65536);
-            int ret = mpu_decompose(addr, size, 3, &cover);
+            int ret = mk_mpu_decompose(addr, size, 3, &cover);
 
             if (ret <= 0) { failures++; continue; }
             if (verify_cover_coverage(&cover, addr, size) != 0) failures++;
@@ -1522,7 +1522,7 @@ static int test_random_multi_seed(void)
  * 安全措施:
  * - 每个 F 测试前后保存/恢复全部 8 个 MPU region 的硬件状态
  * - 测试结束后强制清除所有 region
- * - 堆操作通过 kmem_alloc_align/kmem_free_align 保证一致性
+ * - 堆操作通过 mk_kmem_alloc_align/mk_kmem_free_align 保证一致性
  */
 /* ================================================================
  * F 类：集成测试（堆分配 + MPU 配置）
@@ -1538,13 +1538,13 @@ typedef struct {
     uint32_t   rbar[8];
     uint32_t   rasr[8];
     uint32_t   ctrl;
-    task_mem_t mem_snap;
+    mk_task_mem_t mem_snap;
 } sandbox_t;
 
 static void sandbox_save(sandbox_t *sb)
 {
     int i;
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
 
     sb->ctrl = MPU->CTRL;
     for (i = 0; i < 8; i++)
@@ -1568,7 +1568,7 @@ static void sandbox_save(sandbox_t *sb)
 static void sandbox_restore(const sandbox_t *sb)
 {
     int i;
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
 
     ARM_MPU_Disable();
     for (i = 0; i < 8; i++)
@@ -1587,8 +1587,8 @@ static void sandbox_restore(const sandbox_t *sb)
  */
 static int test_integration_alloc_free(void)
 {
-    struct task *tk = task_get_current();
-    region_info_t regions[3];
+    struct mk_task *tk = mk_task_get_current();
+    mk_region_info_t regions[3];
     uint8_t count;
     void *ptr;
     sandbox_t sb;
@@ -1597,12 +1597,12 @@ static int test_integration_alloc_free(void)
 
     sandbox_save(&sb);
 
-    ptr = mpu_mem_alloc(tk, 256, REGION_RWX, regions, &count, 2);
+    ptr = mk_mpu_mem_alloc(tk, 256, REGION_RWX, regions, &count, 2);
     TEST_ASSERT(ptr != NULL, "alloc 256B should succeed");
     TEST_ASSERT(count >= 1, "should use at least 1 region");
     TEST_ASSERT(count <= 2, "should use at most 2 regions");
 
-    mpu_mem_free(tk, ptr, regions, count);
+    mk_mpu_mem_free(tk, ptr, regions, count);
 
     sandbox_restore(&sb);
     return 0;
@@ -1617,10 +1617,10 @@ static int test_integration_alloc_free(void)
  */
 static int test_integration_multi_sizes(void)
 {
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
     static const size_t sizes[] = { 64, 128, 256, 512, 1024, 2048, 4096, 8192 };
     void *ptrs[8];
-    region_info_t regions[8][3];
+    mk_region_info_t regions[8][3];
     uint8_t counts[8];
     int i;
     sandbox_t sb;
@@ -1631,14 +1631,14 @@ static int test_integration_multi_sizes(void)
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
-        ptrs[i] = mpu_mem_alloc(tk, sizes[i], REGION_RWX, regions[i], &counts[i], 1);
+        ptrs[i] = mk_mpu_mem_alloc(tk, sizes[i], REGION_RWX, regions[i], &counts[i], 1);
         TEST_ASSERT(ptrs[i] != NULL, "alloc should succeed");
         TEST_ASSERT(counts[i] == 1, "should use exactly 1 region");
     }
 
     for (i = (int)ARRARY_LEN(sizes) - 1; i >= 0; i--)
     {
-        mpu_mem_free(tk, ptrs[i], regions[i], counts[i]);
+        mk_mpu_mem_free(tk, ptrs[i], regions[i], counts[i]);
     }
 
     sandbox_restore(&sb);
@@ -1652,9 +1652,9 @@ static int test_integration_multi_sizes(void)
  */
 static int test_integration_exhaust_regions(void)
 {
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
     void *ptrs[8];
-    region_info_t regions_arr[8][3];
+    mk_region_info_t regions_arr[8][3];
     uint8_t counts[8];
     int i, allocated = 0;
     sandbox_t sb;
@@ -1666,7 +1666,7 @@ static int test_integration_exhaust_regions(void)
     /* 每次只用 1 个 region，确保能分配 8 次 */
     for (i = 0; i < CONFIG_REGION_NUM; i++)
     {
-        ptrs[i] = mpu_mem_alloc(tk, 256, REGION_RWX,
+        ptrs[i] = mk_mpu_mem_alloc(tk, 256, REGION_RWX,
                                  regions_arr[i], &counts[i], 1);
         if (!ptrs[i]) break;
         allocated++;
@@ -1675,22 +1675,22 @@ static int test_integration_exhaust_regions(void)
 
     /* 再分配应失败 */
     {
-        region_info_t r[3]; uint8_t c;
-        void *p = mpu_mem_alloc(tk, 256, REGION_RWX, r, &c, 1);
+        mk_region_info_t r[3]; uint8_t c;
+        void *p = mk_mpu_mem_alloc(tk, 256, REGION_RWX, r, &c, 1);
         TEST_ASSERT(p == NULL, "alloc after exhaust should fail");
     }
 
     for (i = 0; i < allocated; i++)
     {
-        mpu_mem_free(tk, ptrs[i], regions_arr[i], counts[i]);
+        mk_mpu_mem_free(tk, ptrs[i], regions_arr[i], counts[i]);
     }
 
     /* 确认全部释放后可以再次分配 */
     {
-        region_info_t r[3]; uint8_t c;
-        void *p = mpu_mem_alloc(tk, 256, REGION_RWX, r, &c, 1);
+        mk_region_info_t r[3]; uint8_t c;
+        void *p = mk_mpu_mem_alloc(tk, 256, REGION_RWX, r, &c, 1);
         TEST_ASSERT(p != NULL, "alloc after free-all should succeed");
-        mpu_mem_free(tk, p, r, c);
+        mk_mpu_mem_free(tk, p, r, c);
     }
 
     sandbox_restore(&sb);
@@ -1702,7 +1702,7 @@ static int test_integration_exhaust_regions(void)
  */
 static int test_integration_alloc_free_loop(void)
 {
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
     int i;
     sandbox_t sb;
 
@@ -1714,14 +1714,14 @@ static int test_integration_alloc_free_loop(void)
 
     for (i = 0; i < 20; i++)
     {
-        region_info_t regions[3];
+        mk_region_info_t regions[3];
         uint8_t count;
         size_t size = (size_t)rng_range(32, 4096);
-        void *ptr = mpu_mem_alloc(tk, size, REGION_RWX, regions, &count, 2);
+        void *ptr = mk_mpu_mem_alloc(tk, size, REGION_RWX, regions, &count, 2);
 
         if (ptr)
         {
-            mpu_mem_free(tk, ptr, regions, count);
+            mk_mpu_mem_free(tk, ptr, regions, count);
         }
     }
 
@@ -1828,23 +1828,23 @@ static int test_waste_evaluation(void)
 
     case_count = (int)ARRARY_LEN(eval_cases);
 
-    printkln("\n=== MPU Memory Waste Evaluation ===");
-    printkln("  %-22s %8s %8s %5s %8s %6s",
+    mk_printkln("\n=== MPU Memory Waste Evaluation ===");
+    mk_printkln("  %-22s %8s %8s %5s %8s %6s",
              "description", "addr_off", "size", "regs", "waste", "waste%");
-    printkln("  --------------------------------------------------------");
+    mk_printkln("  --------------------------------------------------------");
 
     for (i = 0; i < case_count; i++)
     {
-        mpu_cover_t cover;
+        mk_mpu_cover_t cover;
         umword_t addr = 0x20000000 + eval_cases[i].addr_lo;
         umword_t size = eval_cases[i].size;
         int ret;
         uint32_t waste_pct;
 
-        ret = mpu_decompose(addr, size, 3, &cover);
+        ret = mk_mpu_decompose(addr, size, 3, &cover);
         if (ret <= 0)
         {
-            printkln("  %-22s %8lx %8lu  FAIL",
+            mk_printkln("  %-22s %8lx %8lu  FAIL",
                      eval_cases[i].desc,
                      (unsigned long)eval_cases[i].addr_lo,
                      (unsigned long)size);
@@ -1853,7 +1853,7 @@ static int test_waste_evaluation(void)
 
         waste_pct = (size > 0) ? (cover.waste * 100UL / (uint32_t)size) : 0;
 
-        printkln("  %-22s +0x%-6lx %8lu %5u %8u %5u%%",
+        mk_printkln("  %-22s +0x%-6lx %8lu %5u %8u %5u%%",
                  eval_cases[i].desc,
                  (unsigned long)eval_cases[i].addr_lo,
                  (unsigned long)size,
@@ -1878,7 +1878,7 @@ static int test_waste_evaluation(void)
         /* 额外验证：覆盖正确性 */
         if (verify_cover_coverage(&cover, addr, size) != 0)
         {
-            printkln("  [ERROR] coverage verification failed for %s",
+            mk_printkln("  [ERROR] coverage verification failed for %s",
                      eval_cases[i].desc);
         }
     }
@@ -1888,15 +1888,15 @@ static int test_waste_evaluation(void)
         uint32_t avg_waste_pct = (total_size > 0)
             ? (total_waste * 100UL / total_size) : 0;
 
-        printkln("  --------------------------------------------------------");
-        printkln("  Summary:");
-        printkln("    Total cases:       %d", case_count);
-        printkln("    Perfect (waste=0): %d", perfect_zero);
-        printkln("    Total requested:   %lu bytes", (unsigned long)total_size);
-        printkln("    Total waste:       %lu bytes", (unsigned long)total_waste);
-        printkln("    Average waste%%:    %lu%%", (unsigned long)avg_waste_pct);
-        printkln("    Max waste%%:        %lu%%", (unsigned long)max_waste_pct);
-        printkln("    Over-100%% cases:   %d", over_100_pct);
+        mk_printkln("  --------------------------------------------------------");
+        mk_printkln("  Summary:");
+        mk_printkln("    Total cases:       %d", case_count);
+        mk_printkln("    Perfect (waste=0): %d", perfect_zero);
+        mk_printkln("    Total requested:   %lu bytes", (unsigned long)total_size);
+        mk_printkln("    Total waste:       %lu bytes", (unsigned long)total_waste);
+        mk_printkln("    Average waste%%:    %lu%%", (unsigned long)avg_waste_pct);
+        mk_printkln("    Max waste%%:        %lu%%", (unsigned long)max_waste_pct);
+        mk_printkln("    Over-100%% cases:   %d", over_100_pct);
 
         /*
          * 验收标准:
@@ -1908,7 +1908,7 @@ static int test_waste_evaluation(void)
 
         if (over_100_pct > 0)
         {
-            printkln("  [WARN] %d cases have >100%% waste (sub-region granularity)", over_100_pct);
+            mk_printkln("  [WARN] %d cases have >100%% waste (sub-region granularity)", over_100_pct);
             /* 小 size 非对齐场景可能 waste > 100%，暂不 fail */
         }
     }
@@ -1950,10 +1950,10 @@ static int test_waste_deterministic_scan(void)
         max_waste_by_size[i] = 0;
     }
 
-    printkln("\n=== Waste Deterministic Scan (128KB window) ===");
-    printkln("  %-8s %-8s %6s %6s %6s %6s %6s",
+    mk_printkln("\n=== Waste Deterministic Scan (128KB window) ===");
+    mk_printkln("  %-8s %-8s %6s %6s %6s %6s %6s",
              "size", "offset", "regs", "waste", "waste%", "min%", "max%");
-    printkln("  --------------------------------------------------");
+    mk_printkln("  --------------------------------------------------");
 
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
@@ -1962,7 +1962,7 @@ static int test_waste_deterministic_scan(void)
 
         for (j = 0; j < (int)ARRARY_LEN(offsets); j++)
         {
-            mpu_cover_t cover;
+            mk_mpu_cover_t cover;
             umword_t addr = 0x20000000 + offsets[j];
             int ret;
             uint32_t waste_pct;
@@ -1970,7 +1970,7 @@ static int test_waste_deterministic_scan(void)
             /* 确保不越界 (128KB 窗口) */
             if (addr + sizes[i] > 0x20000000 + 0x20000) break;
 
-            ret = mpu_decompose(addr, sizes[i], 3, &cover);
+            ret = mk_mpu_decompose(addr, sizes[i], 3, &cover);
             if (ret <= 0) continue;
 
             waste_pct = (cover.waste * 100UL) / (uint32_t)sizes[i];
@@ -1990,7 +1990,7 @@ static int test_waste_deterministic_scan(void)
             /* 每个 size 只打印首个和末个偏移 */
             if (j == 0 || j == (int)ARRARY_LEN(offsets) - 1)
             {
-                printkln("  %-8lu +%-7lu %5u %6lu %5lu%%",
+                mk_printkln("  %-8lu +%-7lu %5u %6lu %5lu%%",
                          (unsigned long)sizes[i],
                          (unsigned long)offsets[j],
                          cover.count,
@@ -2004,16 +2004,16 @@ static int test_waste_deterministic_scan(void)
     }
 
     /* ---- 汇总 ---- */
-    printkln("  --------------------------------------------------");
-    printkln("  Per-size waste summary:");
-    printkln("  %-8s %8s %8s %8s %8s", "size", "avg", "min", "max", "waste%");
+    mk_printkln("  --------------------------------------------------");
+    mk_printkln("  Per-size waste summary:");
+    mk_printkln("  %-8s %8s %8s %8s %8s", "size", "avg", "min", "max", "waste%");
     for (i = 0; i < (int)ARRARY_LEN(sizes); i++)
     {
         int n = (int)ARRARY_LEN(offsets);
         uint32_t avg = waste_by_size[i] / (uint32_t)n;
         uint32_t avg_pct = (avg * 100UL) / (uint32_t)sizes[i];
 
-        printkln("  %-8lu %8lu %8lu %8lu %7lu%%",
+        mk_printkln("  %-8lu %8lu %8lu %8lu %7lu%%",
                  (unsigned long)sizes[i],
                  (unsigned long)avg,
                  (unsigned long)min_waste_by_size[i],
@@ -2021,15 +2021,15 @@ static int test_waste_deterministic_scan(void)
                  (unsigned long)avg_pct);
     }
 
-    printkln("  --------------------------------------------------");
-    printkln("  Total cases:      %d", total_cases);
-    printkln("  Zero-waste cases: %d (%.0f%%)",
+    mk_printkln("  --------------------------------------------------");
+    mk_printkln("  Total cases:      %d", total_cases);
+    mk_printkln("  Zero-waste cases: %d (%.0f%%)",
              zero_waste_cases,
              total_cases > 0 ? (zero_waste_cases * 100U / (uint32_t)total_cases) : 0);
-    printkln("  Single-region:    %d", single_region_cases);
+    mk_printkln("  Single-region:    %d", single_region_cases);
     {
         uint32_t avg_pct = total_size > 0 ? (total_waste * 100UL / total_size) : 0;
-        printkln("  Total waste:      %lu bytes (avg %lu%%)",
+        mk_printkln("  Total waste:      %lu bytes (avg %lu%%)",
                  (unsigned long)total_waste, (unsigned long)avg_pct);
     }
 

@@ -14,7 +14,7 @@
 #include <timer.h>
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_VFS_LITTLEFS)
 #include <vfs.h>
-int littlefs_destroy_mount(const char *path);
+int mk_littlefs_destroy_mount(const char *path);
 #endif
 #if IS_ENABLED(CONFIG_DRV_RAMBLK)
 void ramblk_reset(void);
@@ -164,48 +164,48 @@ static void run_suite(const test_suite_t *suite, int *out_passed, int *out_faile
     int passed = 0;
     int failed = 0;
 
-    printkln("=== Test Suite: %s ===", suite->name);
+    mk_printkln("=== Test Suite: %s ===", suite->name);
 
     for (int i = 0; i < suite->count; i++)
     {
         test_case_t *tc = &suite->tests[i];
-        printk("  %s ... \n", tc->name);
+        mk_printk("  %s ... \n", tc->name);
 
         /*
-         * 定时器测试套件隔离：每个测试用例可能使用栈上分配的 timer_t，
+         * 定时器测试套件隔离：每个测试用例可能使用栈上分配的 mk_timer_t，
          * 若 TEST_ASSERT 失败提前返回或测试自身未正确清理，定时器的
-         * slist_head_t node 将残留在全局 timer_list 中成为悬垂指针。
-         * 后续 schedule_timeout / timer_insert_sorted 遍历链表时，
+         * mk_slist_head_t node 将残留在全局 timer_list 中成为悬垂指针。
+         * 后续 mk_schedule_timeout / timer_insert_sorted 遍历链表时，
          * 跟随已释放栈内存中的指针可能触发非 8 字节对齐的 LDRD 指令
          * → UsageFault。
          *
          * 在每次测试前强制清空整个定时器链表，确保各用例互不干扰。
-         * schedule_timeout(10) 已在上次循环末尾完成并唤醒当前线程，
+         * mk_schedule_timeout(10) 已在上次循环末尾完成并唤醒当前线程，
          * 此处重置不会影响正常调度。
          */
         if (suite == &timer_test_suite || suite == &posix_timer_test_suite)
         {
-            timer_subsys_reset();
-            time_reset_ns();
+            mk_timer_subsys_reset();
+            mk_time_reset_ns();
         }
 
         int ret = tc->func();
         if (ret == 0)
         {
-            printkln("PASS");
+            mk_printkln("PASS");
             passed++;
         }
         else
         {
-            printkln("FAIL");
+            mk_printkln("FAIL");
             failed++;
         }
-        // printkln("++++");
-        schedule_timeout(10);
-        // printkln("----");
+        // mk_printkln("++++");
+        mk_schedule_timeout(10);
+        // mk_printkln("----");
     }
 
-    printkln("  Result: %d passed, %d failed\n", passed, failed);
+    mk_printkln("  Result: %d passed, %d failed\n", passed, failed);
 
     if (out_passed) *out_passed += passed;
     if (out_failed) *out_failed += failed;
@@ -220,24 +220,24 @@ void run_all_tests(void)
     int total_passed = 0;
     int total_failed = 0;
 
-    printkln("========================================");
-    printkln("  MKRTOS Kernel Test Runner");
-    printkln("========================================");
-    printkln("");
+    mk_printkln("========================================");
+    mk_printkln("  MKRTOS Kernel Test Runner");
+    mk_printkln("========================================");
+    mk_printkln("");
 
     for (int i = 0; i < suite_count; i++)
     {
         run_suite(test_suites[i], &total_passed, &total_failed);
 
         /*
-         * timer 测试套件使用 time_advance_to 大幅推进 g_time_ns，
+         * timer 测试套件使用 mk_time_advance_to 大幅推进 g_time_ns，
          * 并可能残留周期性定时器。在此之后重置定时器子系统和时间基准，
          * 确保后续测试的计时精度。
          */
         if (test_suites[i] == &timer_test_suite)
         {
-            timer_subsys_reset();
-            time_reset_ns();
+            mk_timer_subsys_reset();
+            mk_time_reset_ns();
 #if IS_ENABLED(CONFIG_DRV_GT911) && !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
             extern void gt911_poll_timer_restart(void);
             gt911_poll_timer_restart();
@@ -254,18 +254,18 @@ void run_all_tests(void)
 #if IS_ENABLED(CONFIG_VFS) && IS_ENABLED(CONFIG_VFS_LITTLEFS) && IS_ENABLED(CONFIG_DRV_RAMBLK)
         if (test_suites[i] == &littlefs_test_suite)
         {
-            littlefs_destroy_mount("/data");
+            mk_littlefs_destroy_mount("/data");
             ramblk_reset();
-            vfs_mkdir("/data");
-            vfs_mount_ext("/data", "littlefs", "ram0", 0);
+            mk_vfs_mkdir("/data");
+            mk_vfs_mount_ext("/data", "littlefs", "ram0", 0);
         }
 #endif
     }
 
-    printkln("========================================");
-    printkln("  All tests done.");
-    printkln("  Total: %d passed, %d failed, %d suites",
+    mk_printkln("========================================");
+    mk_printkln("  All tests done.");
+    mk_printkln("  Total: %d passed, %d failed, %d suites",
              total_passed, total_failed, suite_count);
-    printkln("========================================");
+    mk_printkln("========================================");
 }
 

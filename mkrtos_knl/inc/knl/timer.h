@@ -12,14 +12,14 @@
  * - 周期定时器 (periodic)
  * - 在 SysTick ISR 上下文中执行回调（关中断环境）
  *
- * timer_t 设计为嵌入用户结构体中使用，类似 sched_t 嵌入 thread_t。
+ * mk_timer_t 设计为嵌入用户结构体中使用，类似 mk_sched_t 嵌入 mk_thread_t。
  *
  * @warning 回调限制
  * - 回调在 SysTick ISR 上下文中执行（关中断），必须简短。
  * - 周期定时器的回调耗时不应超过其周期，否则后续触发会推迟。
- * - 回调中调用 timer_start(self, 0) 会导致同一 ISR 调用中立即
+ * - 回调中调用 mk_timer_start(self, 0) 会导致同一 ISR 调用中立即
  *   再次触发，需确保有终止条件，否则形成无限循环。
- * - 回调中调用 timer_stop(self) 或 timer_start(self, non-zero)
+ * - 回调中调用 mk_timer_stop(self) 或 mk_timer_start(self, non-zero)
  *   是安全的，且被正确处理。
  */
 
@@ -32,32 +32,32 @@
  * 类型定义
  * ================================================================ */
 
-struct timer;
+struct mk_timer;
 /**
  * @brief 定时器回调函数类型
  * @param timer 触发的定时器
- * @param arg   回调参数（timer_init 时设置）
+ * @param arg   回调参数（mk_timer_init 时设置）
  * @return TRUE  需要上下文切换（如回调中唤醒了更高优先级线程）
  * @return FALSE 不需要上下文切换
  */
-typedef bool_t (*timer_callback_t)(struct timer *timer, void *arg);
+typedef bool_t (*mk_timer_callback_t)(struct mk_timer *timer, void *arg);
 
 /** 定时器状态 */
-enum timer_state {
-    TIMER_STOPPED = 0,  /**< 未激活 */
-    TIMER_RUNNING = 1,  /**< 运行中，在定时器链表中 */
-    TIMER_FIRED   = 2,  /**< 回调正在执行（防重入保护） */
+enum mk_timer_state {
+    MK_TIMER_STOPPED = 0,  /**< 未激活 */
+    MK_TIMER_RUNNING = 1,  /**< 运行中，在定时器链表中 */
+    MK_TIMER_FIRED   = 2,  /**< 回调正在执行（防重入保护） */
 };
 
 /** 软件定时器结构体（嵌入用户结构体使用） */
-typedef struct __attribute__((aligned(8))) timer {
-    slist_head_t      node;       /**< 定时器链表节点（按 expiry_ns 升序） */
+typedef struct __attribute__((aligned(8))) mk_timer {
+    mk_slist_head_t      node;       /**< 定时器链表节点（按 expiry_ns 升序） */
     uint64_t          expiry_ns;  /**< 绝对到期时间（ns） */
     uint64_t          period_ns;  /**< 周期（0 = 单次，>0 = 周期） */
-    timer_callback_t  callback;   /**< 回调函数 */
+    mk_timer_callback_t  callback;   /**< 回调函数 */
     void             *arg;        /**< 回调参数 */
-    enum timer_state  state;      /**< 当前状态 */
-} timer_t;
+    enum mk_timer_state  state;      /**< 当前状态 */
+} mk_timer_t;
 
 /* ================================================================
  * 定时器 API
@@ -69,7 +69,7 @@ typedef struct __attribute__((aligned(8))) timer {
  * @param callback 回调函数（在 SysTick ISR 上下文中调用）
  * @param arg      回调参数
  */
-void timer_init(timer_t *timer, timer_callback_t callback, void *arg);
+void mk_timer_init(mk_timer_t *timer, mk_timer_callback_t callback, void *arg);
 
 /**
  * @brief 启动单次定时器
@@ -78,14 +78,14 @@ void timer_init(timer_t *timer, timer_callback_t callback, void *arg);
  *
  * 若定时器已在运行，先停止再重新启动。
  */
-void timer_start(timer_t *timer, uint64_t timeout_ns);
+void mk_timer_start(mk_timer_t *timer, uint64_t timeout_ns);
 
 /**
  * @brief 启动周期定时器
  * @param timer     已初始化的定时器
  * @param period_ns 周期（纳秒），首次到期为 period_ns 后
  */
-void timer_start_periodic(timer_t *timer, uint64_t period_ns);
+void mk_timer_start_periodic(mk_timer_t *timer, uint64_t period_ns);
 
 /**
  * @brief 停止定时器
@@ -93,28 +93,28 @@ void timer_start_periodic(timer_t *timer, uint64_t period_ns);
  *
  * 安全在回调上下文中调用。对已停止的定时器调用为 no-op。
  */
-void timer_stop(timer_t *timer);
+void mk_timer_stop(mk_timer_t *timer);
 
 /**
  * @brief 反初始化定时器，确保安全销毁
  *
  * 从全局链表中移除定时器（若正在运行），将状态重置为 STOPPED。
- * 在释放包含 timer_t 的结构体之前必须调用此函数，
- * 否则遗留节点将导致后续 timer_process_expired() 触发 use-after-free。
+ * 在释放包含 mk_timer_t 的结构体之前必须调用此函数，
+ * 否则遗留节点将导致后续 mk_timer_process_expired() 触发 use-after-free。
  *
  * 对已停止的定时器调用为安全 no-op（内部仅检查并跳过）。
  */
-static inline void timer_deinit(timer_t *timer)
+static inline void mk_timer_deinit(mk_timer_t *timer)
 {
-    timer_stop(timer);
+    mk_timer_stop(timer);
 }
 
 /**
  * @brief 查询定时器是否激活
  */
-static inline bool_t timer_is_active(timer_t *timer)
+static inline bool_t mk_timer_is_active(mk_timer_t *timer)
 {
-    return timer->state == TIMER_RUNNING;
+    return timer->state == MK_TIMER_RUNNING;
 }
 
 /* ================================================================
@@ -132,18 +132,18 @@ static inline bool_t timer_is_active(timer_t *timer)
  * 做 catch-up 检查，杜绝回调耗时 ≥ 周期时的同 ISR 重复触发。
  * 单次定时器标记为停止。
  */
-bool_t timer_process_expired(uint64_t now_ns);
+bool_t mk_timer_process_expired(uint64_t now_ns);
 
 /**
  * @brief 获取下一个定时器的到期时间
  * @return 最早的到期时间（ns），无定时器则返回 0
  */
-uint64_t timer_next_expiry_ns(void);
+uint64_t mk_timer_next_expiry_ns(void);
 
 /**
  * @brief 初始化定时器子系统
  */
-void timer_subsys_init(void);
+void mk_timer_subsys_init(void);
 
 /**
  * @brief 重置定时器子系统 — 强制停止所有定时器
@@ -151,4 +151,4 @@ void timer_subsys_init(void);
  * 在测试套件之间调用，清理可能残留的定时器节点。
  * 仅在确认无线程挂起在定时器上时调用。
  */
-void timer_subsys_reset(void);
+void mk_timer_subsys_reset(void);

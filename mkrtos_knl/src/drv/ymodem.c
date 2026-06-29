@@ -6,9 +6,9 @@
  * 采用非死循环的状态机轮转设计。
  *
  * 适配修改:
- *   - 底层 I/O: console_putc_raw / console_write_raw
- *   - 文件操作: VFS (vfs_open / vfs_read / vfs_write / vfs_close)
- *   - 内存分配: kmem_alloc / kmem_free
+ *   - 底层 I/O: mk_console_putc_raw / mk_console_write_raw
+ *   - 文件操作: VFS (mk_vfs_open / mk_vfs_read / mk_vfs_write / mk_vfs_close)
+ *   - 内存分配: mk_kmem_alloc / mk_kmem_free
  *   - 类型: MKRTOS 标准类型
  *
  * @copyright Copyright (c) 2024
@@ -35,8 +35,8 @@
  * 全局状态变量
  * ================================================================ */
 
-static ymodem_rx_state_t ym_rx_status = YMODEM_RX_IDLE;
-static ymodem_tx_state_t ym_tx_status = YMODEM_TX_IDLE;
+static mk_ymodem_rx_state_t ym_rx_status = YMODEM_RX_IDLE;
+static mk_ymodem_tx_state_t ym_tx_status = YMODEM_TX_IDLE;
 static size_t ym_pac_size;
 static size_t ym_seek;
 static size_t ym_tx_fil_sz;
@@ -197,7 +197,7 @@ static void __putchar(char ch)
     }
     else
     {
-        console_putc_raw((int)(unsigned char)ch);
+        mk_console_putc_raw((int)(unsigned char)ch);
     }
 
     /* 同时写入捕获缓冲区 */
@@ -217,7 +217,7 @@ static void __putbuf(char *buf, size_t len)
     }
     else
     {
-        console_write_raw((const uint8_t *)buf, len);
+        mk_console_write_raw((const uint8_t *)buf, len);
     }
 
     /* 同时写入捕获缓冲区 */
@@ -229,12 +229,12 @@ static void __putbuf(char *buf, size_t len)
 #else
 static void __putchar(char ch)
 {
-    console_putc_raw((int)(unsigned char)ch);
+    mk_console_putc_raw((int)(unsigned char)ch);
 }
 
 static void __putbuf(char *buf, size_t len)
 {
-    console_write_raw((const uint8_t *)buf, len);
+    mk_console_write_raw((const uint8_t *)buf, len);
 }
 #endif /* CONFIG_KNL_TEST */
 
@@ -336,7 +336,7 @@ static int ymodem_rx_prepare(char *buf, size_t sz)
  * 每收到一个完整协议包时调用一次。
  * rx_sz == 0 表示超时，发送 'C' 重试。
  */
-void ymodem_rx_put(char *buf, size_t rx_sz)
+void mk_ymodem_rx_put(char *buf, size_t rx_sz)
 {
     if (0 == rx_sz)
     {
@@ -527,7 +527,7 @@ static uint8_t ymodem_tx_make_pac_header(char *pbuf, char *fil_nm, size_t fil_sz
  * 每收到一个完整协议包时调用一次。
  * rx_sz == 0 表示超时，发送 'C' 重试。
  */
-void ymodem_tx_put(char *buf, size_t rx_sz)
+void mk_ymodem_tx_put(char *buf, size_t rx_sz)
 {
     if (0 == rx_sz)
     {
@@ -548,7 +548,7 @@ void ymodem_tx_put(char *buf, size_t rx_sz)
         {
             if (NULL == ym_tx_pbuf)
             {
-                ym_tx_pbuf = (char *)kmem_alloc(PACKET_OVERHEAD + YMODEM_DATA_MAX_SIZE);
+                ym_tx_pbuf = (char *)mk_kmem_alloc(PACKET_OVERHEAD + YMODEM_DATA_MAX_SIZE);
                 if (NULL == ym_tx_pbuf)
                 {
                     break; /* 内存不足 */
@@ -707,7 +707,7 @@ tx_err:
 
         if (ym_tx_pbuf)
         {
-            kmem_free(ym_tx_pbuf);
+            mk_kmem_free(ym_tx_pbuf);
             ym_tx_pbuf = NULL;
         }
         return;
@@ -721,7 +721,7 @@ tx_err:
  * 回调设置
  * ================================================================ */
 
-void ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
+void mk_ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
                               ymodem_rx_pac_get_fn pac,
                               ymodem_rx_finish_fn finish)
 {
@@ -730,7 +730,7 @@ void ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
     rx_finish_cb = finish;
 }
 
-void ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
+void mk_ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
                               ymodem_tx_pac_get_fn pac,
                               ymodem_tx_finish_fn finish)
 {
@@ -739,7 +739,7 @@ void ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
     tx_finish_cb = finish;
 }
 
-int ymodem_tx_set_file(const char *fil_nm)
+int mk_ymodem_tx_set_file(const char *fil_nm)
 {
     if (!fil_nm)
     {
@@ -749,12 +749,12 @@ int ymodem_tx_set_file(const char *fil_nm)
     /* 释放之前的文件名 */
     if (ym_tx_fil_nm)
     {
-        kmem_free(ym_tx_fil_nm);
+        mk_kmem_free(ym_tx_fil_nm);
         ym_tx_fil_nm = NULL;
     }
 
     size_t len = strlen(fil_nm);
-    ym_tx_fil_nm = (char *)kmem_alloc(len + 1);
+    ym_tx_fil_nm = (char *)mk_kmem_alloc(len + 1);
     if (!ym_tx_fil_nm)
     {
         return YMODEM_ERR;
@@ -766,7 +766,7 @@ int ymodem_tx_set_file(const char *fil_nm)
     return YMODEM_OK;
 }
 
-void ymodem_set_rx_path(const char *path)
+void mk_ymodem_set_rx_path(const char *path)
 {
     if (path)
     {
@@ -782,17 +782,17 @@ void ymodem_set_rx_path(const char *path)
  * 状态查询
  * ================================================================ */
 
-ymodem_rx_state_t ymodem_rx_get_state(void)
+mk_ymodem_rx_state_t mk_ymodem_rx_get_state(void)
 {
     return ym_rx_status;
 }
 
-ymodem_tx_state_t ymodem_tx_get_state(void)
+mk_ymodem_tx_state_t mk_ymodem_tx_get_state(void)
 {
     return ym_tx_status;
 }
 
-void ymodem_reset(void)
+void mk_ymodem_reset(void)
 {
     ym_rx_status = YMODEM_RX_IDLE;
     ym_tx_status = YMODEM_TX_IDLE;
@@ -802,19 +802,19 @@ void ymodem_reset(void)
     /* 关闭可能遗留的文件 */
     if (ym_rx_fd >= 0)
     {
-        vfs_close(ym_rx_fd);
+        mk_vfs_close(ym_rx_fd);
         ym_rx_fd = -1;
     }
 
     if (ym_tx_fd >= 0)
     {
-        vfs_close(ym_tx_fd);
+        mk_vfs_close(ym_tx_fd);
         ym_tx_fd = -1;
     }
 
     if (ym_tx_fil_nm)
     {
-        kmem_free(ym_tx_fil_nm);
+        mk_kmem_free(ym_tx_fil_nm);
         ym_tx_fil_nm = NULL;
     }
 }
@@ -841,7 +841,7 @@ static int ymodem_vfs_rx_header(const char *fil_nm, size_t fil_sz)
         xsnprintf(path, sizeof(path), "%s/%s", ym_rx_path, fil_nm);
     }
 
-    ym_rx_fd = vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    ym_rx_fd = mk_vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
     if (ym_rx_fd < 0)
     {
         return YMODEM_ERR;
@@ -867,10 +867,10 @@ static int ymodem_vfs_rx_pac_get(const char *buf, size_t offset, size_t size)
     /* 如果 offset 不是当前文件位置，先 seek */
     if (offset != (size_t)(-1))
     {
-        vfs_lseek(ym_rx_fd, (off_t)offset, 0); /* SEEK_SET */
+        mk_vfs_lseek(ym_rx_fd, (off_t)offset, 0); /* SEEK_SET */
     }
 
-    written = vfs_write(ym_rx_fd, (const uint8_t *)buf, size);
+    written = mk_vfs_write(ym_rx_fd, (const uint8_t *)buf, size);
     if (written < 0 || (size_t)written != size)
     {
         /* 最后一次写入可能不满 128/1024，允许短写 */
@@ -889,7 +889,7 @@ static int ymodem_vfs_rx_finish(int status)
 
     if (ym_rx_fd >= 0)
     {
-        vfs_close(ym_rx_fd);
+        mk_vfs_close(ym_rx_fd);
         ym_rx_fd = -1;
     }
 
@@ -906,22 +906,22 @@ static int ymodem_vfs_tx_header(char **fil_nm, size_t *fil_sz)
         return YMODEM_ERR;
     }
 
-    ym_tx_fd = vfs_open(ym_tx_fil_nm, O_RDONLY);
+    ym_tx_fd = mk_vfs_open(ym_tx_fil_nm, O_RDONLY);
     if (ym_tx_fd < 0)
     {
         return YMODEM_ERR;
     }
 
     /* 获取文件大小 */
-    off_t end = vfs_lseek(ym_tx_fd, 0, 2); /* SEEK_END */
+    off_t end = mk_vfs_lseek(ym_tx_fd, 0, 2); /* SEEK_END */
     if (end < 0)
     {
-        vfs_close(ym_tx_fd);
+        mk_vfs_close(ym_tx_fd);
         ym_tx_fd = -1;
         return YMODEM_ERR;
     }
 
-    vfs_lseek(ym_tx_fd, 0, 0); /* 回到开头 */
+    mk_vfs_lseek(ym_tx_fd, 0, 0); /* 回到开头 */
 
     *fil_nm = ym_tx_fil_nm;
     *fil_sz = (size_t)end;
@@ -943,7 +943,7 @@ static int ymodem_vfs_tx_pac_get(char *buf, size_t offset, size_t size)
 
     (void)offset;
     /* 使用 VFS 的顺序读，不显式 seek */
-    n = vfs_read(ym_tx_fd, (uint8_t *)buf, size);
+    n = mk_vfs_read(ym_tx_fd, (uint8_t *)buf, size);
     if (n < 0)
     {
         return YMODEM_ERR;
@@ -967,7 +967,7 @@ static int ymodem_vfs_tx_finish(int status)
 
     if (ym_tx_fd >= 0)
     {
-        vfs_close(ym_tx_fd);
+        mk_vfs_close(ym_tx_fd);
         ym_tx_fd = -1;
     }
 
@@ -986,7 +986,7 @@ static int ymodem_vfs_tx_finish(int status)
  *   - STX: 共 1029 字节
  *   - 控制字符 (EOT/ACK/NAK/CAN/CNC): 单个字节
  *
- * 内部使用非阻塞读取 + schedule_timeout_ns 实现超时轮询。
+ * 内部使用非阻塞读取 + mk_schedule_timeout_ns 实现超时轮询。
  *
  * @param uart       字符设备
  * @param buf        输出缓冲区
@@ -994,7 +994,7 @@ static int ymodem_vfs_tx_finish(int status)
  * @param timeout_ms 首字节超时 (ms)，0=永久等待（阻塞）
  * @return int >0: 包大小, 0: 超时, <0: 错误
  */
-int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
+int mk_ymodem_read_packet(mk_chardev_t *uart, char *buf, size_t size, int timeout_ms)
 {
     int ret;
     size_t expected;
@@ -1014,7 +1014,7 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
     {
         while (1)
         {
-            ret = chardev_read(uart, (uint8_t *)buf, 1, O_NONBLOCK);
+            ret = mk_chardev_read(uart, (uint8_t *)buf, 1, O_NONBLOCK);
             if (ret > 0)
             {
                 break; /* 收到数据 */
@@ -1025,14 +1025,14 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
                 return 0; /* 超时 */
             }
 
-            schedule_timeout_ns(poll_interval_ns);
+            mk_schedule_timeout_ns(poll_interval_ns);
             elapsed_ns += poll_interval_ns;
         }
     }
     else
     {
         /* 永久等待（阻塞模式） */
-        ret = chardev_read(uart, (uint8_t *)buf, 1, 0);
+        ret = mk_chardev_read(uart, (uint8_t *)buf, 1, 0);
         if (ret <= 0)
         {
             return 0;
@@ -1085,7 +1085,7 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
          */
         while (remain > 0)
         {
-            ret = chardev_read(uart, (uint8_t *)(buf + total), remain, O_NONBLOCK);
+            ret = mk_chardev_read(uart, (uint8_t *)(buf + total), remain, O_NONBLOCK);
             if (ret > 0)
             {
                 total += (size_t)ret;
@@ -1100,7 +1100,7 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
                 return (int)total;
             }
 
-            schedule_timeout_ns(poll_interval_ns);
+            mk_schedule_timeout_ns(poll_interval_ns);
             elapsed_ns += poll_interval_ns;
         }
     }
@@ -1109,7 +1109,7 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
         /* timeout_ms == 0: 永久等待（阻塞模式） */
         while (remain > 0)
         {
-            ret = chardev_read(uart, (uint8_t *)(buf + total), remain, 0);
+            ret = mk_chardev_read(uart, (uint8_t *)(buf + total), remain, 0);
             if (ret <= 0)
             {
                 return (int)total;
@@ -1130,14 +1130,14 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms)
 /**
  * @brief 执行 Ymodem 接收流程
  */
-int ymodem_run_rx(chardev_t *uart)
+int mk_ymodem_run_rx(mk_chardev_t *uart)
 {
     int err_count = 0;
     int len;
     int running = 0;
 
     /* 注册默认 VFS 回调 */
-    ymodem_set_rx_callbacks(ymodem_vfs_rx_header,
+    mk_ymodem_set_rx_callbacks(ymodem_vfs_rx_header,
                              ymodem_vfs_rx_pac_get,
                              ymodem_vfs_rx_finish);
 
@@ -1147,7 +1147,7 @@ int ymodem_run_rx(chardev_t *uart)
 
     while (1)
     {
-        len = ymodem_read_packet(uart, ym_packet_buf, sizeof(ym_packet_buf), YMODEM_TIMEOUT_MS);
+        len = mk_ymodem_read_packet(uart, ym_packet_buf, sizeof(ym_packet_buf), YMODEM_TIMEOUT_MS);
 
         if (len == 0)
         {
@@ -1157,7 +1157,7 @@ int ymodem_run_rx(chardev_t *uart)
             if (err_count > YMODEM_MAX_ERRORS && running)
             {
                 /* 传输中多次超时，取消 */
-                ymodem_rx_put((char *)"\x18\x18", 2);
+                mk_ymodem_rx_put((char *)"\x18\x18", 2);
                 return YMODEM_ERR;
             }
 
@@ -1169,7 +1169,7 @@ int ymodem_run_rx(chardev_t *uart)
             else
             {
                 /* 传输中超时，通知状态机 */
-                ymodem_rx_put(NULL, 0);
+                mk_ymodem_rx_put(NULL, 0);
             }
             continue;
         }
@@ -1181,7 +1181,7 @@ int ymodem_run_rx(chardev_t *uart)
 
         err_count = 0;
         running = 1;
-        ymodem_rx_put(ym_packet_buf, (size_t)len);
+        mk_ymodem_rx_put(ym_packet_buf, (size_t)len);
 
         /* 状态机回到 IDLE 表示传输结束 */
         if (ym_rx_status == YMODEM_RX_IDLE)
@@ -1196,14 +1196,14 @@ int ymodem_run_rx(chardev_t *uart)
 /**
  * @brief 执行 Ymodem 发送流程
  */
-int ymodem_run_tx(chardev_t *uart)
+int mk_ymodem_run_tx(mk_chardev_t *uart)
 {
     int err_count = 0;
     int len;
     int started = 0;
 
     /* 注册默认 VFS 回调 */
-    ymodem_set_tx_callbacks(ymodem_vfs_tx_header,
+    mk_ymodem_set_tx_callbacks(ymodem_vfs_tx_header,
                              ymodem_vfs_tx_pac_get,
                              ymodem_vfs_tx_finish);
 
@@ -1214,7 +1214,7 @@ int ymodem_run_tx(chardev_t *uart)
     /* 等待接收方发送 'C' 并完成传输 */
     while (1)
     {
-        len = ymodem_read_packet(uart, ym_packet_buf, sizeof(ym_packet_buf), YMODEM_TIMEOUT_MS);
+        len = mk_ymodem_read_packet(uart, ym_packet_buf, sizeof(ym_packet_buf), YMODEM_TIMEOUT_MS);
 
         if (len == 0)
         {
@@ -1222,7 +1222,7 @@ int ymodem_run_tx(chardev_t *uart)
 
             if (err_count > YMODEM_MAX_ERRORS && started)
             {
-                ymodem_tx_put((char *)"\x18\x18", 2);
+                mk_ymodem_tx_put((char *)"\x18\x18", 2);
                 return YMODEM_ERR;
             }
             continue;
@@ -1240,7 +1240,7 @@ int ymodem_run_tx(chardev_t *uart)
             started = 1;
         }
 
-        ymodem_tx_put(ym_packet_buf, (size_t)len);
+        mk_ymodem_tx_put(ym_packet_buf, (size_t)len);
 
         /* 状态机回到 IDLE 表示传输结束 */
         if (ym_tx_status == YMODEM_TX_IDLE)
@@ -1252,7 +1252,7 @@ int ymodem_run_tx(chardev_t *uart)
     /* 清理发送缓冲区 */
     if (ym_tx_pbuf)
     {
-        kmem_free(ym_tx_pbuf);
+        mk_kmem_free(ym_tx_pbuf);
         ym_tx_pbuf = NULL;
     }
 
@@ -1285,7 +1285,7 @@ void ymodem_test_get_capture(char *buf, size_t *len)
     }
 }
 
-void ymodem_test_clear_capture(void)
+void mk_ymodem_test_clear_capture(void)
 {
     ymodem_test_cap_len = 0;
     memset(ymodem_test_cap_buf, 0, sizeof(ymodem_test_cap_buf));

@@ -73,10 +73,10 @@ static inline umword_t arch_get_user_sp(void)
 {
     return read_sysreg(psp);
 }
-void arch_disable_irq(int inx);
-void arch_enable_irq(int inx);
-void arch_set_enable_irq_prio(int inx, int sub_prio, int pre_prio);
-static inline int arch_get_current_cpu_id(void)
+void mk_arch_disable_irq(int inx);
+void mk_arch_enable_irq(int inx);
+void mk_arch_set_enable_irq_prio(int inx, int sub_prio, int pre_prio);
+static inline int mk_arch_get_current_cpu_id(void)
 {
     return 0;
 }
@@ -92,26 +92,26 @@ static inline __attribute__((optimize(0))) void preemption(void)
 static inline void dumpstack(void)
 {
 }
-void sys_startup(void);
-void sys_reset(void);
-void arch_set_boot_info(void *bi);
-boot_info_t *arch_get_boot_info(void);
+void mk_sys_startup(void);
+void mk_sys_reset(void);
+void mk_arch_set_boot_info(void *bi);
+mk_boot_info_t *mk_arch_get_boot_info(void);
 // systick.c
-umword_t sys_tick_cnt_get(void);
+umword_t mk_sys_tick_cnt_get(void);
 
-uint32_t arch_get_sys_clk(void);
+uint32_t mk_arch_get_sys_clk(void);
 
 /* High-resolution time base (ns precision) */
-uint64_t time_now_ns(void);
-void time_init_ns(void);
-void time_advance_to(uint64_t target_ns);
-void time_reset_ns(void);
-bool_t systick_is_armed(void);
-umword_t systick_isr_count(void);
+uint64_t mk_time_now_ns(void);
+void mk_time_init_ns(void);
+void mk_time_advance_to(uint64_t target_ns);
+void mk_time_reset_ns(void);
+bool_t mk_systick_is_armed(void);
+umword_t mk_systick_isr_count(void);
 
 /* Full tickless (dynamic tick) — 当新定时器/超时加入时重新编程 SysTick */
-void systick_reprogram(void);
-void arch_init(void);
+void mk_systick_reprogram(void);
+void mk_arch_init(void);
 
 /* Unified panic entry — dumps CmBacktrace diagnostics and halts */
 void mkrtos_panic(uint32_t fault_lr);

@@ -61,12 +61,12 @@
 #define SYSCALL_SHM_GETPTR           50  /** arg0=handle */
 #define SYSCALL_SHM_GETSIZE          51  /** arg0=handle */
 #define SYSCALL_KLOG_WRITE          52  /** arg0=level, arg1=tag, arg2=msg */
-#define SYSCALL_CONDVAR_CREATE      53  /** condvar_create(void) -> handle */
+#define SYSCALL_CONDVAR_CREATE      53  /** mk_condvar_create(void) -> handle */
 #define SYSCALL_CONDVAR_WAIT        54  /** arg0=cv_handle, arg1=mtx_handle, arg2=timeout_lo, arg3=timeout_hi */
 #define SYSCALL_CONDVAR_SIGNAL      55  /** arg0=cv_handle */
 #define SYSCALL_CONDVAR_BROADCAST   56  /** arg0=cv_handle */
 #define SYSCALL_CONDVAR_DESTROY     57  /** arg0=cv_handle */
-#define SYSCALL_RWLOCK_CREATE      58  /** rwlock_create(void) -> handle */
+#define SYSCALL_RWLOCK_CREATE      58  /** mk_rwlock_create(void) -> handle */
 #define SYSCALL_RWLOCK_READ_LOCK   59  /** arg0=handle, arg1/arg2=timeout_ns lo/hi */
 #define SYSCALL_RWLOCK_READ_UNLOCK 60  /** arg0=handle */
 #define SYSCALL_RWLOCK_WRITE_LOCK  61  /** arg0=handle, arg1/arg2=timeout_ns lo/hi */

@@ -29,7 +29,7 @@
  *   3. 清零 boot_count (正常启动)
  *   4. 检查是否有未完成的升级操作
  */
-int upgrade_init(void);
+int mk_upgrade_init(void);
 
 /* ================================================================
  * 镜像校验
@@ -40,7 +40,7 @@ int upgrade_init(void);
  * @param hdr  镜像头部指针
  * @return 0=有效, -1=无效
  */
-int upgrade_verify_header(const mk_image_header_t *hdr);
+int mk_upgrade_verify_header(const mk_image_header_t *hdr);
 
 /**
  * @brief 校验镜像 payload CRC (逐块读取文件)
@@ -48,7 +48,7 @@ int upgrade_verify_header(const mk_image_header_t *hdr);
  * @param hdr   已校验的头部
  * @return 0=有效, -1=无效
  */
-int upgrade_verify_payload(const char *path, const mk_image_header_t *hdr);
+int mk_upgrade_verify_payload(const char *path, const mk_image_header_t *hdr);
 
 /* ================================================================
  * 升级操作
@@ -66,7 +66,7 @@ int upgrade_verify_payload(const char *path, const mk_image_header_t *hdr);
  * @param path  升级包路径 (VFS, 带头部)
  * @return 0=成功, <0=错误码
  */
-int upgrade_boot(const char *path);
+int mk_upgrade_boot(const char *path);
 
 /**
  * @brief 暂存内核升级 (冷升级, 需 reboot)
@@ -80,20 +80,20 @@ int upgrade_boot(const char *path);
  * @param path  升级包路径 (VFS, 带头部)
  * @return 0=成功, <0=错误码
  */
-int upgrade_kernel(const char *path);
+int mk_upgrade_kernel(const char *path);
 
 /**
  * @brief 升级/安装 App
  *
  * 流程:
- *   1. 校验 app_info_t 头部 (魔数 "MKRTOS.")
+ *   1. 校验 mk_app_info_t 头部 (魔数 "MKRTOS.")
  *   2. 创建/覆盖 AppFS 文件
  *   3. 写入 app 数据 (AppFS 原子操作)
  *
  * @param path  升级包路径 (VFS)
  * @return 0=成功, <0=错误码
  */
-int upgrade_app(const char *path);
+int mk_upgrade_app(const char *path);
 
 /* ================================================================
  * 状态查询
@@ -104,24 +104,24 @@ int upgrade_app(const char *path);
  *
  * 清零 boot_count, 更新金内核 (复制当前 kernel → SPI Flash kernel_golden)
  */
-int upgrade_confirm(void);
+int mk_upgrade_confirm(void);
 
 /**
  * @brief 强制刷新金内核
  *
  * 从当前 kernel 分区复制到 SPI Flash kernel_golden
  */
-int upgrade_golden_update(void);
+int mk_upgrade_golden_update(void);
 
 /**
  * @brief 打印升级状态
  */
-void upgrade_status_print(void);
+void mk_upgrade_status_print(void);
 
 /**
  * @brief 打印版本信息
  */
-void upgrade_version_print(void);
+void mk_upgrade_version_print(void);
 
 /* ================================================================
  * cfg 分区操作
@@ -135,7 +135,7 @@ void upgrade_version_print(void);
  * @param cfg  输出配置
  * @return 0=成功, <0=失败 (两个都损坏)
  */
-int upgrade_cfg_read(upgrade_cfg_t *cfg);
+int mk_upgrade_cfg_read(upgrade_cfg_t *cfg);
 
 /**
  * @brief 写入配置 (原子操作)
@@ -145,4 +145,4 @@ int upgrade_cfg_read(upgrade_cfg_t *cfg);
  * @param cfg  新配置
  * @return 0=成功, <0=失败
  */
-int upgrade_cfg_write(const upgrade_cfg_t *cfg);
+int mk_upgrade_cfg_write(const upgrade_cfg_t *cfg);

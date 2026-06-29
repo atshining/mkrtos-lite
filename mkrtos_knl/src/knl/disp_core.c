@@ -18,12 +18,12 @@
 /**
  * @brief 全局显示设备链表（由 disp_dev_list_lock 保护）
  */
-static slist_head_t disp_dev_list = SLIST_HEAD_INIT(disp_dev_list);
+static mk_slist_head_t disp_dev_list = SLIST_HEAD_INIT(disp_dev_list);
 
 /**
  * @brief 全局显示设备链表互斥锁
  */
-static mutex_t disp_dev_list_lock;
+static mk_mutex_t disp_dev_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明
@@ -41,7 +41,7 @@ static int  disp_chardev_poll(void *priv, int events);
 /**
  * @brief 显示 chardev 操作接口表（所有显示设备共享）
  */
-static const chardev_ops_t disp_chardev_ops = {
+static const mk_chardev_ops_t disp_chardev_ops = {
     .open  = disp_chardev_open,
     .close = disp_chardev_close,
     .write = disp_chardev_write,
@@ -64,7 +64,7 @@ static const chardev_ops_t disp_chardev_ops = {
  * @param start  起始字节偏移
  * @param end    结束字节偏移 (包含)
  */
-static void disp_dirty_expand(disp_dev_t *dev, uint32_t start, uint32_t end)
+static void disp_dirty_expand(mk_disp_dev_t *dev, uint32_t start, uint32_t end)
 {
     uint16_t x1, y1, x2, y2;
     uint16_t w = dev->info.width;
@@ -110,7 +110,7 @@ static void disp_dirty_expand(disp_dev_t *dev, uint32_t start, uint32_t end)
 /**
  * @brief 重置脏矩形
  */
-static void disp_dirty_reset(disp_dev_t *dev)
+static void disp_dirty_reset(mk_disp_dev_t *dev)
 {
     dev->dirty_valid = FALSE;
     dev->dirty.x1 = dev->info.width - 1;
@@ -123,9 +123,9 @@ static void disp_dirty_reset(disp_dev_t *dev)
  * 设备注册与查找
  * ================================================================ */
 
-int disp_dev_register(disp_dev_t *dev)
+int mk_disp_dev_register(mk_disp_dev_t *dev)
 {
-    disp_dev_t *exist;
+    mk_disp_dev_t *exist;
     int ret = 0;
 
     if (!dev || !dev->name || !dev->fb || !dev->ops)
@@ -133,10 +133,10 @@ int disp_dev_register(disp_dev_t *dev)
         return -EINVAL;
     }
 
-    mutex_lock(&disp_dev_list_lock);
+    mk_mutex_lock(&disp_dev_list_lock);
 
     /* 检查重名 */
-    slist_foreach(exist, &disp_dev_list, node)
+    mk_slist_foreach(exist, &disp_dev_list, node)
     {
         if (exist->name && dev->name &&
             strcmp(exist->name, dev->name) == 0)
@@ -147,8 +147,8 @@ int disp_dev_register(disp_dev_t *dev)
     }
 
     /* 初始化同步对象 */
-    spinlock_init(&dev->lock);
-    ref_counter_init(&dev->ref);
+    mk_spinlock_init(&dev->lock);
+    mk_ref_counter_init(&dev->ref);
 
     /* 初始化脏矩形 */
     disp_dirty_reset(dev);
@@ -161,7 +161,7 @@ int disp_dev_register(disp_dev_t *dev)
     dev->dev.priv = dev;
     dev->dev.ops  = &disp_chardev_ops;
 
-    ret = chardev_register(&dev->dev);
+    ret = mk_chardev_register(&dev->dev);
     if (ret < 0)
     {
         goto out;
@@ -169,42 +169,42 @@ int disp_dev_register(disp_dev_t *dev)
 
     /* 加入全局链表 */
     INIT_SLIST_HEAD(&dev->node);
-    slist_add_append(&disp_dev_list, &dev->node);
+    mk_slist_add_append(&disp_dev_list, &dev->node);
 
 out:
-    mutex_unlock(&disp_dev_list_lock);
+    mk_mutex_unlock(&disp_dev_list_lock);
     return ret;
 }
 
-disp_dev_t *disp_dev_find(const char *name)
+mk_disp_dev_t *mk_disp_dev_find(const char *name)
 {
-    disp_dev_t *dev;
-    disp_dev_t *found = NULL;
+    mk_disp_dev_t *dev;
+    mk_disp_dev_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
-    mutex_lock(&disp_dev_list_lock);
+    mk_mutex_lock(&disp_dev_list_lock);
 
-    slist_foreach(dev, &disp_dev_list, node)
+    mk_slist_foreach(dev, &disp_dev_list, node)
     {
         if (dev->name && strcmp(dev->name, name) == 0)
         {
             found = dev;
-            ref_counter_inc(&found->ref);
+            mk_ref_counter_inc(&found->ref);
             break;
         }
     }
 
-    mutex_unlock(&disp_dev_list_lock);
+    mk_mutex_unlock(&disp_dev_list_lock);
     return found;
 }
 
-int disp_dev_unregister(disp_dev_t *dev)
+int mk_disp_dev_unregister(mk_disp_dev_t *dev)
 {
-    disp_dev_t *iter;
+    mk_disp_dev_t *iter;
     bool_t found = FALSE;
 
     if (!dev)
@@ -212,10 +212,10 @@ int disp_dev_unregister(disp_dev_t *dev)
         return -EINVAL;
     }
 
-    mutex_lock(&disp_dev_list_lock);
+    mk_mutex_lock(&disp_dev_list_lock);
 
     /* 验证设备确实在全局链表中 */
-    slist_foreach(iter, &disp_dev_list, node)
+    mk_slist_foreach(iter, &disp_dev_list, node)
     {
         if (iter == dev)
         {
@@ -226,27 +226,27 @@ int disp_dev_unregister(disp_dev_t *dev)
 
     if (!found)
     {
-        mutex_unlock(&disp_dev_list_lock);
+        mk_mutex_unlock(&disp_dev_list_lock);
         return -ENOENT;
     }
 
     /* 从全局链表移除 */
-    slist_del(&dev->node);
+    mk_slist_del(&dev->node);
 
-    mutex_unlock(&disp_dev_list_lock);
+    mk_mutex_unlock(&disp_dev_list_lock);
 
     /* 注销内嵌 chardev */
-    return chardev_unregister(&dev->dev);
+    return mk_chardev_unregister(&dev->dev);
 }
 
-void disp_dev_put(disp_dev_t *dev)
+void mk_disp_dev_put(mk_disp_dev_t *dev)
 {
     if (!dev)
     {
         return;
     }
 
-    ref_counter_dec(&dev->ref);
+    mk_ref_counter_dec(&dev->ref);
 }
 
 /* ================================================================
@@ -255,7 +255,7 @@ void disp_dev_put(disp_dev_t *dev)
 
 static int disp_chardev_open(void *priv, int flags)
 {
-    disp_dev_t *dev = (disp_dev_t *)priv;
+    mk_disp_dev_t *dev = (mk_disp_dev_t *)priv;
     (void)flags;
 
     if (!dev)
@@ -278,7 +278,7 @@ static int disp_chardev_close(void *priv)
 static int disp_chardev_write(void *priv, const uint8_t *buf,
                               size_t len, int flags)
 {
-    disp_dev_t *dev = (disp_dev_t *)priv;
+    mk_disp_dev_t *dev = (mk_disp_dev_t *)priv;
     size_t remaining;
     uint32_t pos;
 
@@ -319,7 +319,7 @@ static int disp_chardev_write(void *priv, const uint8_t *buf,
 static int disp_chardev_read(void *priv, uint8_t *buf, size_t len,
                              int flags)
 {
-    disp_dev_t *dev = (disp_dev_t *)priv;
+    mk_disp_dev_t *dev = (mk_disp_dev_t *)priv;
     size_t remaining;
     uint32_t pos;
 
@@ -354,7 +354,7 @@ static int disp_chardev_read(void *priv, uint8_t *buf, size_t len,
 
 static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
 {
-    disp_dev_t *dev = (disp_dev_t *)priv;
+    mk_disp_dev_t *dev = (mk_disp_dev_t *)priv;
     int ret = 0;
     mword_t s;
 
@@ -363,20 +363,20 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         return -EINVAL;
     }
 
-    s = spinlock_lock(&dev->lock);
+    s = mk_spinlock_lock(&dev->lock);
 
     switch (cmd)
     {
-    case DISP_IOC_GET_INFO:
+    case MK_DISP_IOC_GET_INFO:
         if (!arg)
         {
             ret = -EINVAL;
             break;
         }
-        memcpy(arg, &dev->info, sizeof(disp_info_t));
+        memcpy(arg, &dev->info, sizeof(mk_disp_info_t));
         break;
 
-    case DISP_IOC_SEEK:
+    case MK_DISP_IOC_SEEK:
         if (!arg)
         {
             ret = -EINVAL;
@@ -393,7 +393,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         }
         break;
 
-    case DISP_IOC_FLUSH:
+    case MK_DISP_IOC_FLUSH:
         if (dev->dirty_valid && dev->ops && dev->ops->flush)
         {
             ret = dev->ops->flush(dev, &dev->dirty);
@@ -401,7 +401,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         }
         break;
 
-    case DISP_IOC_FLUSH_ALL:
+    case MK_DISP_IOC_FLUSH_ALL:
         if (dev->ops && dev->ops->flush)
         {
             ret = dev->ops->flush(dev, NULL);
@@ -409,7 +409,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         }
         break;
 
-    case DISP_IOC_CLEAR:
+    case MK_DISP_IOC_CLEAR:
         memset(dev->fb, 0x00, dev->info.fb_size);
         /* 设置脏矩形为全屏 */
         dev->dirty.x1 = 0;
@@ -429,7 +429,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         break;
     }
 
-    spinlock_set(&dev->lock, s);
+    mk_spinlock_set(&dev->lock, s);
     return ret;
 }
 
@@ -451,7 +451,7 @@ static int disp_chardev_poll(void *priv, int events)
 
 static void disp_core_init(void)
 {
-    mutex_init(&disp_dev_list_lock);
+    mk_mutex_init(&disp_dev_list_lock);
 }
 
-INIT_ONBOOT(disp_core_init);
+MK_INIT_ONBOOT(disp_core_init);

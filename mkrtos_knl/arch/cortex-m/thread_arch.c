@@ -4,7 +4,7 @@
 #include <thread.h>
 #include <scheduler.h>
 
-void sched_defer_cleanup(thread_t *dying);
+void sched_defer_cleanup(mk_thread_t *dying);
 
 /**
  * @brief 新线程入口蹦床 — 开中断后跳转到真正的入口
@@ -41,32 +41,32 @@ void thread_sche_arch(void)
 void thread_exit_arch(void)
 {
     mword_t status;
-    thread_t *cur_th = thread_get_current();
+    mk_thread_t *cur_th = mk_thread_get_current();
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     /*
      * 设置状态为 SUSPEND | DYING：
-     * - THREAD_SUSPEND 满足 scheduler_del 的前置条件断言
-     * - THREAD_DYING   标记由 schde_to() 在上下文保存后安全释放
+     * - MK_THREAD_SUSPEND 满足 mk_scheduler_del 的前置条件断言
+     * - MK_THREAD_DYING   标记由 schde_to() 在上下文保存后安全释放
      */
-    thread_set_state(cur_th, THREAD_SUSPEND);
-    thread_add_state(cur_th, THREAD_DYING);
+    mk_thread_set_state(cur_th, MK_THREAD_SUSPEND);
+    mk_thread_add_state(cur_th, MK_THREAD_DYING);
 
     /* 从就绪队列移除，确保不再被调度 */
-    scheduler_del(&cur_th->sche);
+    mk_scheduler_del(&cur_th->sche);
 
     /*
      * 加入僵尸队列延迟释放 TCB 和内核栈。
-     * 不能在当前上下文中直接调用 kmem_free — MSP 正指向
+     * 不能在当前上下文中直接调用 mk_kmem_free — MSP 正指向
      * 待释放的栈。僵尸队列由空闲线程（优先级最低、已切换
      * 到自己的栈上）统一回收。
      */
     sched_defer_cleanup(cur_th);
 
     /* 触发上下文切换，不会返回 */
-    thread_schedule();
-    cpulock_set(status);
+    mk_thread_schedule();
+    mk_cpulock_set(status);
 
     /*
      * 正常情况下 PendSV 在此处立即触发，永远不会到达下面的代码。
@@ -79,7 +79,7 @@ void thread_exit_arch(void)
         cpu_sleep();
     }
 }
-void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
+void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0)
 {
     entry_frame_t *cur_pf = ((entry_frame_t *)((char *)cur_th->k_stack + cur_th->k_stack_size)) - 1;
 
@@ -116,7 +116,7 @@ void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0)
  * @param argc         参数个数
  * @param argv         参数向量 (须指向用户可访问的 RAM)
  */
-void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
+void thread_user_ef_set(mk_thread_t *th, void *entry_pc, umword_t ram_base,
                         void *user_sp_top, int argc, char **argv)
 {
     /*
@@ -183,11 +183,11 @@ void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
  * 由 deferred_callback_entry 蹦床在特权 Thread 模式下调用。
  * 先保存 cb 指针到局部变量，清除字段后再调用 — 防止回调中递归触发。
  *
- * @param th 当前线程（调用 thread_get_current() 获取）
+ * @param th 当前线程（调用 mk_thread_get_current() 获取）
  */
-void deferred_callback_dispatch(thread_t *th)
+void deferred_callback_dispatch(mk_thread_t *th)
 {
-    thread_deferred_cb_t cb = th->deferred_cb;
+    mk_thread_deferred_cb_t cb = th->deferred_cb;
     if (cb)
     {
         th->deferred_cb = NULL;

@@ -19,7 +19,7 @@
  * Mock RTC 设备 — 用于测试 chardev/ioctl 框架
  * ================================================================ */
 
-static rtc_time_t mock_time;
+static mk_rtc_time_t mock_time;
 
 static int mock_open(void *priv, int flags)
 {
@@ -51,39 +51,39 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
 
     switch (cmd)
     {
-    case RTC_IOC_RD_TIME:
+    case MK_RTC_IOC_RD_TIME:
     {
-        rtc_time_t *t = (rtc_time_t *)arg;
+        mk_rtc_time_t *t = (mk_rtc_time_t *)arg;
         if (!t) return -EINVAL;
         *t = mock_time;
         return 0;
     }
-    case RTC_IOC_SET_TIME:
+    case MK_RTC_IOC_SET_TIME:
     {
-        const rtc_time_t *t = (const rtc_time_t *)arg;
+        const mk_rtc_time_t *t = (const mk_rtc_time_t *)arg;
         if (!t) return -EINVAL;
         mock_time = *t;
         return 0;
     }
-    case RTC_IOC_RD_ALARM:
+    case MK_RTC_IOC_RD_ALARM:
     {
-        rtc_time_t *t = (rtc_time_t *)arg;
+        mk_rtc_time_t *t = (mk_rtc_time_t *)arg;
         if (!t) return -EINVAL;
         memset(t, 0, sizeof(*t));
         t->tm_hour = 7;
         t->tm_min  = 30;
         return 0;
     }
-    case RTC_IOC_SET_ALARM:
+    case MK_RTC_IOC_SET_ALARM:
         return 0;
-    case RTC_IOC_ALARM_ACK:
+    case MK_RTC_IOC_ALARM_ACK:
         return 0;
     default:
         return -ENOSYS;
     }
 }
 
-static const chardev_ops_t mock_rtc_ops = {
+static const mk_chardev_ops_t mock_rtc_ops = {
     .open  = mock_open,
     .close = mock_close,
     .read  = mock_read,
@@ -91,7 +91,7 @@ static const chardev_ops_t mock_rtc_ops = {
     .ioctl = mock_ioctl,
 };
 
-static chardev_t mock_rtc_dev = {
+static mk_chardev_t mock_rtc_dev = {
     .name = "mock_rtc",
     .priv = NULL,
     .ops  = &mock_rtc_ops,
@@ -106,16 +106,16 @@ static chardev_t mock_rtc_dev = {
  */
 static int test_rtc_register_find(void)
 {
-    int ret = chardev_register(&mock_rtc_dev);
-    TEST_ASSERT(ret == 0, "chardev_register mock_rtc");
+    int ret = mk_chardev_register(&mock_rtc_dev);
+    TEST_ASSERT(ret == 0, "mk_chardev_register mock_rtc");
 
-    chardev_t *found = chardev_find("mock_rtc");
-    TEST_ASSERT(found == &mock_rtc_dev, "chardev_find mock_rtc");
+    mk_chardev_t *found = mk_chardev_find("mock_rtc");
+    TEST_ASSERT(found == &mock_rtc_dev, "mk_chardev_find mock_rtc");
 
     /* 重复注册同名应失败 */
-    chardev_t dup = { .name = "mock_rtc", .ops = &mock_rtc_ops };
-    ret = chardev_register(&dup);
-    TEST_ASSERT(ret != 0, "chardev_register duplicate name should fail");
+    mk_chardev_t dup = { .name = "mock_rtc", .ops = &mock_rtc_ops };
+    ret = mk_chardev_register(&dup);
+    TEST_ASSERT(ret != 0, "mk_chardev_register duplicate name should fail");
 
     return 0;
 }
@@ -125,7 +125,7 @@ static int test_rtc_register_find(void)
  */
 static int test_rtc_ioctl_time(void)
 {
-    rtc_time_t set_t, get_t;
+    mk_rtc_time_t set_t, get_t;
     int ret;
 
     /* 设置时间 */
@@ -138,13 +138,13 @@ static int test_rtc_ioctl_time(void)
     set_t.tm_year = 126; /* 2026 */
     set_t.tm_wday = 5;   /* Friday */
 
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_SET_TIME, &set_t);
-    TEST_ASSERT(ret == 0, "RTC_IOC_SET_TIME");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_SET_TIME, &set_t);
+    TEST_ASSERT(ret == 0, "MK_RTC_IOC_SET_TIME");
 
     /* 读回 */
     memset(&get_t, 0, sizeof(get_t));
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_RD_TIME, &get_t);
-    TEST_ASSERT(ret == 0, "RTC_IOC_RD_TIME");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_RD_TIME, &get_t);
+    TEST_ASSERT(ret == 0, "MK_RTC_IOC_RD_TIME");
 
     TEST_ASSERT(get_t.tm_sec  == 30,  "tm_sec");
     TEST_ASSERT(get_t.tm_min  == 15,  "tm_min");
@@ -163,18 +163,18 @@ static int test_rtc_ioctl_time(void)
 static int test_rtc_time_validation(void)
 {
     /* NULL 参数 */
-    int ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_RD_TIME, NULL);
-    TEST_ASSERT(ret != 0, "RTC_IOC_RD_TIME(NULL) should fail");
+    int ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_RD_TIME, NULL);
+    TEST_ASSERT(ret != 0, "MK_RTC_IOC_RD_TIME(NULL) should fail");
 
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_SET_TIME, NULL);
-    TEST_ASSERT(ret != 0, "RTC_IOC_SET_TIME(NULL) should fail");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_SET_TIME, NULL);
+    TEST_ASSERT(ret != 0, "MK_RTC_IOC_SET_TIME(NULL) should fail");
 
     /* NULL 设备 */
-    ret = chardev_ioctl(NULL, RTC_IOC_RD_TIME, &mock_time);
-    TEST_ASSERT(ret != 0, "chardev_ioctl(NULL) should fail");
+    ret = mk_chardev_ioctl(NULL, MK_RTC_IOC_RD_TIME, &mock_time);
+    TEST_ASSERT(ret != 0, "mk_chardev_ioctl(NULL) should fail");
 
     /* 非法 cmd */
-    ret = chardev_ioctl(&mock_rtc_dev, 0xFF, &mock_time);
+    ret = mk_chardev_ioctl(&mock_rtc_dev, 0xFF, &mock_time);
     TEST_ASSERT(ret != 0, "invalid ioctl cmd should fail");
 
     return 0;
@@ -185,26 +185,26 @@ static int test_rtc_time_validation(void)
  */
 static int test_rtc_alarm(void)
 {
-    rtc_time_t alarm;
+    mk_rtc_time_t alarm;
     int ret;
 
     /* 设置闹钟 */
     memset(&alarm, 0, sizeof(alarm));
     alarm.tm_hour = 7;
     alarm.tm_min  = 30;
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_SET_ALARM, &alarm);
-    TEST_ASSERT(ret == 0, "RTC_IOC_SET_ALARM");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_SET_ALARM, &alarm);
+    TEST_ASSERT(ret == 0, "MK_RTC_IOC_SET_ALARM");
 
     /* 读取闹钟 */
     memset(&alarm, 0, sizeof(alarm));
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_RD_ALARM, &alarm);
-    TEST_ASSERT(ret == 0, "RTC_IOC_RD_ALARM");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_RD_ALARM, &alarm);
+    TEST_ASSERT(ret == 0, "MK_RTC_IOC_RD_ALARM");
     TEST_ASSERT(alarm.tm_hour == 7,  "alarm hour");
     TEST_ASSERT(alarm.tm_min  == 30, "alarm min");
 
     /* 清除闹钟 */
-    ret = chardev_ioctl(&mock_rtc_dev, RTC_IOC_ALARM_ACK, NULL);
-    TEST_ASSERT(ret == 0, "RTC_IOC_ALARM_ACK");
+    ret = mk_chardev_ioctl(&mock_rtc_dev, MK_RTC_IOC_ALARM_ACK, NULL);
+    TEST_ASSERT(ret == 0, "MK_RTC_IOC_ALARM_ACK");
 
     return 0;
 }

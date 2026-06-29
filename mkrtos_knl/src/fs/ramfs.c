@@ -28,13 +28,13 @@ typedef struct ramfs_file_data
 /* 目录数据 */
 typedef struct ramfs_dir_data
 {
-    slist_head_t children;  /* 子节点链表 */
+    mk_slist_head_t children;  /* 子节点链表 */
 } ramfs_dir_data_t;
 
 /* 目录遍历游标（用于 readdir） */
 typedef struct ramfs_dir_cursor
 {
-    slist_head_t *next; /* 下一个要返回的节点 */
+    mk_slist_head_t *next; /* 下一个要返回的节点 */
 } ramfs_dir_cursor_t;
 
 /* 文件数据块扩展步长 */
@@ -47,10 +47,10 @@ typedef struct ramfs_dir_cursor
 /**
  * @brief 在目录的子节点链表中按名称查找
  */
-static vfs_node_t *ramfs_find_child(vfs_node_t *parent, const char *name)
+static mk_vfs_node_t *ramfs_find_child(mk_vfs_node_t *parent, const char *name)
 {
     ramfs_dir_data_t *dir;
-    vfs_node_t *child;
+    mk_vfs_node_t *child;
     int count = 0;
 
     if (!parent || !name)
@@ -64,7 +64,7 @@ static vfs_node_t *ramfs_find_child(vfs_node_t *parent, const char *name)
         return NULL;
     }
 
-    slist_foreach(child, &dir->children, node)
+    mk_slist_foreach(child, &dir->children, node)
     {
         count++;
         if (child->name && strcmp(child->name, name) == 0)
@@ -78,18 +78,18 @@ static vfs_node_t *ramfs_find_child(vfs_node_t *parent, const char *name)
 /**
  * @brief 检查目录是否为空
  */
-static int ramfs_dir_is_empty(vfs_node_t *dir_node)
+static int ramfs_dir_is_empty(mk_vfs_node_t *dir_node)
 {
     ramfs_dir_data_t *dir = (ramfs_dir_data_t *)dir_node->priv;
     if (!dir) return 1;
-    return slist_is_empty(&dir->children);
+    return mk_slist_is_empty(&dir->children);
 }
 
 /* ================================================================
  * ramfs 文件系统操作实现
  * ================================================================ */
 
-static int ramfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int flags)
+static int ramfs_open(void *fs_priv, mk_vfs_node_t *node, mk_vfs_file_t *file, int flags)
 {
     (void)fs_priv;
 
@@ -99,16 +99,16 @@ static int ramfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int fla
     }
 
     /* 目录打开：创建遍历游标 */
-    if (node->type == VFS_NODE_DIR)
+    if (node->type == MK_VFS_NODE_DIR)
     {
-        ramfs_dir_cursor_t *cursor = kmem_alloc(sizeof(ramfs_dir_cursor_t));
+        ramfs_dir_cursor_t *cursor = mk_kmem_alloc(sizeof(ramfs_dir_cursor_t));
         if (!cursor)
         {
             return -ENOMEM;
         }
 
         ramfs_dir_data_t *dir = (ramfs_dir_data_t *)node->priv;
-        cursor->next = slist_first(&dir->children);
+        cursor->next = mk_slist_first(&dir->children);
         file->priv = cursor;
     }
     else
@@ -125,7 +125,7 @@ static int ramfs_open(void *fs_priv, vfs_node_t *node, vfs_file_t *file, int fla
     return 0;
 }
 
-static int ramfs_close(void *fs_priv, vfs_file_t *file)
+static int ramfs_close(void *fs_priv, mk_vfs_file_t *file)
 {
     (void)fs_priv;
 
@@ -137,14 +137,14 @@ static int ramfs_close(void *fs_priv, vfs_file_t *file)
     /* 目录文件需要释放游标 */
     if (file->priv)
     {
-        kmem_free(file->priv);
+        mk_kmem_free(file->priv);
         file->priv = NULL;
     }
 
     return 0;
 }
 
-static ssize_t ramfs_read(void *fs_priv, vfs_file_t *file, uint8_t *buf, size_t len)
+static ssize_t ramfs_read(void *fs_priv, mk_vfs_file_t *file, uint8_t *buf, size_t len)
 {
     (void)fs_priv;
 
@@ -153,7 +153,7 @@ static ssize_t ramfs_read(void *fs_priv, vfs_file_t *file, uint8_t *buf, size_t 
         return -EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -179,7 +179,7 @@ static ssize_t ramfs_read(void *fs_priv, vfs_file_t *file, uint8_t *buf, size_t 
     return (ssize_t)to_read;
 }
 
-static ssize_t ramfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, size_t len)
+static ssize_t ramfs_write(void *fs_priv, mk_vfs_file_t *file, const uint8_t *buf, size_t len)
 {
     (void)fs_priv;
 
@@ -188,7 +188,7 @@ static ssize_t ramfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, 
         return -EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -218,7 +218,7 @@ static ssize_t ramfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, 
             new_cap *= 2; /* 翻倍扩容，大文件减少分配次数 */
         }
 
-        uint8_t *new_data = kmem_alloc(new_cap);
+        uint8_t *new_data = mk_kmem_alloc(new_cap);
         if (!new_data)
         {
             return -ENOMEM;
@@ -228,7 +228,7 @@ static ssize_t ramfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, 
         if (fd->data && fd->size > 0)
         {
             memcpy(new_data, fd->data, fd->size);
-            kmem_free(fd->data);
+            mk_kmem_free(fd->data);
         }
 
         fd->data = new_data;
@@ -248,7 +248,7 @@ static ssize_t ramfs_write(void *fs_priv, vfs_file_t *file, const uint8_t *buf, 
     return (ssize_t)len;
 }
 
-static off_t ramfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int whence)
+static off_t ramfs_lseek(void *fs_priv, mk_vfs_file_t *file, off_t offset, int whence)
 {
     (void)fs_priv;
 
@@ -257,7 +257,7 @@ static off_t ramfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int when
         return (off_t)-EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return (off_t)-EISDIR;
     }
@@ -294,13 +294,13 @@ static off_t ramfs_lseek(void *fs_priv, vfs_file_t *file, off_t offset, int when
     return file->pos;
 }
 
-static int ramfs_ioctl(void *fs_priv, vfs_file_t *file, int cmd, void *arg)
+static int ramfs_ioctl(void *fs_priv, mk_vfs_file_t *file, int cmd, void *arg)
 {
     (void)fs_priv; (void)file; (void)cmd; (void)arg;
     return -ENOTTY;
 }
 
-static int ramfs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
+static int ramfs_stat(void *fs_priv, mk_vfs_node_t *node, struct stat *buf)
 {
     (void)fs_priv;
 
@@ -313,7 +313,7 @@ static int ramfs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
     buf->st_nlink = 1;
     buf->st_blksize = RAMFS_BLOCK_SIZE;
 
-    if (node->type == VFS_NODE_DIR)
+    if (node->type == MK_VFS_NODE_DIR)
     {
         buf->st_mode = S_IFDIR | 0755;
         buf->st_size = 0;
@@ -332,7 +332,7 @@ static int ramfs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
     return 0;
 }
 
-static int ramfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
+static int ramfs_readdir(void *fs_priv, mk_vfs_file_t *file, mk_vfs_dirent_t *dirent)
 {
     (void)fs_priv;
 
@@ -341,7 +341,7 @@ static int ramfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
         return -EINVAL;
     }
 
-    if (file->node->type != VFS_NODE_DIR)
+    if (file->node->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
@@ -355,19 +355,19 @@ static int ramfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
     }
 
     /* 检查是否还有更多子节点 */
-    if (cursor->next == &dir->children || slist_is_empty(&dir->children))
+    if (cursor->next == &dir->children || mk_slist_is_empty(&dir->children))
     {
         return -ENOENT; /* 遍历结束 */
     }
 
-    vfs_node_t *child = slist_entry(cursor->next, vfs_node_t, node);
+    mk_vfs_node_t *child = slist_entry(cursor->next, mk_vfs_node_t, node);
 
-    strncpy(dirent->name, child->name ? child->name : "", VFS_NAME_MAX - 1);
-    dirent->name[VFS_NAME_MAX - 1] = '\0';
+    strncpy(dirent->name, child->name ? child->name : "", MK_VFS_NAME_MAX - 1);
+    dirent->name[MK_VFS_NAME_MAX - 1] = '\0';
     dirent->type = child->type;
     dirent->size = 0;
 
-    if (child->type == VFS_NODE_FILE)
+    if (child->type == MK_VFS_NODE_FILE)
     {
         ramfs_file_data_t *fd = (ramfs_file_data_t *)child->priv;
         if (fd)
@@ -382,7 +382,7 @@ static int ramfs_readdir(void *fs_priv, vfs_file_t *file, vfs_dirent_t *dirent)
     return 0;
 }
 
-static vfs_node_t *ramfs_lookup(void *fs_priv, vfs_node_t *parent, const char *name)
+static mk_vfs_node_t *ramfs_lookup(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     (void)fs_priv;
 
@@ -391,96 +391,96 @@ static vfs_node_t *ramfs_lookup(void *fs_priv, vfs_node_t *parent, const char *n
         return NULL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return NULL;
     }
 
-    vfs_node_t *child = ramfs_find_child(parent, name);
+    mk_vfs_node_t *child = ramfs_find_child(parent, name);
     if (child)
     {
-        vfs_node_ref_inc(child);
+        mk_vfs_node_ref_inc(child);
     }
 
     return child;
 }
 
-static void ramfs_release_node(void *fs_priv, vfs_node_t *node)
+static void ramfs_release_node(void *fs_priv, mk_vfs_node_t *node)
 {
     (void)fs_priv;
 
     if (!node) return;
 
     /* 从父目录链表中移除自身（关键：防止悬空指针） */
-    slist_del(&node->node);
+    mk_slist_del(&node->node);
 
     /* 释放私有数据 */
-    if (node->type == VFS_NODE_FILE && node->priv)
+    if (node->type == MK_VFS_NODE_FILE && node->priv)
     {
         ramfs_file_data_t *fd = (ramfs_file_data_t *)node->priv;
         if (fd->data)
         {
-            kmem_free(fd->data);
+            mk_kmem_free(fd->data);
         }
-        kmem_free(fd);
+        mk_kmem_free(fd);
     }
-    else if (node->type == VFS_NODE_DIR && node->priv)
+    else if (node->type == MK_VFS_NODE_DIR && node->priv)
     {
         /* 目录释放时，迭代释放所有子节点（避免深层嵌套栈溢出） */
         ramfs_dir_data_t *dir = (ramfs_dir_data_t *)node->priv;
 
-        while (!slist_is_empty(&dir->children))
+        while (!mk_slist_is_empty(&dir->children))
         {
-            slist_head_t *first = slist_first(&dir->children);
-            vfs_node_t *child = slist_entry(first, vfs_node_t, node);
-            slist_del(&child->node);
+            mk_slist_head_t *first = mk_slist_first(&dir->children);
+            mk_vfs_node_t *child = slist_entry(first, mk_vfs_node_t, node);
+            mk_slist_del(&child->node);
 
             /* 如果子节点也是目录，将其子节点移到当前目录下再处理 */
-            if (child->type == VFS_NODE_DIR && child->priv)
+            if (child->type == MK_VFS_NODE_DIR && child->priv)
             {
                 ramfs_dir_data_t *child_dir = (ramfs_dir_data_t *)child->priv;
                 /* 将孙子节点拼接到当前链表中 */
-                if (!slist_is_empty(&child_dir->children))
+                if (!mk_slist_is_empty(&child_dir->children))
                 {
-                    slist_head_t *child_first = child_dir->children.next;
-                    slist_head_t *child_last = child_dir->children.prev;
-                    slist_head_t *head = &dir->children;
+                    mk_slist_head_t *child_first = child_dir->children.next;
+                    mk_slist_head_t *child_last = child_dir->children.prev;
+                    mk_slist_head_t *head = &dir->children;
 
                     child_last->next = head;
                     child_first->prev = head->prev;
                     head->prev->next = child_first;
                     head->prev = child_last;
-                    slist_init(&child_dir->children);
+                    mk_slist_init(&child_dir->children);
                 }
-                kmem_free(child_dir);
+                mk_kmem_free(child_dir);
             }
-            else if (child->type == VFS_NODE_FILE && child->priv)
+            else if (child->type == MK_VFS_NODE_FILE && child->priv)
             {
                 ramfs_file_data_t *fd = (ramfs_file_data_t *)child->priv;
-                if (fd->data) kmem_free(fd->data);
-                kmem_free(fd);
+                if (fd->data) mk_kmem_free(fd->data);
+                mk_kmem_free(fd);
             }
 
-            if (child->name) kmem_free((void *)child->name);
-            kmem_free(child);
+            if (child->name) mk_kmem_free((void *)child->name);
+            mk_kmem_free(child);
         }
 
-        kmem_free(dir);
+        mk_kmem_free(dir);
     }
 
-    /* 释放动态分配的名称（ramfs 节点名称一律 kmem_alloc） */
+    /* 释放动态分配的名称（ramfs 节点名称一律 mk_kmem_alloc） */
     if (node->name)
     {
-        kmem_free((void *)node->name);
+        mk_kmem_free((void *)node->name);
     }
 
-    kmem_free(node);
+    mk_kmem_free(node);
 }
 
 /* 创建一个新节点的辅助函数 */
-static vfs_node_t *ramfs_create_node(const char *name, int type)
+static mk_vfs_node_t *ramfs_create_node(const char *name, int type)
 {
-    vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+    mk_vfs_node_t *node = mk_kmem_alloc(sizeof(mk_vfs_node_t));
     if (!node)
     {
         return NULL;
@@ -488,36 +488,36 @@ static vfs_node_t *ramfs_create_node(const char *name, int type)
 
     /* 复制名称 */
     size_t name_len = strlen(name) + 1;
-    char *name_copy = kmem_alloc(name_len);
+    char *name_copy = mk_kmem_alloc(name_len);
     if (!name_copy)
     {
-        kmem_free(node);
+        mk_kmem_free(node);
         return NULL;
     }
     memcpy(name_copy, name, name_len);
 
-    vfs_node_init(node, name_copy, type);
+    mk_vfs_node_init(node, name_copy, type);
 
     /* 创建私有数据 */
-    if (type == VFS_NODE_DIR)
+    if (type == MK_VFS_NODE_DIR)
     {
-        ramfs_dir_data_t *dir = kmem_alloc(sizeof(ramfs_dir_data_t));
+        ramfs_dir_data_t *dir = mk_kmem_alloc(sizeof(ramfs_dir_data_t));
         if (!dir)
         {
-            kmem_free(name_copy);
-            kmem_free(node);
+            mk_kmem_free(name_copy);
+            mk_kmem_free(node);
             return NULL;
         }
-        slist_init(&dir->children);
+        mk_slist_init(&dir->children);
         node->priv = dir;
     }
     else
     {
-        ramfs_file_data_t *fd = kmem_alloc(sizeof(ramfs_file_data_t));
+        ramfs_file_data_t *fd = mk_kmem_alloc(sizeof(ramfs_file_data_t));
         if (!fd)
         {
-            kmem_free(name_copy);
-            kmem_free(node);
+            mk_kmem_free(name_copy);
+            mk_kmem_free(node);
             return NULL;
         }
         memset(fd, 0, sizeof(ramfs_file_data_t));
@@ -527,7 +527,7 @@ static vfs_node_t *ramfs_create_node(const char *name, int type)
     return node;
 }
 
-static int ramfs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
+static int ramfs_mkdir(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     (void)fs_priv;
 
@@ -536,7 +536,7 @@ static int ramfs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
         return -EINVAL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
@@ -549,7 +549,7 @@ static int ramfs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
 
     /* 允许只读文件系统下创建：ramfs 总是可读写 */
     /* 创建目录节点 */
-    vfs_node_t *node = ramfs_create_node(name, VFS_NODE_DIR);
+    mk_vfs_node_t *node = ramfs_create_node(name, MK_VFS_NODE_DIR);
     if (!node)
     {
         return -ENOMEM;
@@ -560,15 +560,15 @@ static int ramfs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
 
     /* 加入父目录 */
     ramfs_dir_data_t *dir = (ramfs_dir_data_t *)parent->priv;
-    slist_add_append(&dir->children, &node->node);
+    mk_slist_add_append(&dir->children, &node->node);
 
     /* 父目录持有引用 */
-    vfs_node_ref_inc(node);
+    mk_vfs_node_ref_inc(node);
 
     return 0;
 }
 
-static int ramfs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
+static int ramfs_rmdir(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     (void)fs_priv;
 
@@ -577,18 +577,18 @@ static int ramfs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
         return -EINVAL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
 
-    vfs_node_t *child = ramfs_find_child(parent, name);
+    mk_vfs_node_t *child = ramfs_find_child(parent, name);
     if (!child)
     {
         return -ENOENT;
     }
 
-    if (child->type != VFS_NODE_DIR)
+    if (child->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
@@ -600,14 +600,14 @@ static int ramfs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
     }
 
     /* 从父目录删除 */
-    slist_del(&child->node);
-    vfs_node_ref_dec(child);  /* 释放父目录的引用 (ref: 2→1) */
-    vfs_node_ref_dec(child);  /* 释放初始引用 (ref: 1→0 → ramfs_release_node) */
+    mk_slist_del(&child->node);
+    mk_vfs_node_ref_dec(child);  /* 释放父目录的引用 (ref: 2→1) */
+    mk_vfs_node_ref_dec(child);  /* 释放初始引用 (ref: 1→0 → ramfs_release_node) */
 
     return 0;
 }
 
-static int ramfs_unlink(void *fs_priv, vfs_node_t *parent, const char *name)
+static int ramfs_unlink(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     (void)fs_priv;
 
@@ -616,31 +616,31 @@ static int ramfs_unlink(void *fs_priv, vfs_node_t *parent, const char *name)
         return -EINVAL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
 
-    vfs_node_t *child = ramfs_find_child(parent, name);
+    mk_vfs_node_t *child = ramfs_find_child(parent, name);
     if (!child)
     {
         return -ENOENT;
     }
 
-    if (child->type == VFS_NODE_DIR)
+    if (child->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
 
     /* 从父目录删除 */
-    slist_del(&child->node);
-    vfs_node_ref_dec(child);
+    mk_slist_del(&child->node);
+    mk_vfs_node_ref_dec(child);
 
     return 0;
 }
 
-static int ramfs_rename(void *fs_priv, vfs_node_t *old_parent, const char *old_name,
-                        vfs_node_t *new_parent, const char *new_name)
+static int ramfs_rename(void *fs_priv, mk_vfs_node_t *old_parent, const char *old_name,
+                        mk_vfs_node_t *new_parent, const char *new_name)
 {
     (void)fs_priv;
 
@@ -650,21 +650,21 @@ static int ramfs_rename(void *fs_priv, vfs_node_t *old_parent, const char *old_n
     }
 
     /* 查找要重命名的节点 */
-    vfs_node_t *child = ramfs_find_child(old_parent, old_name);
+    mk_vfs_node_t *child = ramfs_find_child(old_parent, old_name);
     if (!child)
     {
         return -ENOENT;
     }
 
     /* 检查新名称是否已存在 */
-    vfs_node_t *exist = ramfs_find_child(new_parent, new_name);
+    mk_vfs_node_t *exist = ramfs_find_child(new_parent, new_name);
     if (exist)
     {
         /* 如果目标存在且为文件，先删除 */
-        if (exist->type != VFS_NODE_DIR)
+        if (exist->type != MK_VFS_NODE_DIR)
         {
-            slist_del(&exist->node);
-            vfs_node_ref_dec(exist);
+            mk_slist_del(&exist->node);
+            mk_vfs_node_ref_dec(exist);
         }
         else
         {
@@ -674,52 +674,52 @@ static int ramfs_rename(void *fs_priv, vfs_node_t *old_parent, const char *old_n
     }
 
     /* 从旧位置移除 */
-    slist_del(&child->node);
+    mk_slist_del(&child->node);
 
     /* 更新名称 */
     size_t name_len = strlen(new_name) + 1;
-    char *name_copy = kmem_alloc(name_len);
+    char *name_copy = mk_kmem_alloc(name_len);
     if (!name_copy)
     {
         /* 恢复旧位置 */
         ramfs_dir_data_t *old_dir = (ramfs_dir_data_t *)old_parent->priv;
-        slist_add_append(&old_dir->children, &child->node);
+        mk_slist_add_append(&old_dir->children, &child->node);
         return -ENOMEM;
     }
     memcpy(name_copy, new_name, name_len);
-    /* 释放旧名称 (之前 kmem_alloc 的) */
+    /* 释放旧名称 (之前 mk_kmem_alloc 的) */
     if (child->name)
     {
-        kmem_free((void *)child->name);
+        mk_kmem_free((void *)child->name);
     }
     child->name = name_copy;
 
     /* 加入新位置 */
     ramfs_dir_data_t *new_dir = (ramfs_dir_data_t *)new_parent->priv;
-    slist_add_append(&new_dir->children, &child->node);
+    mk_slist_add_append(&new_dir->children, &child->node);
 
     return 0;
 }
 
 /* 初始化根节点 */
-static int ramfs_root_init(void *fs_priv, vfs_node_t *root)
+static int ramfs_root_init(void *fs_priv, mk_vfs_node_t *root)
 {
     (void)fs_priv;
 
-    ramfs_dir_data_t *dir = kmem_alloc(sizeof(ramfs_dir_data_t));
+    ramfs_dir_data_t *dir = mk_kmem_alloc(sizeof(ramfs_dir_data_t));
     if (!dir) return -ENOMEM;
 
-    slist_init(&dir->children);
+    mk_slist_init(&dir->children);
     root->priv = dir;
     return 0;
 }
 
 /* 创建新节点（O_CREAT 支持） */
-static vfs_node_t *ramfs_create(void *fs_priv, vfs_node_t *parent, const char *name, int type)
+static mk_vfs_node_t *ramfs_create(void *fs_priv, mk_vfs_node_t *parent, const char *name, int type)
 {
     (void)fs_priv;
 
-    if (!parent || !name || parent->type != VFS_NODE_DIR)
+    if (!parent || !name || parent->type != MK_VFS_NODE_DIR)
     {
         return NULL;
     }
@@ -731,7 +731,7 @@ static vfs_node_t *ramfs_create(void *fs_priv, vfs_node_t *parent, const char *n
     }
 
     /* 创建节点 */
-    vfs_node_t *node = ramfs_create_node(name, type);
+    mk_vfs_node_t *node = ramfs_create_node(name, type);
     if (!node)
     {
         return NULL;
@@ -742,10 +742,10 @@ static vfs_node_t *ramfs_create(void *fs_priv, vfs_node_t *parent, const char *n
 
     /* 加入父目录 */
     ramfs_dir_data_t *dir = (ramfs_dir_data_t *)parent->priv;
-    slist_add_append(&dir->children, &node->node);
+    mk_slist_add_append(&dir->children, &node->node);
 
     /* 父目录持有引用，确保 close 后节点仍存活 */
-    vfs_node_ref_inc(node);
+    mk_vfs_node_ref_inc(node);
 
     return node;
 }
@@ -754,11 +754,11 @@ static vfs_node_t *ramfs_create(void *fs_priv, vfs_node_t *parent, const char *n
  * ramfs 文件系统操作接口
  * ================================================================ */
 
-static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+static int ramfs_truncate(void *fs_priv, mk_vfs_node_t *node, off_t size)
 {
     (void)fs_priv;
 
-    if (!node || node->type != VFS_NODE_FILE)
+    if (!node || node->type != MK_VFS_NODE_FILE)
     {
         return -EINVAL;
     }
@@ -779,7 +779,7 @@ static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     if ((size_t)size > (off_t)fd->capacity)
     {
         /* 扩容 */
-        uint8_t *new_data = kmem_alloc((size_t)size);
+        uint8_t *new_data = mk_kmem_alloc((size_t)size);
         if (!new_data)
         {
             return -ENOMEM;
@@ -787,7 +787,7 @@ static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
         memcpy(new_data, fd->data, fd->size);
         if (fd->data)
         {
-            kmem_free(fd->data);
+            mk_kmem_free(fd->data);
         }
         fd->data     = new_data;
         fd->capacity = (size_t)size;
@@ -803,7 +803,7 @@ static int ramfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     return 0;
 }
 
-static int ramfs_poll(void *fs_priv, vfs_file_t *file, int events)
+static int ramfs_poll(void *fs_priv, mk_vfs_file_t *file, int events)
 {
     (void)fs_priv;
 
@@ -811,14 +811,14 @@ static int ramfs_poll(void *fs_priv, vfs_file_t *file, int events)
         return POLLERR;
 
     /* 目录不支持 poll */
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
         return POLLERR;
 
     /* 普通文件始终可读写 */
     return events & (POLLIN | POLLOUT);
 }
 
-static const vfs_fs_ops_t ramfs_ops = {
+static const mk_vfs_fs_ops_t ramfs_ops = {
     .open         = ramfs_open,
     .close        = ramfs_close,
     .read         = ramfs_read,
@@ -843,7 +843,7 @@ static const vfs_fs_ops_t ramfs_ops = {
  * ramfs 文件系统类型
  * ================================================================ */
 
-static vfs_type_t ramfs_type = {
+static mk_vfs_type_t ramfs_type = {
     .name = "ramfs",
     .ops  = &ramfs_ops,
 };
@@ -852,11 +852,11 @@ static vfs_type_t ramfs_type = {
  * 初始化
  * ================================================================ */
 
-int ramfs_init(void)
+int mk_ramfs_init(void)
 {
     int ret;
 
-    ret = vfs_register_fs_type(&ramfs_type);
+    ret = mk_vfs_register_fs_type(&ramfs_type);
     if (ret < 0)
     {
         return ret;

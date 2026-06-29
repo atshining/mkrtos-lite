@@ -8,9 +8,9 @@
  * @copyright Copyright (c) 2026
  *
  * 初始化流程：
- *   1. Flash 驱动注册物理设备（如 flash0，INIT_HIGH_HAD 103 阶段）
- *   2. blkdev_boot_init 读取 boot_info.part_table，自动创建分区（INIT_STAGE1 105 阶段）
- *   3. VFS/devfs 初始化（INIT_STAGE2 109 阶段），分区自动出现在 /dev/
+ *   1. Flash 驱动注册物理设备（如 flash0，MK_INIT_HIGH_HAD 103 阶段）
+ *   2. blkdev_boot_init 读取 boot_info.part_table，自动创建分区（MK_INIT_STAGE1 105 阶段）
+ *   3. VFS/devfs 初始化（MK_INIT_STAGE2 109 阶段），分区自动出现在 /dev/
  *
  * Bootloader 填充的分区表示例：
  *   boot_info.part_table.devs[0] = { "flash0", 16384, 48, 1, 4, 0 };
@@ -39,7 +39,7 @@
  */
 static void blkdev_boot_init(void)
 {
-    boot_info_t *info = arch_get_boot_info();
+    mk_boot_info_t *info = mk_arch_get_boot_info();
     flash_part_table_t *pt;
 
     if (!info)
@@ -49,7 +49,7 @@ static void blkdev_boot_init(void)
     if (pt->dev_num == 0)
         return;
 
-    printk("blkdev: parsing partition table (%d dev, %d part)\n",
+    mk_printk("blkdev: parsing partition table (%d dev, %d part)\n",
            pt->dev_num, pt->part_num);
 
     /*
@@ -59,7 +59,7 @@ static void blkdev_boot_init(void)
      */
     for (int d = 0; d < pt->dev_num; d++)
     {
-        blkdev_t *dev = blkdev_find(pt->devs[d].name);
+        mk_blkdev_t *dev = mk_blkdev_find(pt->devs[d].name);
         if (!dev) continue;
 
         dev->block_size  = pt->devs[d].block_size;
@@ -69,30 +69,30 @@ static void blkdev_boot_init(void)
         dev->read_size   = pt->devs[d].read_size;
         dev->write_size  = pt->devs[d].write_size;
 
-        blkdev_put(dev);
+        mk_blkdev_put(dev);
     }
 
     /* 步骤 2：为每个分区条目创建 blkdev 分区子设备 */
     for (int i = 0; i < pt->part_num; i++)
     {
         flash_part_entry_t *entry = &pt->entries[i];
-        blkdev_t *parent;
+        mk_blkdev_t *parent;
         char buf[32];
         char *part_name;
-        blkdev_partition_t *part;
+        mk_blkdev_partition_t *part;
 
         /* 查找父设备 */
         if ((int)entry->dev_idx >= pt->dev_num)
         {
-            printk("blkdev: partition '%s' dev_idx %d out of range\n",
+            mk_printk("blkdev: partition '%s' dev_idx %d out of range\n",
                    entry->name ? entry->name : "?", entry->dev_idx);
             continue;
         }
 
-        parent = blkdev_find(pt->devs[entry->dev_idx].name);
+        parent = mk_blkdev_find(pt->devs[entry->dev_idx].name);
         if (!parent)
         {
-            printk("blkdev: partition '%s' parent '%s' not found\n",
+            mk_printk("blkdev: partition '%s' parent '%s' not found\n",
                    entry->name ? entry->name : "?",
                    pt->devs[entry->dev_idx].name);
             continue;
@@ -114,22 +114,22 @@ static void blkdev_boot_init(void)
         }
 
         /* 复制名字到堆 — blkdev 保存的是指针 */
-        part_name = kmem_alloc(strlen(buf) + 1);
+        part_name = mk_kmem_alloc(strlen(buf) + 1);
         if (!part_name)
         {
-            printk("blkdev: no memory for name '%s'\n", buf);
-            blkdev_put(parent);
+            mk_printk("blkdev: no memory for name '%s'\n", buf);
+            mk_blkdev_put(parent);
             continue;
         }
         memcpy(part_name, buf, strlen(buf) + 1);
 
         /* 分配分区结构体 */
-        part = kmem_alloc(sizeof(blkdev_partition_t));
+        part = mk_kmem_alloc(sizeof(mk_blkdev_partition_t));
         if (!part)
         {
-            printk("blkdev: no memory for partition '%s'\n", part_name);
-            kmem_free(part_name);
-            blkdev_put(parent);
+            mk_printk("blkdev: no memory for partition '%s'\n", part_name);
+            mk_kmem_free(part_name);
+            mk_blkdev_put(parent);
             continue;
         }
 
@@ -141,35 +141,35 @@ static void blkdev_boot_init(void)
                 part_count = parent->block_count - entry->start_block;
             else
             {
-                printk("blkdev: partition '%s' has no space left on '%s'\n",
+                mk_printk("blkdev: partition '%s' has no space left on '%s'\n",
                        part_name, pt->devs[entry->dev_idx].name);
-                kmem_free(part_name);
-                kmem_free(part);
-                blkdev_put(parent);
+                mk_kmem_free(part_name);
+                mk_kmem_free(part);
+                mk_blkdev_put(parent);
                 continue;
             }
         }
 
         /* 创建分区 */
-        int ret = blkdev_partition_create(parent, part_name,
+        int ret = mk_blkdev_partition_create(parent, part_name,
                                            entry->start_block,
                                            part_count, part);
-        blkdev_put(parent);
+        mk_blkdev_put(parent);
 
         if (ret < 0)
         {
-            printk("blkdev: failed to create partition '%s' (ret=%d)\n",
+            mk_printk("blkdev: failed to create partition '%s' (ret=%d)\n",
                    part_name, ret);
-            kmem_free(part_name);
-            kmem_free(part);
+            mk_kmem_free(part_name);
+            mk_kmem_free(part);
             continue;
         }
 
-        printk("blkdev: partition '%s' created (start=%d count=%d)\n",
+        mk_printk("blkdev: partition '%s' created (start=%d count=%d)\n",
                part_name, entry->start_block, part_count);
     }
 }
 
-INIT_STAGE1(blkdev_boot_init);
+MK_INIT_STAGE1(blkdev_boot_init);
 
 #endif /* CONFIG_BLKDEV */

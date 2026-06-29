@@ -17,7 +17,7 @@
  *
  * @param c 字符
  */
-void console_putc(int c);
+void mk_console_putc(int c);
 
 /**
  * @brief 向控制台写数据（自动附加时间戳前缀）
@@ -25,14 +25,14 @@ void console_putc(int c);
  * @param data 数据缓冲区
  * @param len 数据长度
  */
-void console_write(const uint8_t *data, size_t len);
+void mk_console_write(const uint8_t *data, size_t len);
 
 /**
  * @brief 从控制台读取一个字符
  *
  * @return int 读取到的字符，无数据时返回-1
  */
-int console_getc(void);
+int mk_console_getc(void);
 
 /* ================================================================
  * Console 多路复用 - 用于协议传输（如 Ymodem）独占 UART
@@ -41,24 +41,24 @@ int console_getc(void);
 /**
  * @brief 挂起控制台输出
  *
- * 调用后 console_putc/console_write 静默返回，printk 输出被抑制。
- * console_getc 也返回 -1。用于协议传输期间避免日志干扰。
+ * 调用后 mk_console_putc/mk_console_write 静默返回，mk_printk 输出被抑制。
+ * mk_console_getc 也返回 -1。用于协议传输期间避免日志干扰。
  */
-void console_suspend(void);
+void mk_console_suspend(void);
 
 /**
  * @brief 恢复控制台输出
  *
  * 恢复正常的 console 输入输出。
  */
-void console_resume(void);
+void mk_console_resume(void);
 
 /**
  * @brief 查询控制台是否挂起
  *
  * @return 1 已挂起，0 正常
  */
-int console_is_suspended(void);
+int mk_console_is_suspended(void);
 
 /**
  * @brief 从 UART 直接读取（绕过 console 层）
@@ -70,7 +70,7 @@ int console_is_suspended(void);
  * @param flags 打开标志（0=阻塞，O_NONBLOCK=非阻塞）
  * @return int 实际读取字节数，负值表示错误
  */
-int console_read_raw(uint8_t *buf, size_t len, int flags);
+int mk_console_read_raw(uint8_t *buf, size_t len, int flags);
 
 /**
  * @brief 向 UART 直接输出（无时间戳，无 spinlock）
@@ -80,7 +80,7 @@ int console_read_raw(uint8_t *buf, size_t len, int flags);
  *
  * @param c 字符
  */
-void console_putc_raw(int c);
+void mk_console_putc_raw(int c);
 
 /**
  * @brief 向 UART 批量直接输出（无时间戳，无 spinlock）
@@ -88,4 +88,4 @@ void console_putc_raw(int c);
  * @param data 数据缓冲区
  * @param len 数据长度
  */
-void console_write_raw(const uint8_t *data, size_t len);
+void mk_console_write_raw(const uint8_t *data, size_t len);

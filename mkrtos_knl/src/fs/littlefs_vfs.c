@@ -11,7 +11,7 @@
  * 支持可插拔块设备后端、线程安全、固定路径缓冲区、资源卸载。
  *
  * 设计要点：
- * - fs_priv (vfs_mount_t->priv) 指向 littlefs_fs_data_t，含 lfs_t/lfs_config 及缓冲区
+ * - fs_priv (mk_vfs_mount_t->priv) 指向 littlefs_fs_data_t，含 lfs_t/lfs_config 及缓冲区
  * - node->priv 指向 littlefs_node_priv_t，内含固定大小路径缓冲区（无堆碎片）
  * - file->priv 为 lfs_file_t*（普通文件）或 lfs_dir_t*（目录遍历）
  * - 路径相对于文件系统根目录（VFS 已剥离挂载前缀）
@@ -51,19 +51,19 @@
 /**
  * @brief 节点私有数据 — 固定大小路径缓冲区，避免堆碎片
  *
- * 替代之前每次 kmem_alloc 路径字符串的方式。
+ * 替代之前每次 mk_kmem_alloc 路径字符串的方式。
  * 每个节点分配一个此结构体，路径存储在固定数组中。
  */
 typedef struct littlefs_node_priv
 {
-    char path[LFS_VFS_PATH_MAX];  /* 完整路径，相对文件系统根 */
+    char path[MK_LFS_VFS_PATH_MAX];  /* 完整路径，相对文件系统根 */
 } littlefs_node_priv_t;
 
 /**
  * @brief LittleFS 挂载点私有数据
  *
  * 包含 lfs 实例、块设备配置以及所有预分配缓冲区。
- * 通过 vfs_mount_t->priv 访问，生命周期与挂载点一致。
+ * 通过 mk_vfs_mount_t->priv 访问，生命周期与挂载点一致。
  * 支持可插拔后端：外部可提供自定义的 lfs_config（含自有缓冲区），
  * 本结构体中的 buf_owned 标记哪些缓冲区由本模块管理。
  */
@@ -90,7 +90,7 @@ typedef struct littlefs_fs_data
 
     /* 线程安全 */
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
-    mutex_t lock;               /* 保护 lfs 和 cfg 的互斥锁 */
+    mk_mutex_t lock;               /* 保护 lfs 和 cfg 的互斥锁 */
 #endif
 } littlefs_fs_data_t;
 
@@ -119,13 +119,13 @@ typedef struct littlefs_file_priv
 static int littlefs_lock(const struct lfs_config *c)
 {
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)c->context;
-    return mutex_lock(&fs->lock);
+    return mk_mutex_lock(&fs->lock);
 }
 
 static int littlefs_unlock(const struct lfs_config *c)
 {
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)c->context;
-    return mutex_unlock(&fs->lock);
+    return mk_mutex_unlock(&fs->lock);
 }
 
 #endif /* CONFIG_VFS_LITTLEFS_THREADSAFE */
@@ -156,7 +156,7 @@ static int littlefs_vfs_to_lfs_flags(int vfs_flags)
     }
     else
     {
-        printk("littlefs: unknown access mode 0x%x, falling back to RDONLY\n",
+        mk_printk("littlefs: unknown access mode 0x%x, falling back to RDONLY\n",
                accmode);
         lfs_flags = LFS_O_RDONLY;
     }
@@ -172,7 +172,7 @@ static int littlefs_vfs_to_lfs_flags(int vfs_flags)
 /**
  * @brief 构建完整路径到固定大小缓冲区中
  *
- * @param dst         输出缓冲区（至少 LFS_VFS_PATH_MAX 字节）
+ * @param dst         输出缓冲区（至少 MK_LFS_VFS_PATH_MAX 字节）
  * @param dst_size    缓冲区大小
  * @param parent_path 父节点路径（如 "/dir"），根目录为 "/"
  * @param name        子节点名称
@@ -218,7 +218,7 @@ static int littlefs_build_path_to(char *dst, size_t dst_size,
 /**
  * @brief 从节点私有数据获取路径
  */
-static inline const char *littlefs_node_path(vfs_node_t *node)
+static inline const char *littlefs_node_path(mk_vfs_node_t *node)
 {
     if (!node || !node->priv) return NULL;
     littlefs_node_priv_t *np = (littlefs_node_priv_t *)node->priv;
@@ -230,7 +230,7 @@ static inline const char *littlefs_node_path(vfs_node_t *node)
  */
 static inline int littlefs_type_to_vfs(uint8_t lfs_type)
 {
-    return (lfs_type == LFS_TYPE_DIR) ? VFS_NODE_DIR : VFS_NODE_FILE;
+    return (lfs_type == LFS_TYPE_DIR) ? MK_VFS_NODE_DIR : MK_VFS_NODE_FILE;
 }
 
 /**
@@ -247,39 +247,39 @@ static inline lfs_t *littlefs_get_lfs(void *fs_priv)
  * ================================================================ */
 
 /**
- * @brief 分配并初始化 vfs_node_t（lookup/create 共用）
+ * @brief 分配并初始化 mk_vfs_node_t（lookup/create 共用）
  *
  * 分配节点结构体、名称副本、littlefs_node_priv_t，
- * 并调用 vfs_node_init 初始化。
+ * 并调用 mk_vfs_node_init 初始化。
  *
  * @param name      节点名（不含路径）
  * @param full_path 完整路径（相对文件系统根，写入 np->path）
  * @param type      VFS 节点类型
  * @param parent    父节点（用于继承 ops/fs_priv）
- * @return vfs_node_t* 成功返回节点，失败返回 NULL
+ * @return mk_vfs_node_t* 成功返回节点，失败返回 NULL
  */
-static vfs_node_t *littlefs_alloc_node(const char *name, const char *full_path,
-                                        int type, vfs_node_t *parent)
+static mk_vfs_node_t *littlefs_alloc_node(const char *name, const char *full_path,
+                                        int type, mk_vfs_node_t *parent)
 {
     if (!name || !full_path || !parent)
     {
         return NULL;
     }
 
-    vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+    mk_vfs_node_t *node = mk_kmem_alloc(sizeof(mk_vfs_node_t));
     if (!node) return NULL;
 
     size_t name_len = strlen(name) + 1;
-    char *name_copy = kmem_alloc(name_len);
-    if (!name_copy) { kmem_free(node); return NULL; }
+    char *name_copy = mk_kmem_alloc(name_len);
+    if (!name_copy) { mk_kmem_free(node); return NULL; }
     memcpy(name_copy, name, name_len);
 
-    littlefs_node_priv_t *np = kmem_alloc(sizeof(littlefs_node_priv_t));
-    if (!np) { kmem_free(name_copy); kmem_free(node); return NULL; }
-    strncpy(np->path, full_path, LFS_VFS_PATH_MAX - 1);
-    np->path[LFS_VFS_PATH_MAX - 1] = '\0';
+    littlefs_node_priv_t *np = mk_kmem_alloc(sizeof(littlefs_node_priv_t));
+    if (!np) { mk_kmem_free(name_copy); mk_kmem_free(node); return NULL; }
+    strncpy(np->path, full_path, MK_LFS_VFS_PATH_MAX - 1);
+    np->path[MK_LFS_VFS_PATH_MAX - 1] = '\0';
 
-    vfs_node_init(node, name_copy, type);
+    mk_vfs_node_init(node, name_copy, type);
     node->priv = np;
     node->ops = parent->ops;
     node->fs_priv = parent->fs_priv;
@@ -292,7 +292,7 @@ static vfs_node_t *littlefs_alloc_node(const char *name, const char *full_path,
  *
  * 分配 littlefs_node_priv_t 并将路径 "/" 写入其固定缓冲区。
  */
-static int littlefs_root_init(void *fs_priv, vfs_node_t *root)
+static int littlefs_root_init(void *fs_priv, mk_vfs_node_t *root)
 {
     (void)fs_priv;
 
@@ -301,14 +301,14 @@ static int littlefs_root_init(void *fs_priv, vfs_node_t *root)
         return -EINVAL;
     }
 
-    littlefs_node_priv_t *np = kmem_alloc(sizeof(littlefs_node_priv_t));
+    littlefs_node_priv_t *np = mk_kmem_alloc(sizeof(littlefs_node_priv_t));
     if (!np)
     {
         return -ENOMEM;
     }
 
-    strncpy(np->path, "/", LFS_VFS_PATH_MAX - 1);
-    np->path[LFS_VFS_PATH_MAX - 1] = '\0';
+    strncpy(np->path, "/", MK_LFS_VFS_PATH_MAX - 1);
+    np->path[MK_LFS_VFS_PATH_MAX - 1] = '\0';
     root->priv = np;
 
     return 0;
@@ -318,9 +318,9 @@ static int littlefs_root_init(void *fs_priv, vfs_node_t *root)
  * @brief 按名称查找子节点
  *
  * 在父节点路径缓冲区中构建子节点完整路径，
- * 调用 lfs_stat 确认存在性，然后创建 vfs_node_t。
+ * 调用 lfs_stat 确认存在性，然后创建 mk_vfs_node_t。
  */
-static vfs_node_t *littlefs_lookup(void *fs_priv, vfs_node_t *parent,
+static mk_vfs_node_t *littlefs_lookup(void *fs_priv, mk_vfs_node_t *parent,
                                    const char *name)
 {
     if (!fs_priv || !parent || !name || !parent->priv)
@@ -328,7 +328,7 @@ static vfs_node_t *littlefs_lookup(void *fs_priv, vfs_node_t *parent,
         return NULL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return NULL;
     }
@@ -337,13 +337,13 @@ static vfs_node_t *littlefs_lookup(void *fs_priv, vfs_node_t *parent,
     struct lfs_info info;
 
     /* 在栈上构建临时完整路径 */
-    char full_path[LFS_VFS_PATH_MAX];
+    char full_path[MK_LFS_VFS_PATH_MAX];
     int ret = littlefs_build_path_to(full_path, sizeof(full_path),
                                      littlefs_node_path(parent), name);
     if (ret < 0)
     {
         if (ret == -ENAMETOOLONG)
-            printk("littlefs: lookup path too long: parent=%s, name=%s\n",
+            mk_printk("littlefs: lookup path too long: parent=%s, name=%s\n",
                    littlefs_node_path(parent), name);
         return NULL;
     }
@@ -364,7 +364,7 @@ static vfs_node_t *littlefs_lookup(void *fs_priv, vfs_node_t *parent,
  *
  * 释放 littlefs_node_priv_t（含固定路径缓冲区）、名称和节点本身。
  */
-static void littlefs_release_node(void *fs_priv, vfs_node_t *node)
+static void littlefs_release_node(void *fs_priv, mk_vfs_node_t *node)
 {
     (void)fs_priv;
 
@@ -375,23 +375,23 @@ static void littlefs_release_node(void *fs_priv, vfs_node_t *node)
 
     if (node->priv)
     {
-        kmem_free(node->priv);
+        mk_kmem_free(node->priv);
         node->priv = NULL;
     }
 
     if (node->name)
     {
-        kmem_free((void *)node->name);
+        mk_kmem_free((void *)node->name);
     }
 
-    kmem_free(node);
+    mk_kmem_free(node);
 }
 
 /**
  * @brief 打开文件或目录
  */
-static int littlefs_open(void *fs_priv, vfs_node_t *node,
-                         vfs_file_t *file, int flags)
+static int littlefs_open(void *fs_priv, mk_vfs_node_t *node,
+                         mk_vfs_file_t *file, int flags)
 {
     if (!fs_priv || !node || !file || !node->priv)
     {
@@ -401,9 +401,9 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
     const char *path = littlefs_node_path(node);
 
-    if (node->type == VFS_NODE_DIR)
+    if (node->type == MK_VFS_NODE_DIR)
     {
-        lfs_dir_t *dir = kmem_alloc(sizeof(lfs_dir_t));
+        lfs_dir_t *dir = mk_kmem_alloc(sizeof(lfs_dir_t));
         if (!dir)
         {
             return -ENOMEM;
@@ -412,7 +412,7 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
         int ret = lfs_dir_open(lfs, dir, path);
         if (ret < 0)
         {
-            kmem_free(dir);
+            mk_kmem_free(dir);
             return ret;
         }
 
@@ -421,7 +421,7 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
     }
     else
     {
-        littlefs_file_priv_t *fp = kmem_alloc(sizeof(*fp));
+        littlefs_file_priv_t *fp = mk_kmem_alloc(sizeof(*fp));
         if (!fp)
         {
             return -ENOMEM;
@@ -431,7 +431,7 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
         int ret = lfs_file_open(lfs, &fp->lf, path, lfs_flags);
         if (ret < 0)
         {
-            kmem_free(fp);
+            mk_kmem_free(fp);
             return ret;
         }
 
@@ -446,7 +446,7 @@ static int littlefs_open(void *fs_priv, vfs_node_t *node,
 /**
  * @brief 关闭文件或目录
  */
-static int littlefs_close(void *fs_priv, vfs_file_t *file)
+static int littlefs_close(void *fs_priv, mk_vfs_file_t *file)
 {
     if (!fs_priv || !file)
     {
@@ -461,7 +461,7 @@ static int littlefs_close(void *fs_priv, vfs_file_t *file)
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
     int ret = 0;
 
-    if (file->node && file->node->type == VFS_NODE_DIR)
+    if (file->node && file->node->type == MK_VFS_NODE_DIR)
     {
         ret = lfs_dir_close(lfs, (lfs_dir_t *)file->priv);
     }
@@ -471,7 +471,7 @@ static int littlefs_close(void *fs_priv, vfs_file_t *file)
         ret = lfs_file_close(lfs, &fp->lf);
     }
 
-    kmem_free(file->priv);
+    mk_kmem_free(file->priv);
     file->priv = NULL;
 
     return ret;
@@ -480,7 +480,7 @@ static int littlefs_close(void *fs_priv, vfs_file_t *file)
 /**
  * @brief 读取文件内容
  */
-static ssize_t littlefs_read(void *fs_priv, vfs_file_t *file,
+static ssize_t littlefs_read(void *fs_priv, mk_vfs_file_t *file,
                              uint8_t *buf, size_t len)
 {
     if (!fs_priv || !file || !buf || !file->node)
@@ -488,7 +488,7 @@ static ssize_t littlefs_read(void *fs_priv, vfs_file_t *file,
         return -EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -523,7 +523,7 @@ static ssize_t littlefs_read(void *fs_priv, vfs_file_t *file,
 /**
  * @brief 写入文件内容
  */
-static ssize_t littlefs_write(void *fs_priv, vfs_file_t *file,
+static ssize_t littlefs_write(void *fs_priv, mk_vfs_file_t *file,
                               const uint8_t *buf, size_t len)
 {
     if (!fs_priv || !file || !buf || !file->node)
@@ -531,7 +531,7 @@ static ssize_t littlefs_write(void *fs_priv, vfs_file_t *file,
         return -EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -550,7 +550,7 @@ static ssize_t littlefs_write(void *fs_priv, vfs_file_t *file,
         lfs_soff_t size = lfs_file_size(lfs, &fp->lf);
         if (size < 0)
         {
-            printk("littlefs: lfs_file_size failed: %ld\n", (long)size);
+            mk_printk("littlefs: lfs_file_size failed: %ld\n", (long)size);
             return (ssize_t)size;
         }
         file->pos = (off_t)size;
@@ -578,7 +578,7 @@ static ssize_t littlefs_write(void *fs_priv, vfs_file_t *file,
 /**
  * @brief 文件定位 — VFS/LFS SEEK_SET/CUR/END 值相同
  */
-static off_t littlefs_lseek(void *fs_priv, vfs_file_t *file,
+static off_t littlefs_lseek(void *fs_priv, mk_vfs_file_t *file,
                             off_t offset, int whence)
 {
     if (!fs_priv || !file || !file->node)
@@ -586,7 +586,7 @@ static off_t littlefs_lseek(void *fs_priv, vfs_file_t *file,
         return (off_t)-EINVAL;
     }
 
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
     {
         return (off_t)-EISDIR;
     }
@@ -616,7 +616,7 @@ static off_t littlefs_lseek(void *fs_priv, vfs_file_t *file,
 /**
  * @brief ioctl — littlefs 不支持
  */
-static int littlefs_ioctl(void *fs_priv, vfs_file_t *file, int cmd, void *arg)
+static int littlefs_ioctl(void *fs_priv, mk_vfs_file_t *file, int cmd, void *arg)
 {
     (void)fs_priv;
     (void)file;
@@ -628,7 +628,7 @@ static int littlefs_ioctl(void *fs_priv, vfs_file_t *file, int cmd, void *arg)
 /**
  * @brief 获取文件/目录信息
  */
-static int littlefs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
+static int littlefs_stat(void *fs_priv, mk_vfs_node_t *node, struct stat *buf)
 {
     if (!fs_priv || !node || !buf || !node->priv)
     {
@@ -672,15 +672,15 @@ static int littlefs_stat(void *fs_priv, vfs_node_t *node, struct stat *buf)
 /**
  * @brief 读取目录项
  */
-static int littlefs_readdir(void *fs_priv, vfs_file_t *file,
-                            vfs_dirent_t *dirent)
+static int littlefs_readdir(void *fs_priv, mk_vfs_file_t *file,
+                            mk_vfs_dirent_t *dirent)
 {
     if (!fs_priv || !file || !dirent || !file->node)
     {
         return -EINVAL;
     }
 
-    if (file->node->type != VFS_NODE_DIR)
+    if (file->node->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
@@ -704,8 +704,8 @@ static int littlefs_readdir(void *fs_priv, vfs_file_t *file,
         }
     } while (strcmp(info.name, ".") == 0 || strcmp(info.name, "..") == 0);
 
-    strncpy(dirent->name, info.name, VFS_NAME_MAX - 1);
-    dirent->name[VFS_NAME_MAX - 1] = '\0';
+    strncpy(dirent->name, info.name, MK_VFS_NAME_MAX - 1);
+    dirent->name[MK_VFS_NAME_MAX - 1] = '\0';
     dirent->type = littlefs_type_to_vfs(info.type);
     dirent->size = (info.type == LFS_TYPE_REG) ? (size_t)info.size : 0;
 
@@ -715,21 +715,21 @@ static int littlefs_readdir(void *fs_priv, vfs_file_t *file,
 /**
  * @brief 创建目录
  */
-static int littlefs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
+static int littlefs_mkdir(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     if (!fs_priv || !parent || !name || !parent->priv)
     {
         return -EINVAL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
 
-    char full_path[LFS_VFS_PATH_MAX];
+    char full_path[MK_LFS_VFS_PATH_MAX];
     int ret = littlefs_build_path_to(full_path, sizeof(full_path),
                                      littlefs_node_path(parent), name);
     if (ret < 0)
@@ -745,21 +745,21 @@ static int littlefs_mkdir(void *fs_priv, vfs_node_t *parent, const char *name)
  *
  * lfs_remove 可删除文件和目录，VFS 层负责在上层区分二者语义。
  */
-static int littlefs_remove(void *fs_priv, vfs_node_t *parent, const char *name)
+static int littlefs_remove(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     if (!fs_priv || !parent || !name || !parent->priv)
     {
         return -EINVAL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
 
-    char full_path[LFS_VFS_PATH_MAX];
+    char full_path[MK_LFS_VFS_PATH_MAX];
     int ret = littlefs_build_path_to(full_path, sizeof(full_path),
                                      littlefs_node_path(parent), name);
     if (ret < 0)
@@ -773,7 +773,7 @@ static int littlefs_remove(void *fs_priv, vfs_node_t *parent, const char *name)
 /**
  * @brief 删除空目录
  */
-static int littlefs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
+static int littlefs_rmdir(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     return littlefs_remove(fs_priv, parent, name);
 }
@@ -781,7 +781,7 @@ static int littlefs_rmdir(void *fs_priv, vfs_node_t *parent, const char *name)
 /**
  * @brief 删除文件
  */
-static int littlefs_unlink(void *fs_priv, vfs_node_t *parent, const char *name)
+static int littlefs_unlink(void *fs_priv, mk_vfs_node_t *parent, const char *name)
 {
     return littlefs_remove(fs_priv, parent, name);
 }
@@ -790,8 +790,8 @@ static int littlefs_unlink(void *fs_priv, vfs_node_t *parent, const char *name)
  * @brief 重命名/移动文件或目录
  */
 static int littlefs_rename(void *fs_priv,
-                           vfs_node_t *old_parent, const char *old_name,
-                           vfs_node_t *new_parent, const char *new_name)
+                           mk_vfs_node_t *old_parent, const char *old_name,
+                           mk_vfs_node_t *new_parent, const char *new_name)
 {
     if (!fs_priv || !old_parent || !new_parent || !old_name || !new_name)
     {
@@ -803,16 +803,16 @@ static int littlefs_rename(void *fs_priv,
         return -EIO;
     }
 
-    if (old_parent->type != VFS_NODE_DIR ||
-        new_parent->type != VFS_NODE_DIR)
+    if (old_parent->type != MK_VFS_NODE_DIR ||
+        new_parent->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
 
-    char old_path[LFS_VFS_PATH_MAX];
-    char new_path[LFS_VFS_PATH_MAX];
+    char old_path[MK_LFS_VFS_PATH_MAX];
+    char new_path[MK_LFS_VFS_PATH_MAX];
 
     int ret = littlefs_build_path_to(old_path, sizeof(old_path),
                                      littlefs_node_path(old_parent), old_name);
@@ -828,7 +828,7 @@ static int littlefs_rename(void *fs_priv,
 /**
  * @brief 创建新节点（O_CREAT 支持）
  */
-static vfs_node_t *littlefs_create(void *fs_priv, vfs_node_t *parent,
+static mk_vfs_node_t *littlefs_create(void *fs_priv, mk_vfs_node_t *parent,
                                    const char *name, int type)
 {
     if (!fs_priv || !parent || !name || !parent->priv)
@@ -836,30 +836,30 @@ static vfs_node_t *littlefs_create(void *fs_priv, vfs_node_t *parent,
         return NULL;
     }
 
-    if (parent->type != VFS_NODE_DIR)
+    if (parent->type != MK_VFS_NODE_DIR)
     {
         return NULL;
     }
 
     lfs_t *lfs = littlefs_get_lfs(fs_priv);
 
-    char full_path[LFS_VFS_PATH_MAX];
+    char full_path[MK_LFS_VFS_PATH_MAX];
     int ret = littlefs_build_path_to(full_path, sizeof(full_path),
                                      littlefs_node_path(parent), name);
     if (ret < 0)
     {
         if (ret == -ENAMETOOLONG)
-            printk("littlefs: create path too long: parent=%s, name=%s\n",
+            mk_printk("littlefs: create path too long: parent=%s, name=%s\n",
                    littlefs_node_path(parent), name);
         return NULL;
     }
 
-    if (type == VFS_NODE_DIR)
+    if (type == MK_VFS_NODE_DIR)
     {
         ret = lfs_mkdir(lfs, full_path);
         if (ret < 0)
         {
-            printk("littlefs: lfs_mkdir(%s) failed: %d\n", full_path, ret);
+            mk_printk("littlefs: lfs_mkdir(%s) failed: %d\n", full_path, ret);
             return NULL;
         }
     }
@@ -870,7 +870,7 @@ static vfs_node_t *littlefs_create(void *fs_priv, vfs_node_t *parent,
                             LFS_O_WRONLY | LFS_O_CREAT);
         if (ret < 0)
         {
-            printk("littlefs: lfs_file_open(%s) failed: %d\n", full_path, ret);
+            mk_printk("littlefs: lfs_file_open(%s) failed: %d\n", full_path, ret);
             return NULL;
         }
         lfs_file_close(lfs, &tmp);
@@ -891,9 +891,9 @@ static int littlefs_format(void *fs_priv, const char *drv_name,
 /**
  * @brief 截断文件 — 通过 lfs_file_truncate 实现
  */
-static int littlefs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+static int littlefs_truncate(void *fs_priv, mk_vfs_node_t *node, off_t size)
 {
-    if (!fs_priv || !node || node->type != VFS_NODE_FILE)
+    if (!fs_priv || !node || node->type != MK_VFS_NODE_FILE)
     {
         return -EINVAL;
     }
@@ -915,7 +915,7 @@ static int littlefs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
     return (ret < 0) ? ret : 0;
 }
 
-static int littlefs_poll(void *fs_priv, vfs_file_t *file, int events)
+static int littlefs_poll(void *fs_priv, mk_vfs_file_t *file, int events)
 {
     (void)fs_priv;
 
@@ -923,14 +923,14 @@ static int littlefs_poll(void *fs_priv, vfs_file_t *file, int events)
         return POLLERR;
 
     /* 目录不支持 poll */
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
         return POLLERR;
 
     /* 普通文件始终可读写 */
     return events & (POLLIN | POLLOUT);
 }
 
-static const vfs_fs_ops_t littlefs_ops = {
+static const mk_vfs_fs_ops_t littlefs_ops = {
     .open         = littlefs_open,
     .close        = littlefs_close,
     .read         = littlefs_read,
@@ -953,7 +953,7 @@ static const vfs_fs_ops_t littlefs_ops = {
     .truncate     = littlefs_truncate,
 };
 
-static vfs_type_t littlefs_type = {
+static mk_vfs_type_t littlefs_type = {
     .name = "littlefs",
     .ops  = &littlefs_ops,
 };
@@ -974,19 +974,19 @@ static int littlefs_try_mount_or_format(lfs_t *lfs, struct lfs_config *cfg)
     int ret = lfs_mount(lfs, cfg);
     if (ret < 0)
     {
-        printk("littlefs: mount failed (%d), trying format...\n", ret);
+        mk_printk("littlefs: mount failed (%d), trying format...\n", ret);
         /* 失败的 lfs_mount 会修改 lfs_t 内部状态，
          * lfs_format 需要干净的 lfs 实例，否则会破坏堆内存 */
         memset(lfs, 0, sizeof(*lfs));
         ret = lfs_format(lfs, cfg);
         if (ret < 0)
         {
-            printk("littlefs: format failed: %d\n", ret);
+            mk_printk("littlefs: format failed: %d\n", ret);
             return ret;
         }
         ret = lfs_mount(lfs, cfg);
         if (ret < 0)
-            printk("littlefs: remount after format failed: %d\n", ret);
+            mk_printk("littlefs: remount after format failed: %d\n", ret);
     }
     return ret;
 }
@@ -994,9 +994,9 @@ static int littlefs_try_mount_or_format(lfs_t *lfs, struct lfs_config *cfg)
 /**
  * @brief 注册 littlefs 文件系统类型
  */
-int littlefs_init(void)
+int mk_littlefs_init(void)
 {
-    return vfs_register_fs_type(&littlefs_type);
+    return mk_vfs_register_fs_type(&littlefs_type);
 }
 
 /**
@@ -1010,7 +1010,7 @@ int littlefs_init(void)
  * @param cfg    预配置的 lfs_config（必须已填充块设备回调）
  * @param fs_data 可为 NULL（由本函数分配），或外部提供的结构体
  */
-int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
+int mk_littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
                                void *fs_data)
 {
     int ret;
@@ -1035,7 +1035,7 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
     }
     else
     {
-        fs = kmem_alloc(sizeof(littlefs_fs_data_t));
+        fs = mk_kmem_alloc(sizeof(littlefs_fs_data_t));
         if (!fs) return -ENOMEM;
         memset(fs, 0, sizeof(littlefs_fs_data_t));
         fs->fs_data_owned = 1;
@@ -1048,7 +1048,7 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
     /* 仅在调用者未提供 lock/unlock 时设置默认回调 */
     if (!fs->cfg.lock)
     {
-        mutex_init(&fs->lock);
+        mk_mutex_init(&fs->lock);
         fs->cfg.lock   = littlefs_lock;
         fs->cfg.unlock = littlefs_unlock;
     }
@@ -1059,14 +1059,14 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
     if (ret < 0) goto err_free_fs;
 
     /* 注册到 VFS */
-    vfs_type_t *type = vfs_find_fs_type("littlefs");
+    mk_vfs_type_t *type = mk_vfs_find_fs_type("littlefs");
     if (!type)
     {
         ret = -ENODEV;
         goto err_unmount;
     }
 
-    ret = vfs_mount(path, type, fs, 0);
+    ret = mk_vfs_mount(path, type, fs, 0);
     if (ret < 0) goto err_unmount;
 
     return 0;
@@ -1074,7 +1074,7 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
 err_unmount:
     lfs_unmount(&fs->lfs);
 err_free_fs:
-    if (fs->fs_data_owned) kmem_free(fs);
+    if (fs->fs_data_owned) mk_kmem_free(fs);
     return ret;
 }
 
@@ -1083,16 +1083,16 @@ err_free_fs:
  *
  * 从 VFS 卸载 → lfs_unmount → 销毁块设备 → 释放缓冲区。
  */
-int littlefs_destroy_mount(const char *path)
+int mk_littlefs_destroy_mount(const char *path)
 {
     if (!path) return -EINVAL;
 
     /* 获取挂载点信息 */
-    vfs_node_t *node = NULL;
-    vfs_mount_t *mount = NULL;
-    int ret = vfs_lookup(path, &node, &mount);
+    mk_vfs_node_t *node = NULL;
+    mk_vfs_mount_t *mount = NULL;
+    int ret = mk_vfs_lookup(path, &node, &mount);
     if (ret < 0) return ret;
-    if (node) vfs_node_ref_dec(node);
+    if (node) mk_vfs_node_ref_dec(node);
     if (!mount || !mount->priv) return -EINVAL;
 
     littlefs_fs_data_t *fs = (littlefs_fs_data_t *)mount->priv;
@@ -1107,21 +1107,21 @@ int littlefs_destroy_mount(const char *path)
         fs->buf_owned_rambd = 0;
     }
 
-    /* 释放块设备引用（必须先释放，不受后续 vfs_umount 结果影响） */
+    /* 释放块设备引用（必须先释放，不受后续 mk_vfs_umount 结果影响） */
     {
-        blkdev_t *fmt_bdev = (blkdev_t *)fs->cfg.context;
-        if (fmt_bdev) blkdev_put(fmt_bdev);
+        mk_blkdev_t *fmt_bdev = (mk_blkdev_t *)fs->cfg.context;
+        if (fmt_bdev) mk_blkdev_put(fmt_bdev);
     }
 
     /* 从 VFS 卸载 */
-    ret = vfs_umount(path);
+    ret = mk_vfs_umount(path);
 
-    /* 释放缓冲区和 fs_data（无论 vfs_umount 成功与否，lfs 已卸） */
-    if (fs->buf_owned_lookahead) kmem_free(fs->lookahead_buf);
-    if (fs->buf_owned_prog)      kmem_free(fs->prog_buf);
-    if (fs->buf_owned_read)      kmem_free(fs->read_buf);
-    if (fs->buf_owned_block)     kmem_free(fs->block_buf);
-    if (fs->fs_data_owned)       kmem_free(fs);
+    /* 释放缓冲区和 fs_data（无论 mk_vfs_umount 成功与否，lfs 已卸） */
+    if (fs->buf_owned_lookahead) mk_kmem_free(fs->lookahead_buf);
+    if (fs->buf_owned_prog)      mk_kmem_free(fs->prog_buf);
+    if (fs->buf_owned_read)      mk_kmem_free(fs->read_buf);
+    if (fs->buf_owned_block)     mk_kmem_free(fs->block_buf);
+    if (fs->fs_data_owned)       mk_kmem_free(fs);
 
     return ret;
 }
@@ -1129,7 +1129,7 @@ int littlefs_destroy_mount(const char *path)
 /* ================================================================
  * blkdev → lfs_config 桥接回调
  *
- * context 直接指向 blkdev_t 指针。
+ * context 直接指向 mk_blkdev_t 指针。
  *
  * 锁策略：
  * - LFS_THREADSAFE 启用时：LittleFS 的 lock/unlock 回调持有 dev->lock，
@@ -1137,7 +1137,7 @@ int littlefs_destroy_mount(const char *path)
  *   NOTE: 裸 ops 调用绕过 blkdev 统计/引用计数等中间层；若 blkdev
  *   未来添加钩子（如磨损均衡、调试跟踪），此处需同步更新。
  * - LFS_THREADSAFE 禁用时：read/prog/erase/sync 回调调用带锁的
- *   blkdev_read/blkdev_write 等接口（自给自足）。
+ *   mk_blkdev_read/mk_blkdev_write 等接口（自给自足）。
  * ================================================================ */
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
@@ -1147,7 +1147,7 @@ int littlefs_destroy_mount(const char *path)
 static int blkdev_lfs_read(const struct lfs_config *c, lfs_block_t block,
                            lfs_off_t off, void *buffer, lfs_size_t size)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
     return dev->ops->read(dev->priv, (uint32_t)block, (uint32_t)off,
                           buffer, (uint32_t)size);
 }
@@ -1155,33 +1155,33 @@ static int blkdev_lfs_read(const struct lfs_config *c, lfs_block_t block,
 static int blkdev_lfs_prog(const struct lfs_config *c, lfs_block_t block,
                            lfs_off_t off, const void *buffer, lfs_size_t size)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
     return dev->ops->write(dev->priv, (uint32_t)block, (uint32_t)off,
                            buffer, (uint32_t)size);
 }
 
 static int blkdev_lfs_erase(const struct lfs_config *c, lfs_block_t block)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
     return dev->ops->erase(dev->priv, (uint32_t)block);
 }
 
 static int blkdev_lfs_sync(const struct lfs_config *c)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
     return dev->ops->sync(dev->priv);
 }
 
 static int blkdev_lfs_lock(const struct lfs_config *c)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return mutex_lock(&dev->lock);
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_mutex_lock(&dev->lock);
 }
 
 static int blkdev_lfs_unlock(const struct lfs_config *c)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return mutex_unlock(&dev->lock);
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_mutex_unlock(&dev->lock);
 }
 
 #else /* !CONFIG_VFS_LITTLEFS_THREADSAFE */
@@ -1191,29 +1191,29 @@ static int blkdev_lfs_unlock(const struct lfs_config *c)
 static int blkdev_lfs_read(const struct lfs_config *c, lfs_block_t block,
                            lfs_off_t off, void *buffer, lfs_size_t size)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return blkdev_read(dev, (uint32_t)block, (uint32_t)off,
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_blkdev_read(dev, (uint32_t)block, (uint32_t)off,
                        buffer, (uint32_t)size);
 }
 
 static int blkdev_lfs_prog(const struct lfs_config *c, lfs_block_t block,
                            lfs_off_t off, const void *buffer, lfs_size_t size)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return blkdev_write(dev, (uint32_t)block, (uint32_t)off,
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_blkdev_write(dev, (uint32_t)block, (uint32_t)off,
                         buffer, (uint32_t)size);
 }
 
 static int blkdev_lfs_erase(const struct lfs_config *c, lfs_block_t block)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return blkdev_erase(dev, (uint32_t)block);
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_blkdev_erase(dev, (uint32_t)block);
 }
 
 static int blkdev_lfs_sync(const struct lfs_config *c)
 {
-    blkdev_t *dev = (blkdev_t *)c->context;
-    return blkdev_sync(dev);
+    mk_blkdev_t *dev = (mk_blkdev_t *)c->context;
+    return mk_blkdev_sync(dev);
 }
 
 #endif /* CONFIG_VFS_LITTLEFS_THREADSAFE */
@@ -1222,7 +1222,7 @@ static int blkdev_lfs_sync(const struct lfs_config *c)
  * littlefs_mount_setup — VFS mount_setup 回调
  *
  * 根据 drv_name 查找 blkdev → 构建 lfs_config → lfs_mount。
- * 返回 fs_data 作为 vfs_mount 的 priv，失败返回 NULL。
+ * 返回 fs_data 作为 mk_vfs_mount 的 priv，失败返回 NULL。
  * ================================================================ */
 
 static void *littlefs_mount_setup(const char *drv_name, int flags)
@@ -1230,7 +1230,7 @@ static void *littlefs_mount_setup(const char *drv_name, int flags)
     lfs_size_t block_size, block_count, cache_size;
     int ret;
     littlefs_fs_data_t *fs;
-    blkdev_t *bdev;
+    mk_blkdev_t *bdev;
 
     (void)flags;
 
@@ -1240,7 +1240,7 @@ static void *littlefs_mount_setup(const char *drv_name, int flags)
     }
 
     /* 1. 查找块设备 */
-    bdev = blkdev_find(drv_name);
+    bdev = mk_blkdev_find(drv_name);
     if (!bdev)
     {
         return NULL;
@@ -1257,19 +1257,19 @@ static void *littlefs_mount_setup(const char *drv_name, int flags)
     }
 
     /* 3. 分配 fs_data */
-    fs = kmem_alloc(sizeof(*fs));
+    fs = mk_kmem_alloc(sizeof(*fs));
     if (!fs)
     {
-        blkdev_put(bdev);
+        mk_blkdev_put(bdev);
         return NULL;
     }
     memset(fs, 0, sizeof(*fs));
     fs->fs_data_owned = 1;
 
     /* 4. 分配缓冲区 */
-    fs->read_buf      = kmem_alloc(cache_size);
-    fs->prog_buf      = kmem_alloc(cache_size);
-    fs->lookahead_buf = kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
+    fs->read_buf      = mk_kmem_alloc(cache_size);
+    fs->prog_buf      = mk_kmem_alloc(cache_size);
+    fs->lookahead_buf = mk_kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
 
     if (!fs->read_buf || !fs->prog_buf || !fs->lookahead_buf)
     {
@@ -1302,7 +1302,7 @@ static void *littlefs_mount_setup(const char *drv_name, int flags)
     cfg->lookahead_buffer = fs->lookahead_buf;
 
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
-    mutex_init(&fs->lock);
+    mk_mutex_init(&fs->lock);
     cfg->lock   = blkdev_lfs_lock;
     cfg->unlock = blkdev_lfs_unlock;
 #endif
@@ -1314,25 +1314,25 @@ static void *littlefs_mount_setup(const char *drv_name, int flags)
     return fs;
 
 err_free:
-    if (fs->lookahead_buf) kmem_free(fs->lookahead_buf);
-    if (fs->prog_buf)      kmem_free(fs->prog_buf);
-    if (fs->read_buf)      kmem_free(fs->read_buf);
-    kmem_free(fs);
-    blkdev_put(bdev);
+    if (fs->lookahead_buf) mk_kmem_free(fs->lookahead_buf);
+    if (fs->prog_buf)      mk_kmem_free(fs->prog_buf);
+    if (fs->read_buf)      mk_kmem_free(fs->read_buf);
+    mk_kmem_free(fs);
+    mk_blkdev_put(bdev);
     return NULL;
 }
 
 /* ================================================================
  * littlefs_format — 格式化块设备为 littlefs
  *
- * 通过 VFS vfs_fs_ops_t.format 回调调用。
+ * 通过 VFS mk_vfs_fs_ops_t.format 回调调用。
  * 可使用 FS 专属选项：-b <block_size> -c <block_count> -s <cache_size>
  * ================================================================ */
 
 static int littlefs_format(void *fs_priv, const char *drv_name,
                            int argc, char *argv[])
 {
-    blkdev_t *bdev;
+    mk_blkdev_t *bdev;
     struct lfs_config *cfg = NULL;
     lfs_t *lfs = NULL;
     uint8_t *read_buf = NULL, *prog_buf = NULL, *lookahead_buf = NULL;
@@ -1341,7 +1341,7 @@ static int littlefs_format(void *fs_priv, const char *drv_name,
 
     (void)fs_priv;
 
-    bdev = blkdev_find(drv_name);
+    bdev = mk_blkdev_find(drv_name);
     if (!bdev) return -1;
 
     block_size  = bdev->block_size;
@@ -1362,11 +1362,11 @@ static int littlefs_format(void *fs_priv, const char *drv_name,
     if (block_size == 0)  block_size  = CONFIG_VFS_LITTLEFS_BLOCK_SIZE;
     if (block_count == 0) block_count = CONFIG_VFS_LITTLEFS_BLOCK_COUNT;
 
-    read_buf      = kmem_alloc(cache_size);
-    prog_buf      = kmem_alloc(cache_size);
-    lookahead_buf = kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
-    lfs           = kmem_alloc(sizeof(*lfs));
-    cfg           = kmem_alloc(sizeof(*cfg));
+    read_buf      = mk_kmem_alloc(cache_size);
+    prog_buf      = mk_kmem_alloc(cache_size);
+    lookahead_buf = mk_kmem_alloc(LFS_VFS_LOOKAHEAD_SIZE);
+    lfs           = mk_kmem_alloc(sizeof(*lfs));
+    cfg           = mk_kmem_alloc(sizeof(*cfg));
     if (!read_buf || !prog_buf || !lookahead_buf || !lfs || !cfg)
     {
         ret = -1;
@@ -1399,12 +1399,12 @@ static int littlefs_format(void *fs_priv, const char *drv_name,
     ret = lfs_format(lfs, cfg);
 
 cleanup:
-    if (read_buf)      kmem_free(read_buf);
-    if (prog_buf)      kmem_free(prog_buf);
-    if (lookahead_buf) kmem_free(lookahead_buf);
-    if (lfs)           kmem_free(lfs);
-    if (cfg)           kmem_free(cfg);
-    blkdev_put(bdev);
+    if (read_buf)      mk_kmem_free(read_buf);
+    if (prog_buf)      mk_kmem_free(prog_buf);
+    if (lookahead_buf) mk_kmem_free(lookahead_buf);
+    if (lfs)           mk_kmem_free(lfs);
+    if (cfg)           mk_kmem_free(cfg);
+    mk_blkdev_put(bdev);
     return ret;
 }
 

@@ -16,14 +16,14 @@ int appfs_init(fs_info_t *fs)
     fs->cb.hw_init_fs_for_block(fs);
     fs_info_t *fs_info = (fs_info_t *)fs->mem_addr;
 
-    printk("fs->mem_addr:0x%lx\n", fs->mem_addr);
+    mk_printk("fs->mem_addr:0x%lx\n", fs->mem_addr);
     fs->save = fs_info->save;
 
     /* 掉电保护：恢复中断的 dirinfo 操作 */
     ret = appfs_dirinfo_recover(fs);
     if (ret < 0)
     {
-        printk("appfs: dirinfo recover failed (ret=%d)\n", ret);
+        mk_printk("appfs: dirinfo recover failed (ret=%d)\n", ret);
     }
 
     return ret;
@@ -285,7 +285,7 @@ int appfs_find_set_blocks(fs_info_t *info, int *st, int *end, int count)
     }
     if (count_cur < count)
     {
-        printk("appfs mem is low.\n");
+        mk_printk("appfs mem is low.\n");
         return -1;
     }
 __next:
@@ -357,7 +357,7 @@ int appfs_find_blocks(fs_info_t *info, int *st, int *end, int count)
     }
     if (count_cur < count)
     {
-        printk("appfs mem is low.\n");
+        mk_printk("appfs mem is low.\n");
         return -1;
     }
 __find_done:
@@ -523,7 +523,7 @@ int appfs_dirinfo_recover(fs_info_t *info)
     /* 4. 校验备份数据合理性（防止部分写入的备份被错误恢复） */
     if (!appfs_dirinfo_block_looks_valid(info, info->buf))
     {
-        printk("appfs: backup data corrupted, discarding\n");
+        mk_printk("appfs: backup data corrupted, discarding\n");
         ret = info->cb.hw_erase_block(info, backup);
         return ret < 0 ? ret : 0;
     }
@@ -553,7 +553,7 @@ int appfs_dirinfo_recover(fs_info_t *info)
     }
 
     /* 6. 目标块损坏（全 0xFF），从备份恢复 */
-    printk("appfs: recovering dirinfo block %d from backup\n",
+    mk_printk("appfs: recovering dirinfo block %d from backup\n",
            (int)target_block);
 
     ret = info->cb.hw_read_block(info, backup, info->buf, bs);
@@ -1124,12 +1124,12 @@ int appfs_delete_file(fs_info_t *info, const char *name)
     dir_info = appfs_find_file_by_name(info, name);
     if (dir_info == NULL)
     {
-        printk("file is not found!\n");
+        mk_printk("file is not found!\n");
         return -1;
     }
     if (dir_info->ref != 0)
     {
-        printk("delete filed, ref not is 0.\n");
+        mk_printk("delete filed, ref not is 0.\n");
         return -1;
     }
 
@@ -1140,7 +1140,7 @@ int appfs_delete_file(fs_info_t *info, const char *name)
     ret = appfs_delete_dirinfo_by_name(info, name);
     if (ret < 0)
     {
-        printk("delete dirinfo failed!\n");
+        mk_printk("delete dirinfo failed!\n");
         return ret;
     }
 
@@ -1285,7 +1285,7 @@ int appfs_file_resize(fs_info_t *info, const char *name, int size)
     dir_info = appfs_find_file_by_name(info, name);
     if (dir_info == NULL)
     {
-        printk("file is not found!\n");
+        mk_printk("file is not found!\n");
         return -1;
     }
 
@@ -1527,7 +1527,7 @@ static int print_files_cb(fs_info_t *info, dir_info_t *entry,
     (void)info; (void)blk; (void)idx; (void)user;
     if (entry->name[0] == '\0')
         return 0;
-    printk("name:%s, block_inx:%d, size:%d\n", entry->name, entry->block_inx, entry->size);
+    mk_printk("name:%s, block_inx:%d, size:%d\n", entry->name, entry->block_inx, entry->size);
     return 0;
 }
 

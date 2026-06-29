@@ -35,8 +35,8 @@
 static uint8_t ssd0323_fb[4096];
 
 /* 缓存的 SPI/GPIO 指针 (init 时填充) */
-static spi_bus_t   *ssd0323_spi   = NULL;
-static gpio_chip_t *ssd0323_gpiod = NULL;
+static mk_spi_bus_t   *ssd0323_spi   = NULL;
+static mk_gpio_chip_t *ssd0323_gpiod = NULL;
 
 /* ================================================================
  * 底层硬件操作
@@ -54,7 +54,7 @@ static int ssd0323_write_cmd(uint8_t cmd)
     ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
     if (ret < 0) return ret;
 
-    ret = spi_transfer(ssd0323_spi, &cmd, NULL, 1, 0);
+    ret = mk_spi_transfer(ssd0323_spi, &cmd, NULL, 1, 0);
     return (ret > 0) ? 0 : ret;
 }
 
@@ -70,7 +70,7 @@ static int ssd0323_write_data(const uint8_t *data, size_t len)
     ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 1);
     if (ret < 0) return ret;
 
-    ret = spi_transfer(ssd0323_spi, data, NULL, len, 0);
+    ret = mk_spi_transfer(ssd0323_spi, data, NULL, len, 0);
     return (ret > 0) ? 0 : ret;
 }
 
@@ -88,7 +88,7 @@ static int ssd0323_set_column(uint8_t start, uint8_t end)
     ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
     if (ret < 0) return ret;
 
-    ret = spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
+    ret = mk_spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
     return (ret > 0) ? 0 : ret;
 }
 
@@ -106,7 +106,7 @@ static int ssd0323_set_row(uint8_t start, uint8_t end)
     ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
     if (ret < 0) return ret;
 
-    ret = spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
+    ret = mk_spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
     return (ret > 0) ? 0 : ret;
 }
 
@@ -114,7 +114,7 @@ static int ssd0323_set_row(uint8_t start, uint8_t end)
  * 驱动操作接口实现
  * ================================================================ */
 
-static int ssd0323_init(disp_dev_t *dev)
+static int ssd0323_init(mk_disp_dev_t *dev)
 {
     (void)dev;
 
@@ -140,7 +140,7 @@ static int ssd0323_init(disp_dev_t *dev)
     return 0;
 }
 
-static void ssd0323_deinit(disp_dev_t *dev)
+static void ssd0323_deinit(mk_disp_dev_t *dev)
 {
     (void)dev;
     /* 无资源需要释放 */
@@ -259,7 +259,7 @@ static void ssd0323_draw_demo(uint8_t *fb)
  * @param dev  显示设备
  * @param rect 脏矩形 (NULL=全屏, 非NULL=增量)
  */
-static int ssd0323_flush(disp_dev_t *dev, const disp_rect_t *rect)
+static int ssd0323_flush(mk_disp_dev_t *dev, const mk_disp_rect_t *rect)
 {
     uint8_t  col_start, col_end;
     uint8_t  row_start, row_end;
@@ -301,7 +301,7 @@ static int ssd0323_flush(disp_dev_t *dev, const disp_rect_t *rect)
     return 0;
 }
 
-static const disp_ops_t ssd0323_ops = {
+static const mk_disp_ops_t ssd0323_ops = {
     .init   = ssd0323_init,
     .deinit = ssd0323_deinit,
     .flush  = ssd0323_flush,
@@ -311,7 +311,7 @@ static const disp_ops_t ssd0323_ops = {
  * 设备实例
  * ================================================================ */
 
-static disp_dev_t ssd0323_dev = {
+static mk_disp_dev_t ssd0323_dev = {
     .name = "fb0",
     .fb   = ssd0323_fb,
     .info = {
@@ -333,15 +333,15 @@ static disp_dev_t ssd0323_dev = {
  * 查找 SPI1 和 GPIOD，初始化硬件，配置通信接口，
  * 注册显示设备，执行 OLED 初始化序列并绘制开机画面。
  *
- * 优先级 104 (INIT_ONBOOT) — 晚于 GPIO/SPI 驱动注册 (103)，
- * 确保 spi_bus_find_by_name / gpio_chip_find_by_name 能找到对应设备。
+ * 优先级 104 (MK_INIT_ONBOOT) — 晚于 GPIO/SPI 驱动注册 (103)，
+ * 确保 mk_spi_bus_find_by_name / gpio_chip_find_by_name 能找到对应设备。
  */
 static void ssd0323_drv_init(void)
 {
     int ret;
 
     /* 1. 查找 SPI1 总线 */
-    ssd0323_spi = spi_bus_find_by_name("spi0");
+    ssd0323_spi = mk_spi_bus_find_by_name("spi0");
     if (!ssd0323_spi)
     {
         return; /* SPI1 未注册 (spi_stm32_init 尚未执行或 SPI1 未使能) */
@@ -366,7 +366,7 @@ static void ssd0323_drv_init(void)
 
     /* 4. 配置 SPI1 为 SSD0323 所需参数 (主模式, 8-bit, CPOL=Low, CPHA=1Edge, MSB, Soft NSS) */
     {
-        spi_config_t spi_cfg = {
+        mk_spi_config_t spi_cfg = {
             .mode      = SPI_Mode_Master,
             .direction = SPI_Direction_2Lines_FullDuplex,
             .data_size = SPI_DataSize_8b,
@@ -386,7 +386,7 @@ static void ssd0323_drv_init(void)
 
     /* 5. 配置 GPIOD pin 10 为推挽输出 (OLED D/C# 控制线) */
     {
-        gpio_pin_config_t pin_cfg = {
+        mk_gpio_pin_config_t pin_cfg = {
             .pin   = 10,
             .mode  = GPIO_Mode_OUT,
             .otype = GPIO_OType_PP,
@@ -402,7 +402,7 @@ static void ssd0323_drv_init(void)
     }
 
     /* 6. 注册显示设备 (注册 chardev /dev/fb0) */
-    ret = disp_dev_register(&ssd0323_dev);
+    ret = mk_disp_dev_register(&ssd0323_dev);
     if (ret < 0)
     {
         return;
@@ -416,4 +416,4 @@ static void ssd0323_drv_init(void)
     ssd0323_flush(&ssd0323_dev, NULL);
 }
 
-INIT_ONBOOT(ssd0323_drv_init);
+MK_INIT_ONBOOT(ssd0323_drv_init);

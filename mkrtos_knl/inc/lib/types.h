@@ -49,14 +49,14 @@ typedef umword_t pid_t;
 /**
  * @brief 超时永久等待哨兵值
  *
- * 超时参数语义：0 = 不等待（立即返回），WAIT_FOREVER = 永久等待。
+ * 超时参数语义：0 = 不等待（立即返回），MK_WAIT_FOREVER = 永久等待。
  * 用于 umword_t 类型的 timeout_ticks / timeout_ms 参数。
  */
-#define WAIT_FOREVER    ((umword_t)0xFFFFFFFF)
+#define MK_WAIT_FOREVER    ((umword_t)0xFFFFFFFF)
 
 /**
  * @brief 超时永久等待哨兵值（纳秒版本）
  *
  * 用于 uint64_t 类型的 timeout_ns 参数。
  */
-#define WAIT_FOREVER_NS ((uint64_t)0xFFFFFFFFFFFFFFFF)
+#define MK_WAIT_FOREVER_NS ((uint64_t)0xFFFFFFFFFFFFFFFF)

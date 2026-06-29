@@ -32,7 +32,7 @@
 #include <assert.h>
 
 /* ================================================================
- * 调试开关：设为 1 开启 mpu_mem_alloc 可视化调试输出
+ * 调试开关：设为 1 开启 mk_mpu_mem_alloc 可视化调试输出
  * ================================================================ */
 #define MPU_MEM_DEBUG 1
 
@@ -48,9 +48,9 @@
  */
 #define MPU_DECOMPOSE_MAX_DEPTH CONFIG_REGION_NUM
 
-/* 编译期守卫：确保 mpu_cover_t 容量不小于理论最小要求 */
-_Static_assert(MPU_COVER_MAX_REGIONS >= 3,
-               "MPU_COVER_MAX_REGIONS must be >= 3 (theoretical min for any range)");
+/* 编译期守卫：确保 mk_mpu_cover_t 容量不小于理论最小要求 */
+_Static_assert(MK_MPU_COVER_MAX_REGIONS >= 3,
+               "MK_MPU_COVER_MAX_REGIONS must be >= 3 (theoretical min for any range)");
 
 /*
  * 静态存储：替代 mpu_decompose_n 栈上的 best[] 和 tmp[] 大数组。
@@ -62,15 +62,15 @@ _Static_assert(MPU_COVER_MAX_REGIONS >= 3,
  * 线程安全：mpu_decompose_n 仅在单线程上下文（task 创建/exec）
  * 中调用，且递归是深度优先的，同一深度仅有一个活跃调用。
  */
-static mpu_cover_region_t decomp_best[MPU_DECOMPOSE_MAX_DEPTH + 1][MPU_COVER_MAX_REGIONS];
-static mpu_cover_region_t decomp_tmp[MPU_DECOMPOSE_MAX_DEPTH + 1][MPU_COVER_MAX_REGIONS];
+static mk_mpu_cover_region_t decomp_best[MPU_DECOMPOSE_MAX_DEPTH + 1][MK_MPU_COVER_MAX_REGIONS];
+static mk_mpu_cover_region_t decomp_tmp[MPU_DECOMPOSE_MAX_DEPTH + 1][MK_MPU_COVER_MAX_REGIONS];
 
 /* ================================================================
  * 核心算法：单 region 覆盖判定
  * ================================================================ */
 
 /* 前置声明（定义在"辅助：waste 计算"节） */
-static uint32_t mpu_calc_region_waste(const mpu_cover_region_t *r,
+static uint32_t mpu_calc_region_waste(const mk_mpu_cover_region_t *r,
                                        umword_t req_start, umword_t req_end);
 
 /**
@@ -91,7 +91,7 @@ static uint32_t mpu_calc_region_waste(const mpu_cover_region_t *r,
  * @return TRUE 成功, FALSE 失败
  */
 static bool_t mpu_try_single(umword_t addr, umword_t size,
-                             mpu_cover_region_t *out)
+                             mk_mpu_cover_region_t *out)
 {
     umword_t min_pow2;
     umword_t range_end;
@@ -216,7 +216,7 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
  *
  * @param[in]  addr            当前子范围起始地址
  * @param[in]  size            当前子范围大小
- * @param[in]  max_regions     可用的最大 region 数（须 ≤ MPU_COVER_MAX_REGIONS）
+ * @param[in]  max_regions     可用的最大 region 数（须 ≤ MK_MPU_COVER_MAX_REGIONS）
  * @param[in]  depth           当前递归深度（用于防止栈溢出，调用者传 0）
  * @param[in]  orig_addr       原始完整请求起始地址（用于 waste 计算）
  * @param[in]  orig_range_end  原始完整请求结束地址（用于 waste 计算）
@@ -226,10 +226,10 @@ static bool_t mpu_try_single(umword_t addr, umword_t size,
 static int mpu_decompose_n(umword_t addr, umword_t size,
                            uint8_t max_regions, uint8_t depth,
                            umword_t orig_addr, umword_t orig_range_end,
-                           mpu_cover_region_t *out)
+                           mk_mpu_cover_region_t *out)
 {
     umword_t range_end;
-    mpu_cover_region_t * const best = decomp_best[depth];
+    mk_mpu_cover_region_t * const best = decomp_best[depth];
     uint32_t best_waste;
     int best_count;
 
@@ -255,7 +255,7 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
 
     /* ---- 候选 1: 尝试单 region ---- */
     {
-        mpu_cover_region_t single;
+        mk_mpu_cover_region_t single;
 
         if (mpu_try_single(addr, size, &single))
         {
@@ -304,7 +304,7 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
                 for (left_n = 1; left_n < max_regions; left_n++)
                 {
                     uint8_t right_n = (uint8_t)(max_regions - left_n);
-                    mpu_cover_region_t * const tmp = decomp_tmp[depth];
+                    mk_mpu_cover_region_t * const tmp = decomp_tmp[depth];
                     int left_cnt, right_cnt;
                     int total;
                     uint32_t total_waste;
@@ -332,8 +332,8 @@ static int mpu_decompose_n(umword_t addr, umword_t size,
                     }
 
                     total = left_cnt + right_cnt;
-                    /* 守卫：理论保证 total ≤ MPU_COVER_MAX_REGIONS */
-                    assert(total <= MPU_COVER_MAX_REGIONS);
+                    /* 守卫：理论保证 total ≤ MK_MPU_COVER_MAX_REGIONS */
+                    assert(total <= MK_MPU_COVER_MAX_REGIONS);
                     assert((uint8_t)total <= max_regions);
 
                     /*
@@ -411,7 +411,7 @@ output_best:
  * @param r  region 描述
  * @return 实际保护的字节数
  */
-static uint32_t mpu_region_protected_size(const mpu_cover_region_t *r)
+static uint32_t mpu_region_protected_size(const mk_mpu_cover_region_t *r)
 {
     assert(r != NULL);
     assert(is_power_of_2(r->size));
@@ -441,7 +441,7 @@ static uint32_t mpu_region_protected_size(const mpu_cover_region_t *r)
  * @param size     请求的字节数
  * @return waste 字节数
  */
-static uint32_t mpu_calc_waste(const mpu_cover_region_t *regions,
+static uint32_t mpu_calc_waste(const mk_mpu_cover_region_t *regions,
                                 uint8_t count, umword_t size)
 {
     uint32_t total_protected = 0;
@@ -469,7 +469,7 @@ static uint32_t mpu_calc_waste(const mpu_cover_region_t *regions,
  * @param req_end   请求结束地址
  * @return 该 region 内的 waste 字节数
  */
-static uint32_t mpu_calc_region_waste(const mpu_cover_region_t *r,
+static uint32_t mpu_calc_region_waste(const mk_mpu_cover_region_t *r,
                                        umword_t req_start, umword_t req_end)
 {
     umword_t r_end = r->base + r->size;
@@ -568,7 +568,7 @@ static uint32_t mpu_calc_region_waste(const mpu_cover_region_t *r,
  * @param[in]  req_end    请求的结束地址 (req_start + size)
  * @param[out] buf        输出缓冲区（至少 9 字节）
  */
-static void mpu_dump_region_bar(const mpu_cover_region_t *r,
+static void mpu_dump_region_bar(const mk_mpu_cover_region_t *r,
                                  umword_t req_start, umword_t req_end,
                                  char *buf)
 {
@@ -643,7 +643,7 @@ static void mpu_dump_region_bar(const mpu_cover_region_t *r,
 }
 
 /**
- * @brief 可视化输出 mpu_mem_alloc 的调试信息
+ * @brief 可视化输出 mk_mpu_mem_alloc 的调试信息
  *
  * 输出内容：
  *   - 请求参数（size, max_regions, free_slots）
@@ -658,58 +658,58 @@ static void mpu_dump_region_bar(const mpu_cover_region_t *r,
  * @param[in] free_slots  空闲 slot 数量
  */
 static void mpu_mem_dump_alloc(void *ptr, umword_t size,
-                                const mpu_cover_t *cover,
+                                const mk_mpu_cover_t *cover,
                                 uint8_t max_regions, int free_slots)
 {
     umword_t req_start = (umword_t)ptr;
     umword_t req_end   = req_start + size;
     uint8_t i;
 
-    printk("\n");
-    printk("+================================================+\n");
-    printk("|          MPU MEM ALLOC  DEBUG  INFO            |\n");
-    printk("+================================================+\n");
-    printk("| REQUEST                                        |\n");
-    printk("|   size:       %u bytes                         |\n",
+    mk_printk("\n");
+    mk_printk("+================================================+\n");
+    mk_printk("|          MPU MEM ALLOC  DEBUG  INFO            |\n");
+    mk_printk("+================================================+\n");
+    mk_printk("| REQUEST                                        |\n");
+    mk_printk("|   size:       %u bytes                         |\n",
            (uint32_t)size);
-    printk("|   max_regions: %u                               |\n",
+    mk_printk("|   max_regions: %u                               |\n",
            max_regions);
-    printk("|   free_slots:  %d                               |\n",
+    mk_printk("|   free_slots:  %d                               |\n",
            free_slots);
-    printk("+------------------------------------------------+\n");
-    printk("| RESULT                                         |\n");
-    printk("|   ptr:       0x%08lx                            |\n",
+    mk_printk("+------------------------------------------------+\n");
+    mk_printk("| RESULT                                         |\n");
+    mk_printk("|   ptr:       0x%08lx                            |\n",
            (unsigned long)ptr);
-    printk("|   regions:   %u                                |\n",
+    mk_printk("|   regions:   %u                                |\n",
            cover->count);
-    printk("|   waste:     %u bytes (%u.%u%%)                  |\n",
+    mk_printk("|   waste:     %u bytes (%u.%u%%)                  |\n",
            cover->waste,
            size > 0 ? (cover->waste * 100U / (uint32_t)size) : 0U,
            size > 0 ? ((cover->waste * 1000U / (uint32_t)size) % 10U) : 0U);
-    printk("+------------------------------------------------+\n");
-    printk("| REGION DETAIL                                  |\n");
+    mk_printk("+------------------------------------------------+\n");
+    mk_printk("| REGION DETAIL                                  |\n");
 
     for (i = 0; i < cover->count; i++)
     {
-        const mpu_cover_region_t *r = &cover->regions[i];
+        const mk_mpu_cover_region_t *r = &cover->regions[i];
         uint32_t r_prot  = mpu_region_protected_size(r);
         uint32_t r_waste = mpu_calc_region_waste(r, req_start, req_end);
         char bar[9];
 
         mpu_dump_region_bar(r, req_start, req_end, bar);
 
-        printk("|                                                |\n");
-        printk("| R%u: base=0x%08lx sz=%-6u srd=0x%02X          |\n",
+        mk_printk("|                                                |\n");
+        mk_printk("| R%u: base=0x%08lx sz=%-6u srd=0x%02X          |\n",
                i, (unsigned long)r->base, (uint32_t)r->size, r->srd);
-        printk("|     align=%uB  prot=%-5u waste=%-5u            |\n",
+        mk_printk("|     align=%uB  prot=%-5u waste=%-5u            |\n",
                (uint32_t)r->size, r_prot, r_waste);
-        printk("|     [%s]  |\n", bar);
+        mk_printk("|     [%s]  |\n", bar);
     }
 
-    printk("+------------------------------------------------+\n");
-    printk("| LEGEND: U=Used  W=Wasted  D=Sub-region disabled|\n");
-    printk("+================================================+\n");
-    printk("\n");
+    mk_printk("+------------------------------------------------+\n");
+    mk_printk("| LEGEND: U=Used  W=Wasted  D=Sub-region disabled|\n");
+    mk_printk("+================================================+\n");
+    mk_printk("\n");
 }
 
 /**
@@ -718,12 +718,12 @@ static void mpu_mem_dump_alloc(void *ptr, umword_t size,
  * @param[in] data_addr    空闲块数据区地址
  * @param[in] predict_addr 预测对齐后地址
  * @param[in] size         请求大小
- * @param[in] ret          mpu_decompose 返回值
+ * @param[in] ret          mk_mpu_decompose 返回值
  */
 static void mpu_mem_dump_scan(uint32_t data_addr, umword_t predict_addr,
                                umword_t size, int ret)
 {
-    printk("[MPU SCAN] free_data=0x%08lx predict=0x%08lx "
+    mk_printk("[MPU SCAN] free_data=0x%08lx predict=0x%08lx "
            "size=%u decompose_ret=%d\n",
            (unsigned long)data_addr, (unsigned long)predict_addr,
            (uint32_t)size, ret);
@@ -732,7 +732,7 @@ static void mpu_mem_dump_scan(uint32_t data_addr, umword_t predict_addr,
 #endif /* MPU_MEM_DEBUG */
 
 /* ================================================================
- * 公共接口：mpu_decompose
+ * 公共接口：mk_mpu_decompose
  * ================================================================ */
 
 /**
@@ -742,12 +742,12 @@ static void mpu_mem_dump_scan(uint32_t data_addr, umword_t predict_addr,
  *
  * @param[in]  addr         保护起始地址
  * @param[in]  size         保护范围大小
- * @param[in]  max_regions  可用的最大 region 数（内部钳位到 MPU_COVER_MAX_REGIONS）
+ * @param[in]  max_regions  可用的最大 region 数（内部钳位到 MK_MPU_COVER_MAX_REGIONS）
  * @param[out] out          成功时写入覆盖方案
  * @return 使用的 region 数（>0），失败返回 -1
  */
-int mpu_decompose(umword_t addr, umword_t size,
-                  uint8_t max_regions, mpu_cover_t *out)
+int mk_mpu_decompose(umword_t addr, umword_t size,
+                  uint8_t max_regions, mk_mpu_cover_t *out)
 {
     int ret;
 
@@ -757,9 +757,9 @@ int mpu_decompose(umword_t addr, umword_t size,
     }
 
     /* 钳位：防御性编程，防止调用者传入超过输出数组容量的值 */
-    if (max_regions > MPU_COVER_MAX_REGIONS)
+    if (max_regions > MK_MPU_COVER_MAX_REGIONS)
     {
-        max_regions = MPU_COVER_MAX_REGIONS;
+        max_regions = MK_MPU_COVER_MAX_REGIONS;
     }
 
     ret = mpu_decompose_n(addr, size, max_regions, 0,
@@ -773,10 +773,10 @@ int mpu_decompose(umword_t addr, umword_t size,
 
         /* ---- asserts: 所有 region 覆盖 [addr, addr+size) ---- */
         assert((uint8_t)ret <= max_regions);
-        assert((uint8_t)ret <= MPU_COVER_MAX_REGIONS);
+        assert((uint8_t)ret <= MK_MPU_COVER_MAX_REGIONS);
         for (k = 0; k < (uint8_t)ret; k++)
         {
-            const mpu_cover_region_t *r = &out->regions[k];
+            const mk_mpu_cover_region_t *r = &out->regions[k];
             assert(is_power_of_2(r->size));
             assert(r->base % r->size == 0);
             assert(r->srd <= 0xFF);
@@ -804,7 +804,7 @@ int mpu_decompose(umword_t addr, umword_t size,
  * @param[in] mem 任务内存结构
  * @return slot 索引 (0 ~ CONFIG_REGION_NUM-1)，失败返回 -1
  */
-int mpu_alloc_region_slot(task_mem_t *mem)
+int mk_mpu_alloc_region_slot(mk_task_mem_t *mem)
 {
     int i;
 
@@ -823,20 +823,20 @@ int mpu_alloc_region_slot(task_mem_t *mem)
 /**
  * @brief 释放 region slot 回位图
  */
-void mpu_free_region_slot(task_mem_t *mem, int slot)
+void mk_mpu_free_region_slot(mk_task_mem_t *mem, int slot)
 {
     if (slot >= 0 && slot < CONFIG_REGION_NUM)
     {
         MK_CLR_BIT(mem->pt_regions_bit_map[0], slot);
         mpu_region_clr(slot); /* 已内置 MPU disable/enable 保护 */
-        memset(&mem->pt_regions[slot], 0, sizeof(region_info_t));
+        memset(&mem->pt_regions[slot], 0, sizeof(mk_region_info_t));
     }
 }
 
 /**
  * @brief 统计空闲 region slot 数量
  */
-int mpu_count_free_slots(task_mem_t *mem)
+int mk_mpu_count_free_slots(mk_task_mem_t *mem)
 {
     int i, count = 0;
 
@@ -852,7 +852,7 @@ int mpu_count_free_slots(task_mem_t *mem)
 }
 
 /* ================================================================
- * 公共接口：mpu_mem_alloc
+ * 公共接口：mk_mpu_mem_alloc
  * ================================================================ */
 
 /**
@@ -868,17 +868,17 @@ int mpu_count_free_slots(task_mem_t *mem)
  * @param[in]  task         所属任务（region slot 从此任务分配）
  * @param[in]  size         请求字节数（内部向上对齐到 4）
  * @param[in]  attrs        MPU 访问权限（REGION_RWX 等）
- * @param[out] regions_out  成功时填入 region_info_t 数组，
+ * @param[out] regions_out  成功时填入 mk_region_info_t 数组，
  *                          调用者需保证至少有 max_regions 个元素的空间
  * @param[out] count_out    实际使用的 region 数量
  * @param[in]  max_regions  允许消耗的最大 region 数
  * @return 已保护内存指针，失败返回 NULL
  */
-void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
-                    region_info_t *regions_out, uint8_t *count_out,
+void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
+                    mk_region_info_t *regions_out, uint8_t *count_out,
                     uint8_t max_regions)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     void *ptr = NULL;
     int free_slots;
     uint8_t i;
@@ -893,7 +893,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
     size = ALIGN(size, 4);
 
     /* 检查可用 region slot */
-    free_slots = mpu_count_free_slots(&task->mem);
+    free_slots = mk_mpu_count_free_slots(&task->mem);
     if (free_slots <= 0)
     {
         return NULL;
@@ -943,20 +943,20 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
          */
         for (align = opt_align; ; align = 32)
         {
-            struct mem_heap *heap_iter = NULL;
+            struct mk_mem_heap *heap_iter = NULL;
             uint32_t best_waste = 0xFFFFFFFFUL;
-            mpu_cover_t best_cover;
+            mk_mpu_cover_t best_cover;
             int found = 0;
 
             /* ---- 扫描：选取预测 waste 最小的空闲块 ---- */
             while (1)
             {
-                struct mem_heap *next_iter = NULL;
+                struct mk_mem_heap *next_iter = NULL;
                 uint32_t data_addr;
                 umword_t predict_addr;
                 int ret;
 
-                heap_iter = kmem_get_free_next(heap_iter, (int32_t)size,
+                heap_iter = mk_kmem_get_free_next(heap_iter, (int32_t)size,
                                                &data_addr, &next_iter);
                 if (!heap_iter)
                 {
@@ -970,7 +970,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
                     continue;
                 }
 
-                ret = mpu_decompose(predict_addr, (umword_t)size,
+                ret = mk_mpu_decompose(predict_addr, (umword_t)size,
                                     max_regions, &cover);
 #if MPU_MEM_DEBUG
                 mpu_mem_dump_scan(data_addr, predict_addr, (umword_t)size, ret);
@@ -1001,7 +1001,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
             }
 
             /* ---- 分配 ---- */
-            ptr = kmem_alloc_align((size_t)size, align);
+            ptr = mk_kmem_alloc_align((size_t)size, align);
             if (!ptr)
             {
                 goto next_align;
@@ -1013,10 +1013,10 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
 
             /* ---- TOCTOU 验证：实际地址的分解方案 ---- */
             {
-                mpu_cover_t actual_cover;
+                mk_mpu_cover_t actual_cover;
                 int ret2;
 
-                ret2 = mpu_decompose((umword_t)ptr, (umword_t)size,
+                ret2 = mk_mpu_decompose((umword_t)ptr, (umword_t)size,
                                      max_regions, &actual_cover);
 #if MPU_MEM_DEBUG
                 mpu_mem_dump_scan(0, (umword_t)ptr, (umword_t)size, ret2);
@@ -1024,7 +1024,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
                 if (ret2 <= 0 || (uint8_t)ret2 > max_regions)
                 {
                     /* 实际地址不在预测块中，释放并尝试回退对齐 */
-                    kmem_free_align(ptr);
+                    mk_kmem_free_align(ptr);
                     ptr = NULL;
                     goto next_align;
                 }
@@ -1036,7 +1036,7 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
                     uint8_t ck;
                     for (ck = 0; ck < cover.count; ck++)
                     {
-                        const mpu_cover_region_t *cr = &cover.regions[ck];
+                        const mk_mpu_cover_region_t *cr = &cover.regions[ck];
                         assert(is_power_of_2(cr->size));
                         assert(cr->base % cr->size == 0);
                         assert(cr->srd <= 0xFF);
@@ -1061,9 +1061,9 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
     for (i = 0; i < cover.count; i++)
     {
         int slot;
-        region_info_t *ri;
+        mk_region_info_t *ri;
 
-        slot = mpu_alloc_region_slot(&task->mem);
+        slot = mk_mpu_alloc_region_slot(&task->mem);
         if (slot < 0)
         {
             /* 回退已分配的 slots */
@@ -1071,9 +1071,9 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
             for (j = 0; j < i; j++)
             {
                 int prev_slot = (int)regions_out[j].slot;
-                mpu_free_region_slot(&task->mem, prev_slot);
+                mk_mpu_free_region_slot(&task->mem, prev_slot);
             }
-            kmem_free_align(ptr);
+            mk_kmem_free_align(ptr);
             return NULL;
         }
 
@@ -1110,10 +1110,10 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
         uint8_t ck;
         for (ck = 0; ck < *count_out; ck++)
         {
-            /* region_info_t 与 mpu_cover_region_t 一致性 */
+            /* mk_region_info_t 与 mk_mpu_cover_region_t 一致性 */
             if (regions_out[ck].start_addr != (umword_t)ptr)
             {
-                printk("mpu_mem_alloc: region[%u/%u] start_addr mismatch: "
+                mk_printk("mk_mpu_mem_alloc: region[%u/%u] start_addr mismatch: "
                        "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
                        "block_size=0x%lx, slot=%u)\n",
                        ck, *count_out,
@@ -1140,15 +1140,15 @@ void *mpu_mem_alloc(struct task *task, size_t size, uint8_t attrs,
 }
 
 /**
- * @brief 释放 mpu_mem_alloc 分配的内存
+ * @brief 释放 mk_mpu_mem_alloc 分配的内存
  *
  * @param[in] task     所属任务
  * @param[in] ptr      之前返回的内存指针
- * @param[in] regions  mpu_mem_alloc 填入的 region_info_t 数组
+ * @param[in] regions  mk_mpu_mem_alloc 填入的 mk_region_info_t 数组
  * @param[in] count    region 数量
  */
-void mpu_mem_free(struct task *task, void *ptr,
-                  region_info_t *regions, uint8_t count)
+void mk_mpu_mem_free(struct mk_task *task, void *ptr,
+                  mk_region_info_t *regions, uint8_t count)
 {
     uint8_t i;
 
@@ -1171,29 +1171,29 @@ void mpu_mem_free(struct task *task, void *ptr,
 
         if (slot >= 0 && slot < CONFIG_REGION_NUM)
         {
-            mpu_free_region_slot(&task->mem, slot);
+            mk_mpu_free_region_slot(&task->mem, slot);
         }
     }
 
     /* 释放堆内存 */
-    kmem_free_align(ptr);
+    mk_kmem_free_align(ptr);
 }
 
 /**
  * @brief 对已有地址范围设置 MPU 保护（不分配内存）
  *
  * 用于保护 flash 上的 text/rodata 等只读区域。
- * 调用 mpu_decompose 分解地址范围 → 分配 region slot →
+ * 调用 mk_mpu_decompose 分解地址范围 → 分配 region slot →
  * 计算寄存器值 → 批量写入硬件。
  *
- * 与 mpu_mem_alloc 的区别：不调用 kmem_alloc_align，
+ * 与 mk_mpu_mem_alloc 的区别：不调用 mk_kmem_alloc_align，
  * 仅对传入的已有地址范围建立 MPU region。
  */
-int mpu_region_protect(struct task *task, umword_t addr, size_t size,
-                        uint8_t attrs, region_info_t *regions_out,
+int mk_mpu_region_protect(struct mk_task *task, umword_t addr, size_t size,
+                        uint8_t attrs, mk_region_info_t *regions_out,
                         uint8_t *count_out, uint8_t max_regions)
 {
-    mpu_cover_t cover;
+    mk_mpu_cover_t cover;
     int ret;
     uint8_t i;
     int free_slots;
@@ -1201,13 +1201,13 @@ int mpu_region_protect(struct task *task, umword_t addr, size_t size,
     if (!task || size == 0 || max_regions == 0 || !regions_out || !count_out)
         return -1;
 
-    free_slots = mpu_count_free_slots(&task->mem);
+    free_slots = mk_mpu_count_free_slots(&task->mem);
     if (free_slots <= 0)
         return -1;
     if (max_regions > (uint8_t)free_slots)
         max_regions = (uint8_t)free_slots;
 
-    ret = mpu_decompose(addr, (umword_t)size, max_regions, &cover);
+    ret = mk_mpu_decompose(addr, (umword_t)size, max_regions, &cover);
     if (ret <= 0 || (uint8_t)ret > max_regions)
         return -1;
 
@@ -1218,16 +1218,16 @@ int mpu_region_protect(struct task *task, umword_t addr, size_t size,
     for (i = 0; i < cover.count; i++)
     {
         int slot;
-        region_info_t *ri;
+        mk_region_info_t *ri;
 
-        slot = mpu_alloc_region_slot(&task->mem);
+        slot = mk_mpu_alloc_region_slot(&task->mem);
         if (slot < 0)
         {
             uint8_t j;
             for (j = 0; j < i; j++)
             {
                 int prev_slot = (int)regions_out[j].slot;
-                mpu_free_region_slot(&task->mem, prev_slot);
+                mk_mpu_free_region_slot(&task->mem, prev_slot);
             }
             return -1;
         }
@@ -1255,18 +1255,18 @@ int mpu_region_protect(struct task *task, umword_t addr, size_t size,
 
     *count_out = cover.count;
 
-    /* ---- asserts: 最终 region_info 合法性 ---- */
+    /* ---- asserts: 最终 mk_region_info 合法性 ---- */
     {
         uint8_t ck;
         for (ck = 0; ck < *count_out; ck++)
         {
             /*
-             * 在断言前显式检查并输出调试信息，帮助定位 mpu_region_protect
+             * 在断言前显式检查并输出调试信息，帮助定位 mk_mpu_region_protect
              * 中 region 数据不一致的根因（例如栈溢出或 cover.count 异常）。
              */
             if (regions_out[ck].start_addr != addr)
             {
-                printk("mpu_region_protect: region[%u/%u] start_addr mismatch: "
+                mk_printk("mk_mpu_region_protect: region[%u/%u] start_addr mismatch: "
                        "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
                        "block_size=0x%lx, slot=%u)\n",
                        ck, *count_out,

@@ -9,12 +9,12 @@
  *
  * 实现:
  *  - 每个 workqueue 有一个专用 worker 线程，按优先级降序处理 pending_list
- *  - 延迟工作通过内嵌 timer_t 实现，到期在 SysTick ISR 中将工作
+ *  - 延迟工作通过内嵌 mk_timer_t 实现，到期在 SysTick ISR 中将工作
  *    移入 pending_list 并唤醒 worker
  *  - flush 使用 submit_seq/complete_seq 序列号屏障，回绕安全
  *  - 销毁时同步等待 worker 退出，防止 use-after-free
- *  - 支持 ISR 上下文提交工作（thread_schedule_defer）
- *  - 支持静态初始化（workqueue_init / workqueue_deinit）
+ *  - 支持 ISR 上下文提交工作（mk_thread_schedule_defer）
+ *  - 支持静态初始化（mk_workqueue_init / mk_workqueue_deinit）
  */
 #include <workqueue.h>
 #include <thread.h>
@@ -30,10 +30,10 @@
  * ================================================================ */
 
 static void worker_thread_entry(void *arg);
-static bool_t delayed_work_timer_cb(timer_t *tmr, void *arg);
-static bool_t workqueue_release(kobject_t *kobj);
-static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_isr);
-static void do_destroy_cleanup(workqueue_t *wq);
+static bool_t delayed_work_timer_cb(mk_timer_t *tmr, void *arg);
+static bool_t workqueue_release(mk_kobject_t *kobj);
+static int schedule_work_inner(mk_workqueue_t *wq, mk_work_item_t *work, bool_t from_isr);
+static void do_destroy_cleanup(mk_workqueue_t *wq);
 
 /* ================================================================
  * pending_list_add_sorted — 按优先级降序插入 pending_list
@@ -41,51 +41,51 @@ static void do_destroy_cleanup(workqueue_t *wq);
  * 高优先级在前（值大），同优先级 FIFO（追加到同优先级的尾部）。
  * ================================================================ */
 
-static void pending_list_add_sorted(slist_head_t *head, work_item_t *work)
+static void pending_list_add_sorted(mk_slist_head_t *head, mk_work_item_t *work)
 {
-    work_item_t *entry;
+    mk_work_item_t *entry;
 
-    slist_foreach(entry, head, node)
+    mk_slist_foreach(entry, head, node)
     {
         if (work->prio > entry->prio)
         {
             /* 在第一个优先级更低的项之前插入 */
-            slist_add(entry->node.prev, &work->node);
+            mk_slist_add(entry->node.prev, &work->node);
             return;
         }
     }
     /* 优先级最低或队列为空，追加到尾部 (FIFO) */
-    slist_add_append(head, &work->node);
+    mk_slist_add_append(head, &work->node);
 }
 
 /* ================================================================
- * work_item_init — 初始化工作项
+ * mk_work_item_init — 初始化工作项
  * ================================================================ */
 
-void work_item_init(work_item_t *work, void (*func)(work_item_t *work), int prio)
+void mk_work_item_init(mk_work_item_t *work, void (*func)(mk_work_item_t *work), int prio)
 {
-    slist_init(&work->node);
+    mk_slist_init(&work->node);
     work->wq = NULL;
     work->func = func;
-    work->state = WORK_STATE_IDLE;
+    work->state = MK_WORK_STATE_IDLE;
     work->prio = prio;
-    timer_init(&work->delay_timer, delayed_work_timer_cb, NULL);
+    mk_timer_init(&work->delay_timer, delayed_work_timer_cb, NULL);
 }
 
 /* ================================================================
- * workqueue_create / workqueue_init — 创建/初始化工作队列
+ * mk_workqueue_create / mk_workqueue_init — 创建/初始化工作队列
  * ================================================================ */
 
-static void workqueue_common_init(workqueue_t *wq, const char *name,
+static void workqueue_common_init(mk_workqueue_t *wq, const char *name,
                                   bool_t is_static)
 {
-    kobject_init(&wq->kobj, WORKQUEUE_KOBJ_TYPE);
-    kobject_set_name(&wq->kobj, name);
+    mk_kobject_init(&wq->kobj, MK_WORKQUEUE_KOBJ_TYPE);
+    mk_kobject_set_name(&wq->kobj, name);
 
-    slist_init(&wq->pending_list);
-    slist_init(&wq->delayed_list);
-    wait_queue_init(&wq->worker_wq);
-    wait_queue_init(&wq->flush_wq);
+    mk_slist_init(&wq->pending_list);
+    mk_slist_init(&wq->delayed_list);
+    mk_wait_queue_init(&wq->worker_wq);
+    mk_wait_queue_init(&wq->flush_wq);
 
     wq->submit_seq = 0;
     wq->complete_seq = 0;
@@ -95,43 +95,43 @@ static void workqueue_common_init(workqueue_t *wq, const char *name,
     wq->current_work = NULL;
 }
 
-workqueue_t *workqueue_create(const char *name, int worker_prio, size_t stack_size)
+mk_workqueue_t *mk_workqueue_create(const char *name, int worker_prio, size_t stack_size)
 {
-    workqueue_t *wq;
-    thread_t *worker;
+    mk_workqueue_t *wq;
+    mk_thread_t *worker;
 
-    wq = (workqueue_t *)kmem_alloc(sizeof(workqueue_t));
+    wq = (mk_workqueue_t *)mk_kmem_alloc(sizeof(mk_workqueue_t));
     if (!wq)
         return NULL;
 
     workqueue_common_init(wq, name, FALSE);
 
-    worker = thread_create_run(stack_size, worker_prio, worker_thread_entry, wq);
+    worker = mk_thread_create_run(stack_size, worker_prio, worker_thread_entry, wq);
     if (!worker)
     {
-        kmem_free(wq);
+        mk_kmem_free(wq);
         return NULL;
     }
-    kobject_set_name(&worker->kobj, name);
+    mk_kobject_set_name(&worker->kobj, name);
     wq->worker = worker;
 
     wq->kobj.release = workqueue_release;
-    kobject_list_add(&wq->kobj);
+    mk_kobject_list_add(&wq->kobj);
 
     return wq;
 }
 
-int workqueue_init(workqueue_t *wq, const char *name, int worker_prio, size_t stack_size)
+int mk_workqueue_init(mk_workqueue_t *wq, const char *name, int worker_prio, size_t stack_size)
 {
-    thread_t *worker;
+    mk_thread_t *worker;
 
     workqueue_common_init(wq, name, TRUE);
 
-    worker = thread_create_run(stack_size, worker_prio, worker_thread_entry, wq);
+    worker = mk_thread_create_run(stack_size, worker_prio, worker_thread_entry, wq);
     if (!worker)
         return -ENOMEM;
 
-    kobject_set_name(&worker->kobj, name);
+    mk_kobject_set_name(&worker->kobj, name);
     wq->worker = worker;
 
     /*
@@ -147,10 +147,10 @@ int workqueue_init(workqueue_t *wq, const char *name, int worker_prio, size_t st
  * workqueue_release — kobject 引用计数归零时释放内存（仅动态创建）
  * ================================================================ */
 
-static bool_t workqueue_release(kobject_t *kobj)
+static bool_t workqueue_release(mk_kobject_t *kobj)
 {
-    workqueue_t *wq = container_of(kobj, workqueue_t, kobj);
-    kmem_free(wq);
+    mk_workqueue_t *wq = container_of(kobj, mk_workqueue_t, kobj);
+    mk_kmem_free(wq);
     return FALSE;
 }
 
@@ -160,36 +160,36 @@ static bool_t workqueue_release(kobject_t *kobj)
 
 static void worker_thread_entry(void *arg)
 {
-    workqueue_t *wq = (workqueue_t *)arg;
+    mk_workqueue_t *wq = (mk_workqueue_t *)arg;
     bool_t need_sched = FALSE;
     for (;;)
     {
         need_sched = FALSE;
-        mword_t status = cpulock_lock();
+        mword_t status = mk_cpulock_lock();
 
         if (wq->destroyed)
         {
             wq->worker_exited = TRUE;
-            need_sched |= wake_up_all(&wq->flush_wq);
-            cpulock_set(status);
+            need_sched |= mk_wake_up_all(&wq->flush_wq);
+            mk_cpulock_set(status);
             break;
         }
 
         /* 每次从队首取最高优先级工作 */
-        while (!slist_is_empty(&wq->pending_list))
+        while (!mk_slist_is_empty(&wq->pending_list))
         {
-            slist_head_t *first = slist_first(&wq->pending_list);
-            work_item_t *work = container_of(first, work_item_t, node);
+            mk_slist_head_t *first = mk_slist_first(&wq->pending_list);
+            mk_work_item_t *work = container_of(first, mk_work_item_t, node);
 
-            slist_del(&work->node);
-            slist_init(&work->node);
-            work->state = WORK_STATE_RUNNING;
+            mk_slist_del(&work->node);
+            mk_slist_init(&work->node);
+            work->state = MK_WORK_STATE_RUNNING;
             wq->current_work = work;
 
             /* 开中断执行工作函数 */
-            cpulock_set(status);
+            mk_cpulock_set(status);
             work->func(work);
-            status = cpulock_lock();
+            status = mk_cpulock_lock();
 
             wq->current_work = NULL;
 
@@ -198,42 +198,42 @@ static void worker_thread_entry(void *arg)
              * 否则（state 已变为 PENDING 或 DELAYED），跳过重置，
              * 由 schedule_*_inner 中已设置的新状态和 wq 指针接管。
              */
-            if (work->state == WORK_STATE_RUNNING)
+            if (work->state == MK_WORK_STATE_RUNNING)
             {
-                work->state = WORK_STATE_IDLE;
+                work->state = MK_WORK_STATE_IDLE;
                 work->wq = NULL;
             }
             wq->complete_seq++;
 
-            if (!slist_is_empty(&wq->flush_wq.wait_list))
+            if (!mk_slist_is_empty(&wq->flush_wq.wait_list))
             {
-                need_sched |= wake_up_all(&wq->flush_wq);
+                need_sched |= mk_wake_up_all(&wq->flush_wq);
             }
         }
 
         if (!wq->destroyed)
         {
-            thread_t *cur = thread_get_current();
+            mk_thread_t *cur = mk_thread_get_current();
             cur->blocking_wq = &wq->worker_wq;
-            slist_add_append(&wq->worker_wq.wait_list, &cur->wait_node);
-            schedule_timeout(WAIT_FOREVER);
+            mk_slist_add_append(&wq->worker_wq.wait_list, &cur->wait_node);
+            mk_schedule_timeout(MK_WAIT_FOREVER);
 
             if (cur->blocking_wq == &wq->worker_wq)
             {
-                slist_del(&cur->wait_node);
-                slist_init(&cur->wait_node);
+                mk_slist_del(&cur->wait_node);
+                mk_slist_init(&cur->wait_node);
                 cur->blocking_wq = NULL;
             }
         }
 
-        cpulock_set(status);
+        mk_cpulock_set(status);
 
         if (need_sched) {
-            thread_schedule();
+            mk_thread_schedule();
         }
     }
     if (need_sched) {
-        thread_schedule();
+        mk_thread_schedule();
     }
 }
 
@@ -241,35 +241,35 @@ static void worker_thread_entry(void *arg)
  * delayed_work_timer_cb — 延迟工作定时器回调 (SysTick ISR 上下文)
  * ================================================================ */
 
-static bool_t delayed_work_timer_cb(timer_t *tmr, void *arg)
+static bool_t delayed_work_timer_cb(mk_timer_t *tmr, void *arg)
 {
-    work_item_t *work = container_of(tmr, work_item_t, delay_timer);
-    workqueue_t *wq = work->wq;
+    mk_work_item_t *work = container_of(tmr, mk_work_item_t, delay_timer);
+    mk_workqueue_t *wq = work->wq;
     (void)arg;
 
     if (work->state != WORK_STATE_DELAYED)
         return FALSE;
 
-    slist_del(&work->node);
-    slist_init(&work->node);
+    mk_slist_del(&work->node);
+    mk_slist_init(&work->node);
 
     work->state = WORK_STATE_PENDING;
     pending_list_add_sorted(&wq->pending_list, work);
 
-    return wake_up(&wq->worker_wq);
+    return mk_wake_up(&wq->worker_wq);
 }
 
 /* ================================================================
  * schedule_work_inner — 提交工作的公共逻辑
  * ================================================================ */
 
-static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_isr)
+static int schedule_work_inner(mk_workqueue_t *wq, mk_work_item_t *work, bool_t from_isr)
 {
     mword_t status;
     bool_t need_sched = FALSE;
     int ret = 0;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (wq->destroyed)
     {
@@ -277,7 +277,7 @@ static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_i
         goto out;
     }
 
-    if (work->state != WORK_STATE_IDLE)
+    if (work->state != MK_WORK_STATE_IDLE)
     {
         /*
          * 允许回调内自调度：同一 work item 的回调可重新提交自身。
@@ -286,10 +286,10 @@ static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_i
          * (4) 调用者是 worker 线程自身。
          * 外部线程或跨 work 的调度仍返回 -EBUSY。
          */
-        if (!(work->state == WORK_STATE_RUNNING &&
+        if (!(work->state == MK_WORK_STATE_RUNNING &&
               work->wq == wq &&
               wq->current_work == work &&
-              thread_get_current() == wq->worker))
+              mk_thread_get_current() == wq->worker))
         {
             ret = -EBUSY;
             goto out;
@@ -302,46 +302,46 @@ static int schedule_work_inner(workqueue_t *wq, work_item_t *work, bool_t from_i
     pending_list_add_sorted(&wq->pending_list, work);
     wq->submit_seq++;
 
-    need_sched = wake_up(&wq->worker_wq);
+    need_sched = mk_wake_up(&wq->worker_wq);
 
 out:
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_sched)
     {
         if (from_isr)
-            thread_schedule_defer();
+            mk_thread_schedule_defer();
         else
-            thread_schedule();
+            mk_thread_schedule();
     }
 
     return ret;
 }
 
-int schedule_work(workqueue_t *wq, work_item_t *work)
+int mk_schedule_work(mk_workqueue_t *wq, mk_work_item_t *work)
 {
     return schedule_work_inner(wq, work, FALSE);
 }
 
-int schedule_work_from_isr(workqueue_t *wq, work_item_t *work)
+int mk_schedule_work_from_isr(mk_workqueue_t *wq, mk_work_item_t *work)
 {
     return schedule_work_inner(wq, work, TRUE);
 }
 
 /* ================================================================
- * schedule_delayed_work / schedule_delayed_work_from_isr
+ * mk_schedule_delayed_work / mk_schedule_delayed_work_from_isr
  *
  * 延迟工作仅启动定时器，不触发上下文切换，天然 ISR 安全。
  * 两个 API 实现完全相同，from_isr 版本为 API 对称性提供。
  * ================================================================ */
 
-static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
+static int schedule_delayed_work_inner(mk_workqueue_t *wq, mk_work_item_t *work,
                                        uint64_t delay_ns)
 {
     mword_t status;
     int ret = 0;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     if (wq->destroyed)
     {
@@ -349,17 +349,17 @@ static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
         goto out;
     }
 
-    if (work->state != WORK_STATE_IDLE)
+    if (work->state != MK_WORK_STATE_IDLE)
     {
         /*
          * 允许回调内自调度：同一 work item 的回调可通过
-         * schedule_delayed_work 延迟重新提交自身。
+         * mk_schedule_delayed_work 延迟重新提交自身。
          * 检查条件同 schedule_work_inner。
          */
-        if (!(work->state == WORK_STATE_RUNNING &&
+        if (!(work->state == MK_WORK_STATE_RUNNING &&
               work->wq == wq &&
               wq->current_work == work &&
-              thread_get_current() == wq->worker))
+              mk_thread_get_current() == wq->worker))
         {
             ret = -EBUSY;
             goto out;
@@ -369,111 +369,111 @@ static int schedule_delayed_work_inner(workqueue_t *wq, work_item_t *work,
 
     work->state = WORK_STATE_DELAYED;
     work->wq = wq;
-    slist_add(&wq->delayed_list, &work->node);
+    mk_slist_add(&wq->delayed_list, &work->node);
     wq->submit_seq++;
 
-    timer_start(&work->delay_timer, delay_ns);
+    mk_timer_start(&work->delay_timer, delay_ns);
 
 out:
-    cpulock_set(status);
+    mk_cpulock_set(status);
     return ret;
 }
 
-int schedule_delayed_work(workqueue_t *wq, work_item_t *work, umword_t delay_ticks)
+int mk_schedule_delayed_work(mk_workqueue_t *wq, mk_work_item_t *work, umword_t delay_ticks)
 {
-    return schedule_delayed_work_inner(wq, work, time_ticks_to_ns(delay_ticks));
+    return schedule_delayed_work_inner(wq, work, mk_time_ticks_to_ns(delay_ticks));
 }
 
-int schedule_delayed_work_ns(workqueue_t *wq, work_item_t *work, uint64_t delay_ns)
+int mk_schedule_delayed_work_ns(mk_workqueue_t *wq, mk_work_item_t *work, uint64_t delay_ns)
 {
     return schedule_delayed_work_inner(wq, work, delay_ns);
 }
 
-int schedule_delayed_work_from_isr(workqueue_t *wq, work_item_t *work,
+int mk_schedule_delayed_work_from_isr(mk_workqueue_t *wq, mk_work_item_t *work,
                                    umword_t delay_ticks)
 {
-    return schedule_delayed_work_inner(wq, work, time_ticks_to_ns(delay_ticks));
+    return schedule_delayed_work_inner(wq, work, mk_time_ticks_to_ns(delay_ticks));
 }
 
-int schedule_delayed_work_from_isr_ns(workqueue_t *wq, work_item_t *work,
+int mk_schedule_delayed_work_from_isr_ns(mk_workqueue_t *wq, mk_work_item_t *work,
                                       uint64_t delay_ns)
 {
     return schedule_delayed_work_inner(wq, work, delay_ns);
 }
 
 /* ================================================================
- * cancel_work — 取消待处理或延迟的工作项
+ * mk_cancel_work — 取消待处理或延迟的工作项
  * ================================================================ */
 
-int cancel_work(work_item_t *work)
+int mk_cancel_work(mk_work_item_t *work)
 {
     mword_t status;
-    workqueue_t *wq;
+    mk_workqueue_t *wq;
     int ret = 0;
     bool_t need_sched = FALSE;
     bool_t need_flush_wake = FALSE;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
     wq = work->wq;
 
     switch (work->state)
     {
-    case WORK_STATE_IDLE:
+    case MK_WORK_STATE_IDLE:
     case WORK_STATE_CANCELLED:
         ret = -EALREADY;
         break;
 
     case WORK_STATE_PENDING:
-        slist_del(&work->node);
-        slist_init(&work->node);
-        work->state = WORK_STATE_IDLE;
+        mk_slist_del(&work->node);
+        mk_slist_init(&work->node);
+        work->state = MK_WORK_STATE_IDLE;
         work->wq = NULL;
         if (wq)
         {
             wq->complete_seq++;
-            need_flush_wake = !slist_is_empty(&wq->flush_wq.wait_list);
+            need_flush_wake = !mk_slist_is_empty(&wq->flush_wq.wait_list);
         }
         break;
 
     case WORK_STATE_DELAYED:
-        timer_stop(&work->delay_timer);
-        slist_del(&work->node);
-        slist_init(&work->node);
-        work->state = WORK_STATE_IDLE;
+        mk_timer_stop(&work->delay_timer);
+        mk_slist_del(&work->node);
+        mk_slist_init(&work->node);
+        work->state = MK_WORK_STATE_IDLE;
         work->wq = NULL;
         if (wq)
         {
             wq->complete_seq++;
-            need_flush_wake = !slist_is_empty(&wq->flush_wq.wait_list);
+            need_flush_wake = !mk_slist_is_empty(&wq->flush_wq.wait_list);
         }
         break;
 
-    case WORK_STATE_RUNNING:
+    case MK_WORK_STATE_RUNNING:
         ret = -EBUSY;
         break;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     if (need_flush_wake)
-        need_sched |= wake_up_all(&wq->flush_wq);
+        need_sched |= mk_wake_up_all(&wq->flush_wq);
 
     if (need_sched) {
-        thread_schedule();
+        mk_thread_schedule();
     }
     return ret;
 }
 
 /* ================================================================
- * flush_workqueue — 等待所有已提交工作完成（溢出安全）
+ * mk_flush_workqueue — 等待所有已提交工作完成（溢出安全）
  * ================================================================ */
 
-void flush_workqueue(workqueue_t *wq)
+void mk_flush_workqueue(mk_workqueue_t *wq)
 {
     mword_t status;
     size_t target;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     target = wq->submit_seq;
 
@@ -483,97 +483,97 @@ void flush_workqueue(workqueue_t *wq)
      */
     while (seq_not_reached(wq->complete_seq, target))
     {
-        thread_t *cur = thread_get_current();
+        mk_thread_t *cur = mk_thread_get_current();
         cur->blocking_wq = &wq->flush_wq;
-        slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
-        schedule_timeout(WAIT_FOREVER);
+        mk_slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
+        mk_schedule_timeout(MK_WAIT_FOREVER);
 
         if (cur->blocking_wq == &wq->flush_wq)
         {
-            slist_del(&cur->wait_node);
-            slist_init(&cur->wait_node);
+            mk_slist_del(&cur->wait_node);
+            mk_slist_init(&cur->wait_node);
             cur->blocking_wq = NULL;
         }
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 }
 
 /* ================================================================
  * do_destroy_cleanup — 销毁/反初始化的公共清理逻辑
  * ================================================================ */
 
-static void do_destroy_cleanup(workqueue_t *wq)
+static void do_destroy_cleanup(mk_workqueue_t *wq)
 {
     mword_t status;
     bool_t need_sched = FALSE;
 
-    status = cpulock_lock();
+    status = mk_cpulock_lock();
 
     wq->destroyed = TRUE;
 
     /* 取消所有待处理工作 */
-    while (!slist_is_empty(&wq->pending_list))
+    while (!mk_slist_is_empty(&wq->pending_list))
     {
-        slist_head_t *first = slist_first(&wq->pending_list);
-        work_item_t *work = container_of(first, work_item_t, node);
+        mk_slist_head_t *first = mk_slist_first(&wq->pending_list);
+        mk_work_item_t *work = container_of(first, mk_work_item_t, node);
 
-        slist_del(&work->node);
-        slist_init(&work->node);
+        mk_slist_del(&work->node);
+        mk_slist_init(&work->node);
         work->state = WORK_STATE_CANCELLED;
         work->wq = NULL;
         wq->complete_seq++;
     }
 
     /* 取消所有延迟工作 */
-    while (!slist_is_empty(&wq->delayed_list))
+    while (!mk_slist_is_empty(&wq->delayed_list))
     {
-        slist_head_t *first = slist_first(&wq->delayed_list);
-        work_item_t *work = container_of(first, work_item_t, node);
+        mk_slist_head_t *first = mk_slist_first(&wq->delayed_list);
+        mk_work_item_t *work = container_of(first, mk_work_item_t, node);
 
-        timer_stop(&work->delay_timer);
-        slist_del(&work->node);
-        slist_init(&work->node);
+        mk_timer_stop(&work->delay_timer);
+        mk_slist_del(&work->node);
+        mk_slist_init(&work->node);
         work->state = WORK_STATE_CANCELLED;
         work->wq = NULL;
         wq->complete_seq++;
     }
 
-    need_sched |= wake_up(&wq->worker_wq);
-    need_sched |= wake_up_all(&wq->flush_wq);
+    need_sched |= mk_wake_up(&wq->worker_wq);
+    need_sched |= mk_wake_up_all(&wq->flush_wq);
 
     /* 等待 worker 线程退出 */
     {
-        thread_t *cur = thread_get_current();
+        mk_thread_t *cur = mk_thread_get_current();
         while (!wq->worker_exited)
         {
             cur->blocking_wq = &wq->flush_wq;
-            slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
-            schedule_timeout(WAIT_FOREVER);
+            mk_slist_add_append(&wq->flush_wq.wait_list, &cur->wait_node);
+            mk_schedule_timeout(MK_WAIT_FOREVER);
 
             if (cur->blocking_wq == &wq->flush_wq)
             {
-                slist_del(&cur->wait_node);
-                slist_init(&cur->wait_node);
+                mk_slist_del(&cur->wait_node);
+                mk_slist_init(&cur->wait_node);
                 cur->blocking_wq = NULL;
             }
         }
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
     if (need_sched) {
-        thread_schedule();
+        mk_thread_schedule();
     }
 }
 
-void workqueue_destroy(workqueue_t *wq)
+void mk_workqueue_destroy(mk_workqueue_t *wq)
 {
     do_destroy_cleanup(wq);
-    kobject_list_remove(&wq->kobj);
+    mk_kobject_list_remove(&wq->kobj);
 }
 
-void workqueue_deinit(workqueue_t *wq)
+void mk_workqueue_deinit(mk_workqueue_t *wq)
 {
     do_destroy_cleanup(wq);
-    /* 静态 wq 不调用 kobject_list_remove，内存由调用者管理 */
+    /* 静态 wq 不调用 mk_kobject_list_remove，内存由调用者管理 */
 }

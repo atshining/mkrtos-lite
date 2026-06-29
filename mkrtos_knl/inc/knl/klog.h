@@ -12,7 +12,7 @@
  *  - 级别过滤：支持 NONE/ERROR/WARNING/INFO/DEBUG/VERBOSE 6 级
  *  - 标签支持：每条日志带 tag（如 "PRINTK", "USER", "APP_MQTT"）
  *  - 文件循环：日志存储在 SPI Flash 上，按大小切分 + 循环滚动
- *  - ISR 安全：klog_write 使用 spinlock 保护，可在中断上下文调用
+ *  - ISR 安全：mk_klog_write 使用 spinlock 保护，可在中断上下文调用
  */
 
 #pragma once
@@ -23,13 +23,13 @@
  * 日志级别 (对齐 EasyLogger LogLevel 语义)
  * ================================================================ */
 
-enum klog_level {
-    KLOG_NONE    = 0,   /**< 关闭所有日志输出 */
-    KLOG_ERROR   = 1,   /**< 错误 */
-    KLOG_WARNING = 2,   /**< 警告 */
-    KLOG_INFO    = 3,   /**< 信息 */
-    KLOG_DEBUG   = 4,   /**< 调试 */
-    KLOG_VERBOSE = 5,   /**< 冗余（最详细） */
+enum mk_klog_level {
+    MK_KLOG_NONE    = 0,   /**< 关闭所有日志输出 */
+    MK_KLOG_ERROR   = 1,   /**< 错误 */
+    MK_KLOG_WARNING = 2,   /**< 警告 */
+    MK_KLOG_INFO    = 3,   /**< 信息 */
+    MK_KLOG_DEBUG   = 4,   /**< 调试 */
+    MK_KLOG_VERBOSE = 5,   /**< 冗余（最详细） */
 };
 
 /** 将日志级别转为可读字符串 */
@@ -49,7 +49,7 @@ static inline const char *klog_level_str(int level)
 /**
  * @brief 写入一条日志
  *
- * @param level  日志级别（KLOG_ERROR..KLOG_VERBOSE）
+ * @param level  日志级别（MK_KLOG_ERROR..MK_KLOG_VERBOSE）
  * @param tag    标签，最长 16 字符（如 "PRINTK", "USER", "APP"）
  * @param fmt    格式化字符串
  * @param ...    可变参数
@@ -58,29 +58,29 @@ static inline const char *klog_level_str(int level)
  *       超时后丢弃最旧行兜底。ISR 上下文：满时直接丢弃最旧行（无法阻塞调度）。
  *       消息长度超过 KLOG_LINE_MAX 时自动截断。
  */
-void klog_write(int level, const char *tag, const char *fmt, ...);
+void mk_klog_write(int level, const char *tag, const char *fmt, ...);
 
 /**
  * @brief 设置全局日志级别过滤
- * @param level 新级别（KLOG_NONE = 关闭所有文件输出）
+ * @param level 新级别（MK_KLOG_NONE = 关闭所有文件输出）
  */
-void klog_set_level(int level);
+void mk_klog_set_level(int level);
 
 /**
  * @brief 获取当前全局日志级别
  * @return 当前级别 (0-5)
  */
-int klog_get_level(void);
+int mk_klog_get_level(void);
 
 /**
  * @brief 强制刷新环形缓冲区到文件（同步等待）
  *
  * 通常在关机、重启或测试前调用，确保所有缓冲日志落盘。
  */
-void klog_flush(void);
+void mk_klog_flush(void);
 
 /**
- * @brief 初始化 klog 子系统（由 INIT_STAGE2 自动调用）
+ * @brief 初始化 klog 子系统（由 MK_INIT_STAGE2 自动调用）
  *
  * 内部操作:
  *  1. 创建 /klog 目录
@@ -88,7 +88,7 @@ void klog_flush(void);
  *  3. 打开 /klog/klog.0
  *  4. 初始化 flush workqueue
  */
-void klog_init(void);
+void mk_klog_init(void);
 
 /* ================================================================
  * Shell 命令回调（供 klog_cmd.c 使用）
@@ -101,7 +101,7 @@ void klog_init(void);
  * @param size  缓冲区大小
  * @return 实际写入字节数（含 '\0'）
  */
-int klog_get_stats(char *buf, size_t size);
+int mk_klog_get_stats(char *buf, size_t size);
 
 /**
  * @brief 读取最近 N 行日志
@@ -111,13 +111,13 @@ int klog_get_stats(char *buf, size_t size);
  * @param lines 期望读取的行数
  * @return 实际写入字节数（含 '\0'），0 表示无日志
  */
-int klog_read_logs(char *buf, size_t size, int lines);
+int mk_klog_read_logs(char *buf, size_t size, int lines);
 
 /**
  * @brief 清空所有日志文件
  * @return 0 成功，<0 错误码
  */
-int klog_clear(void);
+int mk_klog_clear(void);
 
 /**
  * @brief 导出全部日志（回调方式，适用于全部日志导出）
@@ -126,14 +126,14 @@ int klog_clear(void);
  * @param user   用户数据，透传给回调
  * @return 总导出字节数，0 表示无日志
  *
- * @note 与 klog_read_logs 不同，此函数遍历所有日志文件，逐块调用回调，
+ * @note 与 mk_klog_read_logs 不同，此函数遍历所有日志文件，逐块调用回调，
  *       适合 dump 全部日志到 shell 输出等场景，不受单次缓冲区大小限制。
  */
-typedef void (*klog_dump_cb_t)(const char *data, void *user);
-int klog_dump_all(klog_dump_cb_t cb, void *user);
+typedef void (*mk_klog_dump_cb_t)(const char *data, void *user);
+int mk_klog_dump_all(mk_klog_dump_cb_t cb, void *user);
 
 /**
  * @brief 检查 klog 子系统是否已就绪
  * @return TRUE 表示已初始化完成，可安全写入
  */
-bool_t klog_is_ready(void);
+bool_t mk_klog_is_ready(void);

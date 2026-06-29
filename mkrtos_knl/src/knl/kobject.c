@@ -3,18 +3,18 @@
 #include <string.h>
 #include <auto_call.h>
 
-static slist_head_t kobj_list[KNL_OBJ_TYPE_MAX];
-static mutex_t lock;
+static mk_slist_head_t kobj_list[MK_KNL_OBJ_TYPE_MAX];
+static mk_mutex_t lock;
 
 static void kobj_list_lock(void)
 {
-    mutex_lock(&lock);
+    mk_mutex_lock(&lock);
 }
 static void kobj_list_unlock(void)
 {
-    mutex_unlock(&lock);
+    mk_mutex_unlock(&lock);
 }
-void kobject_list_init(void)
+void mk_kobject_list_init(void)
 {
     static bool_t inited = FALSE;
 
@@ -24,16 +24,16 @@ void kobject_list_init(void)
     }
     inited = TRUE;
 
-    for (size_t i = 0; i < KNL_OBJ_TYPE_MAX; i++)
+    for (size_t i = 0; i < MK_KNL_OBJ_TYPE_MAX; i++)
     {
-        slist_init(&kobj_list[i]);
+        mk_slist_init(&kobj_list[i]);
     }
-    mutex_init(&lock);
+    mk_mutex_init(&lock);
 }
-INIT_LOW_HARD(kobject_list_init);
-bool_t kobject_release_dec_and_check(kobject_t *kobj)
+MK_INIT_LOW_HARD(mk_kobject_list_init);
+bool_t mk_kobject_release_dec_and_check(mk_kobject_t *kobj)
 {
-    if (ref_counter_dec(&kobj->inc) == 1)
+    if (mk_ref_counter_dec(&kobj->inc) == 1)
     {
         if (kobj->release)
         {
@@ -42,57 +42,57 @@ bool_t kobject_release_dec_and_check(kobject_t *kobj)
     }
     return FALSE;
 }
-void kobject_list_add_unlock(kobject_t *kobj)
+void mk_kobject_list_add_unlock(mk_kobject_t *kobj)
 {
     assert(kobj);
 
-    ref_counter_inc(&kobj->inc);
-    slist_add(&kobj_list[kobj->kobj_type], &kobj->node);
+    mk_ref_counter_inc(&kobj->inc);
+    mk_slist_add(&kobj_list[kobj->kobj_type], &kobj->node);
 }
-void kobject_list_add(kobject_t *kobj)
+void mk_kobject_list_add(mk_kobject_t *kobj)
 {
     assert(kobj);
 
     kobj_list_lock();
-    kobject_list_add_unlock(kobj);
+    mk_kobject_list_add_unlock(kobj);
     kobj_list_unlock();
 }
-bool_t kobject_list_remove(kobject_t *kobj)
+bool_t mk_kobject_list_remove(mk_kobject_t *kobj)
 {
     assert(kobj);
     kobj_list_lock();
-    slist_del(&kobj->node);
+    mk_slist_del(&kobj->node);
     kobj_list_unlock();
-    return kobject_release_dec_and_check(kobj);
+    return mk_kobject_release_dec_and_check(kobj);
 }
 
-void kobject_set_name(kobject_t *kobj, const char *name)
+void mk_kobject_set_name(mk_kobject_t *kobj, const char *name)
 {
     assert(kobj);
-    strncpy(kobj->dbg.name, name, KOBJ_NAME_SIZE);
-    kobj->dbg.name[KOBJ_NAME_SIZE - 1] = 0;
+    strncpy(kobj->dbg.name, name, MK_KOBJ_NAME_SIZE);
+    kobj->dbg.name[MK_KOBJ_NAME_SIZE - 1] = 0;
 }
 
-char *kobject_get_name(kobject_t *kobj)
+char *mk_kobject_get_name(mk_kobject_t *kobj)
 {
     return kobj->dbg.name;
 }
 
-void kobject_invalidate(kobject_t *kobj)
+void mk_kobject_invalidate(mk_kobject_t *kobj)
 {
-    assert(!spinlock_is_invalidation(&kobj->lock));
-    spinlock_invalidate(&kobj->lock);
+    assert(!mk_spinlock_is_invalidation(&kobj->lock));
+    mk_spinlock_invalidate(&kobj->lock);
 }
 
-void kobject_foreach(enum knl_obj_type type,
-                     bool_t (*cb)(kobject_t *, void *), void *arg)
+void mk_kobject_foreach(enum mk_knl_obj_type type,
+                     bool_t (*cb)(mk_kobject_t *, void *), void *arg)
 {
-    kobject_t *kobj;
+    mk_kobject_t *kobj;
 
-    assert(type < KNL_OBJ_TYPE_MAX);
+    assert(type < MK_KNL_OBJ_TYPE_MAX);
 
     kobj_list_lock();
-    slist_foreach(kobj, &kobj_list[type], node)
+    mk_slist_foreach(kobj, &kobj_list[type], node)
     {
         if (!cb(kobj, arg))
             break;

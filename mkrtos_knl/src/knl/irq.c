@@ -19,9 +19,9 @@
 #include <spinlock.h>
 #include <assert.h>
 
-static spinlock_t lock;
-static irq_entry_t irqs[CONFIG_IRQ_REG_TAB_SIZE] = {0};
-static void irq_tigger(irq_entry_t *irq);
+static mk_spinlock_t lock;
+static mk_irq_entry_t irqs[CONFIG_IRQ_REG_TAB_SIZE] = {0};
+static void irq_tigger(mk_irq_entry_t *irq);
 
 /**
  * @brief 检查指定的irq号是否可用
@@ -29,35 +29,35 @@ static void irq_tigger(irq_entry_t *irq);
  * @param inx
  * @return bool_t
  */
-bool_t irq_check_usability(int inx)
+bool_t mk_irq_check_usability(int inx)
 {
     if (inx >= CONFIG_IRQ_REG_TAB_SIZE)
     {
         return FALSE;
     }
-    return irqs[inx].irq_tigger_func == NULL;
+    return irqs[inx].mk_irq_trigger_func == NULL;
 }
 /**
  * @brief 分配一个可用的irq
  *
  * @param inx
  * @param irq
- * @param irq_tigger_func
+ * @param mk_irq_trigger_func
  * @return bool_t
  */
-bool_t irq_alloc(int inx, void *priv, void (*irq_tigger_func)(irq_entry_t *irq))
+bool_t mk_irq_alloc(int inx, void *priv, void (*mk_irq_trigger_func)(mk_irq_entry_t *irq))
 {
-    umword_t status = spinlock_lock(&lock);
+    umword_t status = mk_spinlock_lock(&lock);
 
-    if (irqs[inx].irq_tigger_func != NULL)
+    if (irqs[inx].mk_irq_trigger_func != NULL)
     {
-        spinlock_set(&lock, status);
+        mk_spinlock_set(&lock, status);
         return FALSE;
     }
     irqs[inx].priv = priv;
     irqs[inx].inx = inx;
-    irqs[inx].irq_tigger_func = irq_tigger_func;
-    spinlock_set(&lock, status);
+    irqs[inx].mk_irq_trigger_func = mk_irq_trigger_func;
+    mk_spinlock_set(&lock, status);
     return TRUE;
 }
 /**
@@ -65,20 +65,20 @@ bool_t irq_alloc(int inx, void *priv, void (*irq_tigger_func)(irq_entry_t *irq))
  *
  * @param inx
  */
-void irq_free(int inx)
+void mk_irq_free(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
-    umword_t status = spinlock_lock(&lock);
-    irqs[inx].irq_tigger_func = NULL;
-    spinlock_set(&lock, status);
+    umword_t status = mk_spinlock_lock(&lock);
+    irqs[inx].mk_irq_trigger_func = NULL;
+    mk_spinlock_set(&lock, status);
 }
 /**
  * @brief 获取一个irq
  *
  * @param inx
- * @return irq_entry_t*
+ * @return mk_irq_entry_t*
  */
-irq_entry_t *irq_get(int inx)
+mk_irq_entry_t *mk_irq_get(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
     return &irqs[inx];
@@ -89,10 +89,10 @@ irq_entry_t *irq_get(int inx)
  *
  * @param inx IRQ 表索引
  */
-void irq_enable(int inx)
+void mk_irq_enable(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
-    arch_enable_irq(inx);
+    mk_arch_enable_irq(inx);
 }
 
 /**
@@ -100,10 +100,10 @@ void irq_enable(int inx)
  *
  * @param inx IRQ 表索引
  */
-void irq_disable(int inx)
+void mk_irq_disable(int inx)
 {
     assert(inx < CONFIG_IRQ_REG_TAB_SIZE);
-    arch_disable_irq(inx);
+    mk_arch_disable_irq(inx);
 }
 /**
  * @brief 中断的入口函数
@@ -118,15 +118,15 @@ __USED void entry_handler(void)
     {
         assert(isr_no < CONFIG_IRQ_REG_TAB_SIZE);
     }
-    if (!irq_check_usability(isr_no))
+    if (!mk_irq_check_usability(isr_no))
     {
-        if (irqs[isr_no].irq_tigger_func)
+        if (irqs[isr_no].mk_irq_trigger_func)
         {
-            irqs[isr_no].irq_tigger_func(&irqs[isr_no]);
+            irqs[isr_no].mk_irq_trigger_func(&irqs[isr_no]);
         }
     }
     else
     {
-        arch_disable_irq(isr_no);
+        mk_arch_disable_irq(isr_no);
     }
 }

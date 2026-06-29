@@ -19,7 +19,7 @@
 #define DEMO_DURATION_NS  15000000000ULL  /* 15 秒 */
 
 /* 在 /dev/fb0 上直接画点 (读-改-写一个 nibble) */
-static void fb_draw_pixel(chardev_t *fb, int x, int y, uint8_t color)
+static void fb_draw_pixel(mk_chardev_t *fb, int x, int y, uint8_t color)
 {
     uint32_t off;
     uint8_t  byte;
@@ -27,26 +27,26 @@ static void fb_draw_pixel(chardev_t *fb, int x, int y, uint8_t color)
     color &= 0x0F;
     off = (uint32_t)y * (DISP_WIDTH / 2) + (uint32_t)(x / 2);
 
-    chardev_ioctl(fb, DISP_IOC_SEEK, &off);
-    chardev_read(fb, &byte, 1, O_NONBLOCK);
+    mk_chardev_ioctl(fb, MK_DISP_IOC_SEEK, &off);
+    mk_chardev_read(fb, &byte, 1, O_NONBLOCK);
     if (x & 1) byte = (byte & 0xF0) | color;
     else       byte = (byte & 0x0F) | (color << 4);
-    chardev_ioctl(fb, DISP_IOC_SEEK, &off);
-    chardev_write(fb, &byte, 1, 0);
+    mk_chardev_ioctl(fb, MK_DISP_IOC_SEEK, &off);
+    mk_chardev_write(fb, &byte, 1, 0);
 }
 
 static int test_touch_draw(void)
 {
-    chardev_t *input, *fb;
+    mk_chardev_t *input, *fb;
     int cur_x = -1, cur_y = -1, last_x = -1, last_y = -1;
     bool_t touched = FALSE;
     int events = 0;
 
-    input = chardev_find("input0");
-    fb    = chardev_find("fb0");
+    input = mk_chardev_find("input0");
+    fb    = mk_chardev_find("fb0");
     if (!input || !fb) return -1;
-    chardev_open(input, O_RDONLY);
-    chardev_open(fb, O_RDWR);
+    mk_chardev_open(input, O_RDONLY);
+    mk_chardev_open(fb, O_RDWR);
 
     /* 清屏 */
     {
@@ -55,22 +55,22 @@ static int test_touch_draw(void)
         for (int row = 0; row < DISP_HEIGHT; row++)
         {
             pos = (uint32_t)row * (DISP_WIDTH / 2);
-            chardev_ioctl(fb, DISP_IOC_SEEK, &pos);
-            chardev_write(fb, zero, DISP_WIDTH / 2, 0);
+            mk_chardev_ioctl(fb, MK_DISP_IOC_SEEK, &pos);
+            mk_chardev_write(fb, zero, DISP_WIDTH / 2, 0);
         }
-        chardev_ioctl(fb, DISP_IOC_FLUSH_ALL, NULL);
+        mk_chardev_ioctl(fb, MK_DISP_IOC_FLUSH_ALL, NULL);
     }
 
-    printk("touch_draw: ready, move mouse over OLED...\n");
+    mk_printk("touch_draw: ready, move mouse over OLED...\n");
 
     {
-        uint64_t deadline = time_now_ns() + DEMO_DURATION_NS;
-        while (time_now_ns() < deadline)
+        uint64_t deadline = mk_time_now_ns() + DEMO_DURATION_NS;
+        while (mk_time_now_ns() < deadline)
         {
-            input_event_t ev;
-            int r = chardev_poll(input, POLLIN);
-            if (!(r & POLLIN)) { schedule_timeout(10); continue; }
-            r = chardev_read(input, (uint8_t *)&ev, sizeof(ev), O_NONBLOCK);
+            mk_input_event_t ev;
+            int r = mk_chardev_poll(input, POLLIN);
+            if (!(r & POLLIN)) { mk_schedule_timeout(10); continue; }
+            r = mk_chardev_read(input, (uint8_t *)&ev, sizeof(ev), O_NONBLOCK);
             if (r <= 0) continue;
             events++;
 
@@ -98,7 +98,7 @@ static int test_touch_draw(void)
                                           last_y + dy * s / steps, 0x0F);
                     }
                     fb_draw_pixel(fb, cur_x, cur_y, 0x0F);
-                    chardev_ioctl(fb, DISP_IOC_FLUSH, NULL);
+                    mk_chardev_ioctl(fb, MK_DISP_IOC_FLUSH, NULL);
                     last_x = cur_x; last_y = cur_y;
                 }
                 break;
@@ -106,9 +106,9 @@ static int test_touch_draw(void)
         }
     }
 
-    printk("touch_draw: done (%d events)\n", events);
-    chardev_close(input);
-    chardev_close(fb);
+    mk_printk("touch_draw: done (%d events)\n", events);
+    mk_chardev_close(input);
+    mk_chardev_close(fb);
     return 0;
 }
 

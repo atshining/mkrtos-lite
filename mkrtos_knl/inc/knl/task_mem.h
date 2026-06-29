@@ -24,7 +24,7 @@ enum region_rights
     REGION_RWX = 3,
 };
 
-typedef struct region_info
+typedef struct mk_region_info
 {
     umword_t start_addr; //!< 内存申请的开始地址
     umword_t size;       //!< 实际申请的内存大小
@@ -36,37 +36,37 @@ typedef struct region_info
     uint8_t region;            //!< 子区域禁止位图（SRD, Sub-Region Disable）
     uint8_t slot;              //!< region 槽位索引（0 ~ CONFIG_REGION_NUM-1）
 #endif
-} region_info_t;
+} mk_region_info_t;
 
 #define MPU_PAGE_FAULT_SUPPORT CONFIG_MPU_PAGE_FAULT_SUPPORT
 #define MPU_PAGE_FAULT_REGIONS_NUM CONFIG_MPU_PAGE_FAULT_REGIONS_NUM
 
-typedef struct task_mem
+typedef struct mk_task_mem
 {
-    region_info_t pt_regions[CONFIG_REGION_NUM];                                    //!< mpu内存保护块
+    mk_region_info_t pt_regions[CONFIG_REGION_NUM];                                    //!< mpu内存保护块
     umword_t pt_regions_bit_map[ROUND_UP(CONFIG_REGION_NUM, sizeof(umword_t) * 8)]; //!< 位图，表示pt_regions的使用情况
 
-    /* 用户态 RAM（由 mpu_mem_alloc 分配，task 级资源） */
+    /* 用户态 RAM（由 mk_mpu_mem_alloc 分配，task 级资源） */
     void *usp_ram;                                //!< 用户态 RAM 基址
     size_t usp_ram_size;                          //!< 用户态 RAM 大小
-    region_info_t usp_ram_regions[CONFIG_REGION_NUM]; //!< RAM 的 MPU region（最多占用全部硬件 slot）
+    mk_region_info_t usp_ram_regions[CONFIG_REGION_NUM]; //!< RAM 的 MPU region（最多占用全部硬件 slot）
     uint8_t usp_ram_region_count;                 //!< RAM 占用的 region 数量
 
     /* 共享内存池映射状态 */
 #if CONFIG_SHM_POOL_SIZE > 0
     bool_t       shm_pool_mapped;                  //!< 此 task 是否已映射 shm 池
-    region_info_t shm_pool_regions[CONFIG_REGION_NUM]; //!< shm 池 MPU region 描述
+    mk_region_info_t shm_pool_regions[CONFIG_REGION_NUM]; //!< shm 池 MPU region 描述
     uint8_t      shm_pool_region_count;            //!< shm 池占用的 region 数
 #endif
                                                                                     // mln_rbtree_t alloc_tree;                                         //!< 分配了那些内存
 #if IS_ENABLED(MPU_PAGE_FAULT_SUPPORT)
-    region_info_t *mem_pages_pt_regions[MPU_PAGE_FAULT_REGIONS_NUM]; //!< 用多少个regions模拟缺页
+    mk_region_info_t *mem_pages_pt_regions[MPU_PAGE_FAULT_REGIONS_NUM]; //!< 用多少个regions模拟缺页
 #if MPU_PAGE_FAULT_REGIONS_NUM == 0
 #error "MPU_PAGE_FAULT_REGIONS_NUM not is 0."
 #endif
     uint8_t pt_regions_sel; //!< 用于确定下次选用那个region进行映射
 #endif
-} task_mem_t;
+} mk_task_mem_t;
 
-void task_mem_init(task_mem_t *mem);
-void task_mem_deinit(task_mem_t *mem);
+void mk_task_mem_init(mk_task_mem_t *mem);
+void mk_task_mem_deinit(mk_task_mem_t *mem);

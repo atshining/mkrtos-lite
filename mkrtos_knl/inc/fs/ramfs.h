@@ -17,4 +17,4 @@
  *
  * @return int 0 成功，负值失败
  */
-int ramfs_init(void);
+int mk_ramfs_init(void);

@@ -10,9 +10,9 @@ extern void sched_reap_zombies(void);
 #if IS_ENABLED(CONFIG_SHELL)
 extern void shell_thread(void *arg);
 #endif
-static task_t knl_task;
-__attribute__((aligned(8))) thread_t knl_thread;
-static thread_t *idel_thread;
+static mk_task_t knl_task;
+__attribute__((aligned(8))) mk_thread_t knl_thread;
+static mk_thread_t *idel_thread;
 
 static void print_mkrtos_info(void)
 {
@@ -29,24 +29,24 @@ static void print_mkrtos_info(void)
     };
     for (umword_t i = 0; i < sizeof(start_info) / sizeof(void *); i++)
     {
-        printk(start_info[i]);
+        mk_printk(start_info[i]);
     }
 }
 
 static void idle(void *arg)
 {
     assert((umword_t)arg == 0xdeaddead);
-    printk("Idle thread running\n");
+    mk_printk("Idle thread running\n");
 
     while (1)
     {
         sched_reap_zombies();
         /*
-         * TODO: task_reap_dead() 在 task_sync_cleanup → mutex_destroy
-         * → thread_schedule() 路径中触发 scheduler.c:170 断言。
-         * 待调查 mutex_destroy 内部调度器交互问题后启用。
+         * TODO: mk_task_reap_dead() 在 mk_task_sync_cleanup → mk_mutex_destroy
+         * → mk_thread_schedule() 路径中触发 scheduler.c:170 断言。
+         * 待调查 mk_mutex_destroy 内部调度器交互问题后启用。
          */
-        task_reap_dead();
+        mk_task_reap_dead();
 
         /*
          * WFI 安全条件：
@@ -54,10 +54,10 @@ static void idle(void *arg)
          * 2. SysTick 未武装（没有未到期的定时器/时间片事件，
          *    否则 WFI 会停掉 HCLK → SysTick 冻结 → 事件永不触发）
          */
-        if (!scheduler_same_prio_ready() && !systick_is_armed())
+        if (!mk_scheduler_same_prio_ready() && !mk_systick_is_armed())
             cpu_sleep();
         else
-            thread_schedule();
+            mk_thread_schedule();
     }
 }
 
@@ -65,13 +65,13 @@ static void init(void *arg)
 {
     (void)arg;
 
-    sys_auto_call_init();
-    printk("mkrtos init done..\n");
-    printk("mkrtos running..\n");
+    mk_sys_auto_call_init();
+    mk_printk("mkrtos init done..\n");
+    mk_printk("mkrtos running..\n");
     print_mkrtos_info();
-    idel_thread = thread_create_run(1024, 0, idle, (void *)0xdeaddead);
+    idel_thread = mk_thread_create_run(1024, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
-    kobject_set_name(&idel_thread->kobj, "idle");
+    mk_kobject_set_name(&idel_thread->kobj, "idle");
 
 #if CONFIG_SHM_POOL_SIZE > 0
     /* 内核任务运行在特权模式，直接标记 shm 池已映射 */
@@ -94,20 +94,20 @@ static void init(void *arg)
 #endif
 }
 
-void knl_task_init(void)
+void mk_knl_task_init(void)
 {
     int ret;
     char resv[128] = {0}; // 下面会重用内核栈空间，这里留一块出来，防止修改时破坏到了运行栈
 
-    printk(resv);
-    ret = task_init(&knl_task, FALSE);
+    mk_printk(resv);
+    ret = mk_task_init(&knl_task, FALSE);
     assert(ret >= 0);
 
-    ret = thread_init(&knl_thread, 0, FALSE);
+    ret = mk_thread_init(&knl_thread, 0, FALSE);
     assert(ret >= 0);
-    thread_assign_tid(&knl_thread);
+    mk_thread_assign_tid(&knl_thread);
     assert(knl_thread.tid >= 0);
-    kobject_set_name(&knl_thread.kobj, "init");
+    mk_kobject_set_name(&knl_thread.kobj, "init");
 
     assert(!((umword_t)_sstack & (8 - 1))); // 8字节对齐
 
@@ -115,14 +115,14 @@ void knl_task_init(void)
     knl_thread.k_stack = _sstack;
     knl_thread.k_stack_size = (char *)_estack - (char *)_sstack;
 
-    task_attach_thread(&knl_task, &knl_thread);
-    thread_set_state(&knl_thread, THREAD_READY);
-    ret = scheduler_add(&knl_thread.sche);
+    mk_task_attach_thread(&knl_task, &knl_thread);
+    mk_thread_set_state(&knl_thread, MK_THREAD_READY);
+    ret = mk_scheduler_add(&knl_thread.sche);
     if (ret)
     {
-        scheduler_next();
+        mk_scheduler_next();
     }
-    sys_startup();
+    mk_sys_startup();
     thread_knl_ef_set(&knl_thread, init, (umword_t)0xdeaddead);
     thread_sche_arch();
     sti(); // 打开终端，允许调度

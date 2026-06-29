@@ -145,7 +145,7 @@ static void test_setup_rx_stubs(void)
     memset(stub_rx_name, 0, sizeof(stub_rx_name));
     stub_rx_size = 0;
     stub_rx_finish_status = -1;
-    ymodem_set_rx_callbacks(stub_rx_header, stub_rx_pac_get, stub_rx_finish);
+    mk_ymodem_set_rx_callbacks(stub_rx_header, stub_rx_pac_get, stub_rx_finish);
 }
 
 static void test_setup_tx_stubs(const char *name, size_t size)
@@ -154,7 +154,7 @@ static void test_setup_tx_stubs(const char *name, size_t size)
     stub_tx_name = (char *)name;
     stub_tx_size = size;
     stub_tx_finish_status = -1;
-    ymodem_set_tx_callbacks(stub_tx_header, stub_tx_pac_get, stub_tx_finish);
+    mk_ymodem_set_tx_callbacks(stub_tx_header, stub_tx_pac_get, stub_tx_finish);
 }
 
 /* ================================================================
@@ -371,15 +371,15 @@ static int test_pac_check_unknown_header(void)
 static int test_rx_timeout_sends_c(void)
 {
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
     /* 超时：应发送 'C' */
-    ymodem_rx_put(NULL, 0);
+    mk_ymodem_rx_put(NULL, 0);
 
     test_capture_stop();
     TEST_ASSERT(cap_contains('C'), "RX timeout should send 'C'");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_IDLE,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_IDLE,
                 "After timeout, state should still be IDLE");
     return 0;
 }
@@ -392,15 +392,15 @@ static int test_rx_empty_packet_exits(void)
     make_data_packet(buf, SOH, 0x00, data, 128);
 
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
+    mk_ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
 
     test_capture_stop();
     /* 空包 → ACK 然后退回到 IDLE */
     TEST_ASSERT(cap_contains(ACK), "Empty packet should trigger ACK");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_IDLE,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_IDLE,
                 "After empty packet, should return to IDLE");
     return 0;
 }
@@ -408,13 +408,13 @@ static int test_rx_empty_packet_exits(void)
 static int test_rx_eot_in_idle_exits(void)
 {
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_rx_put((char *)"\x04", 1); /* EOT */
+    mk_ymodem_rx_put((char *)"\x04", 1); /* EOT */
 
     test_capture_stop();
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_IDLE,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_IDLE,
                 "EOT in IDLE should return to IDLE");
     return 0;
 }
@@ -425,10 +425,10 @@ static int test_rx_header_triggers_callback(void)
     make_header_packet(buf, "test.bin", 1234);
 
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
+    mk_ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
 
     test_capture_stop();
     TEST_ASSERT(strcmp(stub_rx_name, "test.bin") == 0,
@@ -436,7 +436,7 @@ static int test_rx_header_triggers_callback(void)
     TEST_ASSERT(stub_rx_size == 1234,
                 "RX header callback should receive file size");
     TEST_ASSERT(cap_contains(ACK), "Header should trigger ACK");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_ACK,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_ACK,
                 "After header, state should be ACK");
     return 0;
 }
@@ -450,23 +450,23 @@ static int test_rx_data_packet(void)
 
     /* 先进入 ACK 状态 */
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
 
     /* 先喂一个 header 包进入 ACK 状态 */
     {
         char hdr[PACKET_OVERHEAD + PACKET_SIZE];
         make_header_packet(hdr, "data.bin", 512);
-        ymodem_rx_put(hdr, PACKET_OVERHEAD + PACKET_SIZE);
+        mk_ymodem_rx_put(hdr, PACKET_OVERHEAD + PACKET_SIZE);
     }
 
     test_capture_start();
 
     /* 喂数据包 */
-    ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
+    mk_ymodem_rx_put(buf, PACKET_OVERHEAD + PACKET_SIZE);
 
     test_capture_stop();
     TEST_ASSERT(cap_contains(ACK), "Data packet should trigger ACK");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_ACK,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_ACK,
                 "After data, state should remain ACK");
     return 0;
 }
@@ -479,30 +479,30 @@ static int test_rx_eot_sequence(void)
     make_data_packet(buf, SOH, 0x01, data, 128);
 
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
 
     /* 进入 ACK 状态 */
     {
         char hdr[PACKET_OVERHEAD + PACKET_SIZE];
         make_header_packet(hdr, "eot.bin", 128);
-        ymodem_rx_put(hdr, PACKET_OVERHEAD + PACKET_SIZE);
+        mk_ymodem_rx_put(hdr, PACKET_OVERHEAD + PACKET_SIZE);
     }
 
     test_capture_start();
 
     /* 第一次 EOT: 应回复 NAK 并进入 EOT 状态 */
-    ymodem_rx_put((char *)"\x04", 1);
+    mk_ymodem_rx_put((char *)"\x04", 1);
     TEST_ASSERT(cap_contains(NAK), "First EOT should trigger NAK");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_EOT,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_EOT,
                 "After first EOT, state should be EOT");
 
     test_cap_len = 0;
     memset(test_cap, 0, sizeof(test_cap));
 
     /* 第二次 EOT: 应回复 ACK 并回到 IDLE */
-    ymodem_rx_put((char *)"\x04", 1);
+    mk_ymodem_rx_put((char *)"\x04", 1);
     TEST_ASSERT(cap_contains(ACK), "Second EOT should trigger ACK");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_IDLE,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_IDLE,
                 "After second EOT, should return to IDLE");
     TEST_ASSERT(stub_rx_finish_status == YMODEM_OK,
                 "RX finish callback should be called with OK");
@@ -514,14 +514,14 @@ static int test_rx_eot_sequence(void)
 static int test_rx_can_triggers_error(void)
 {
     test_setup_rx_stubs();
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_rx_put((char *)"\x18", 1); /* CAN */
+    mk_ymodem_rx_put((char *)"\x18", 1); /* CAN */
 
     test_capture_stop();
     TEST_ASSERT(cap_contains(CAN), "CAN should trigger CAN response");
-    TEST_ASSERT(ymodem_rx_get_state() == YMODEM_RX_IDLE,
+    TEST_ASSERT(mk_ymodem_rx_get_state() == YMODEM_RX_IDLE,
                 "After CAN, should return to IDLE");
     TEST_ASSERT(stub_rx_finish_status == YMODEM_ERR,
                 "RX finish callback should be called with ERR");
@@ -535,18 +535,18 @@ static int test_rx_can_triggers_error(void)
 static int test_tx_receives_c_sends_header(void)
 {
     test_setup_tx_stubs("send.bin", 2048);
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
     /* 发送方收到 'C' → 应发送头包 */
-    ymodem_tx_put((char *)"\x43", 1); /* CNC */
+    mk_ymodem_tx_put((char *)"\x43", 1); /* CNC */
 
     test_capture_stop();
     TEST_ASSERT(test_cap_len > 5, "TX should send header packet");
     TEST_ASSERT(cap_starts_with((char[]){SOH, '\0', (char)0xFF}),
                 "Header should start with SOH + seq(0) + ~seq(0xFF)");
     /* 状态应变为等待 ACK */
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_IDLE_ACK,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_IDLE_ACK,
                 "After C, TX state should be IDLE_ACK");
     return 0;
 }
@@ -554,14 +554,14 @@ static int test_tx_receives_c_sends_header(void)
 static int test_tx_can_triggers_error(void)
 {
     test_setup_tx_stubs("send.bin", 1024);
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_tx_put((char *)"\x18", 1); /* CAN */
+    mk_ymodem_tx_put((char *)"\x18", 1); /* CAN */
 
     test_capture_stop();
     TEST_ASSERT(cap_contains(CAN), "CAN should trigger CAN response");
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_IDLE,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_IDLE,
                 "After CAN, TX should return to IDLE");
     TEST_ASSERT(stub_tx_finish_status == YMODEM_ERR,
                 "TX finish callback should be called with ERR");
@@ -571,17 +571,17 @@ static int test_tx_can_triggers_error(void)
 static int test_tx_ack_after_header_enters_data(void)
 {
     test_setup_tx_stubs("send.bin", 2048);
-    ymodem_reset();
+    mk_ymodem_reset();
 
     /* 先进入 IDLE_ACK */
-    ymodem_tx_put((char *)"\x43", 1);
+    mk_ymodem_tx_put((char *)"\x43", 1);
 
     test_capture_start();
     /* 收到 ACK → 应进入 DATA 状态 */
-    ymodem_tx_put((char *)"\x06", 1); /* ACK */
+    mk_ymodem_tx_put((char *)"\x06", 1); /* ACK */
 
     test_capture_stop();
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_DATA,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_DATA,
                 "After ACK to header, should enter DATA state");
     return 0;
 }
@@ -589,19 +589,19 @@ static int test_tx_ack_after_header_enters_data(void)
 static int test_tx_data_flow(void)
 {
     test_setup_tx_stubs("data.bin", 2048);
-    ymodem_reset();
+    mk_ymodem_reset();
 
     /* 建立传输 */
-    ymodem_tx_put((char *)"\x43", 1); /* C → send header */
-    ymodem_tx_put((char *)"\x06", 1); /* ACK header */
+    mk_ymodem_tx_put((char *)"\x43", 1); /* C → send header */
+    mk_ymodem_tx_put((char *)"\x06", 1); /* ACK header */
 
     test_capture_start();
     /* 收到 'C' (请求数据) → 应发送数据包 */
-    ymodem_tx_put((char *)"\x43", 1);
+    mk_ymodem_tx_put((char *)"\x43", 1);
 
     test_capture_stop();
     TEST_ASSERT(test_cap_len > 5, "TX should send data packet");
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_DATA_ACK,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_DATA_ACK,
                 "After sending data, should be DATA_ACK");
     return 0;
 }
@@ -612,11 +612,11 @@ static int test_tx_eot_flow(void)
     int i;
 
     test_setup_tx_stubs("small.bin", 512);
-    ymodem_reset();
+    mk_ymodem_reset();
 
     /* 建立传输 */
-    ymodem_tx_put((char *)"\x43", 1); /* C → header */
-    ymodem_tx_put((char *)"\x06", 1); /* ACK header → DATA */
+    mk_ymodem_tx_put((char *)"\x43", 1); /* C → header */
+    mk_ymodem_tx_put((char *)"\x06", 1); /* ACK header → DATA */
 
     /*
      * 发送足够的数据包覆盖 512 字节文件。
@@ -629,30 +629,30 @@ static int test_tx_eot_flow(void)
     npackets = (int)((512 + YMODEM_DATA_MAX_SIZE - 1) / YMODEM_DATA_MAX_SIZE);
     for (i = 0; i < npackets - 1; i++)
     {
-        ymodem_tx_put((char *)"\x43", 1); /* C → 请求下一数据包 */
+        mk_ymodem_tx_put((char *)"\x43", 1); /* C → 请求下一数据包 */
     }
 
     /* 发送最后一个数据包 C，ACK 确认后应触发 EOT */
-    ymodem_tx_put((char *)"\x43", 1); /* C → 最后数据包 */
+    mk_ymodem_tx_put((char *)"\x43", 1); /* C → 最后数据包 */
 
     test_capture_start();
-    ymodem_tx_put((char *)"\x06", 1); /* ACK → 应发 EOT */
+    mk_ymodem_tx_put((char *)"\x06", 1); /* ACK → 应发 EOT */
     TEST_ASSERT(cap_contains(EOT), "Should send EOT after all data");
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_EOT,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_EOT,
                 "After all data, should be EOT");
     test_cap_len = 0;
     memset(test_cap, 0, sizeof(test_cap));
 
     /* EOT NAK → 重发 EOT */
-    ymodem_tx_put((char *)"\x15", 1);
+    mk_ymodem_tx_put((char *)"\x15", 1);
     TEST_ASSERT(cap_contains(EOT), "NAK to EOT should re-send EOT");
     test_cap_len = 0;
     memset(test_cap, 0, sizeof(test_cap));
 
     /* EOT ACK → 完成 */
-    ymodem_tx_put((char *)"\x06", 1);
+    mk_ymodem_tx_put((char *)"\x06", 1);
     TEST_ASSERT(cap_contains(ACK), "ACK to EOT should ACK back");
-    TEST_ASSERT(ymodem_tx_get_state() == YMODEM_TX_IDLE,
+    TEST_ASSERT(mk_ymodem_tx_get_state() == YMODEM_TX_IDLE,
                 "After final ACK, should return to IDLE");
     TEST_ASSERT(stub_tx_finish_status == YMODEM_OK,
                 "TX finish callback should be called with OK");
@@ -664,10 +664,10 @@ static int test_tx_eot_flow(void)
 static int test_tx_timeout_sends_c(void)
 {
     test_setup_tx_stubs("send.bin", 1024);
-    ymodem_reset();
+    mk_ymodem_reset();
     test_capture_start();
 
-    ymodem_tx_put(NULL, 0);
+    mk_ymodem_tx_put(NULL, 0);
 
     test_capture_stop();
     TEST_ASSERT(cap_contains('C'), "TX timeout should send 'C'");

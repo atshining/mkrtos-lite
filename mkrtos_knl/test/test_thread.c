@@ -10,14 +10,14 @@ static void thread_entry(void *arg)
 }
 static int thread_create_test(void)
 {
-    thread_t *th = thread_create_run(1024, 2, thread_entry, NULL);
+    mk_thread_t *th = mk_thread_create_run(1024, 2, thread_entry, NULL);
 
-    TEST_ASSERT(th != NULL, "thread_create_run failed");
+    TEST_ASSERT(th != NULL, "mk_thread_create_run failed");
     return 0;
 }
 
 /* ================================================================
- * thread_schedule 测试
+ * mk_thread_schedule 测试
  * 验证不使用 PendSV 的直接上下文切换功能
  * ================================================================ */
 static volatile int g_ds_count_a = 0;
@@ -27,9 +27,9 @@ static void ds_thread_a(void *arg)
 {
     (void)arg;
     g_ds_count_a++;
-    thread_schedule();  // 直接切换到线程 B
+    mk_thread_schedule();  // 直接切换到线程 B
     g_ds_count_a++;
-    thread_schedule();  // 再次切换到线程 B
+    mk_thread_schedule();  // 再次切换到线程 B
     g_ds_count_a++;
     /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
@@ -38,17 +38,17 @@ static void ds_thread_b(void *arg)
 {
     (void)arg;
     g_ds_count_b++;
-    thread_schedule();  // 直接切换到线程 A
+    mk_thread_schedule();  // 直接切换到线程 A
     g_ds_count_b++;
-    thread_schedule();  // 再次切换到线程 A
+    mk_thread_schedule();  // 再次切换到线程 A
     g_ds_count_b++;
     /* 函数返回触发 thread_exit_arch → 僵尸队列 → 自动回收资源 */
 }
 
 /**
- * @brief 测试 thread_schedule 的基本功能
+ * @brief 测试 mk_thread_schedule 的基本功能
  *
- * 创建两个同优先级线程，它们通过 thread_schedule() 互相切换。
+ * 创建两个同优先级线程，它们通过 mk_thread_schedule() 互相切换。
  * 验证每个线程都正确执行了 3 次计数递增。最后两个线程都挂起后，
  * 控制权通过 PendSV 返回给 idle 线程。
  */
@@ -59,9 +59,9 @@ static int thread_schedule_direct_test(void)
     g_ds_count_a = 0;
     g_ds_count_b = 0;
 
-    /* 使用 thread_create (不自动运行) 以避免 PendSV 提前触发 */
-    thread_t *ta = thread_create(1024, 1);
-    thread_t *tb = thread_create(1024, 1);
+    /* 使用 mk_thread_create (不自动运行) 以避免 PendSV 提前触发 */
+    mk_thread_t *ta = mk_thread_create(1024, 1);
+    mk_thread_t *tb = mk_thread_create(1024, 1);
     TEST_ASSERT(ta != NULL, "thread_a create failed");
     TEST_ASSERT(tb != NULL, "thread_b create failed");
 
@@ -72,28 +72,28 @@ static int thread_schedule_direct_test(void)
     thread_knl_ef_set(ta, ds_thread_a, 0);
     thread_knl_ef_set(tb, ds_thread_b, 0);
 
-    task_t *tk = task_get_current();
+    mk_task_t *tk = mk_task_get_current();
     if (tk)
     {
-        task_attach_thread(tk, ta);
-        task_attach_thread(tk, tb);
+        mk_task_attach_thread(tk, ta);
+        mk_task_attach_thread(tk, tb);
     }
 
     /* 关中断同时将两个线程加入就绪队列 */
-    status = cpulock_lock();
-    thread_set_state(ta, THREAD_READY);
-    thread_set_state(tb, THREAD_READY);
-    scheduler_add(&ta->sche);
-    scheduler_add(&tb->sche);
-    scheduler_next();
-    /* 注意：不调用 cpulock_set，由 thread_sche_arch_direct 内部
+    status = mk_cpulock_lock();
+    mk_thread_set_state(ta, MK_THREAD_READY);
+    mk_thread_set_state(tb, MK_THREAD_READY);
+    mk_scheduler_add(&ta->sche);
+    mk_scheduler_add(&tb->sche);
+    mk_scheduler_next();
+    /* 注意：不调用 mk_cpulock_set，由 thread_sche_arch_direct 内部
        CPSIE I 恢复中断，避免 PendSV 抢先触发 */
 
     /* 直接切换到第一个就绪线程（不返回，直到线程挂起后通过 PendSV 被切回） */
     thread_sche_arch();
 
     /* 所有高优先级线程挂起后，PendSV 将 idle 切回此处 */
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
     TEST_ASSERT(g_ds_count_a == 3, "thread_a counter mismatch");
     TEST_ASSERT(g_ds_count_b == 3, "thread_b counter mismatch");
@@ -114,13 +114,13 @@ static int thread_schedule_direct_test(void)
 static volatile int g_rr_count_a;
 static volatile int g_rr_count_b;
 static volatile int g_rr_stop;
-static timer_t g_rr_stop_timer;
+static mk_timer_t g_rr_stop_timer;
 
-static bool_t rr_stop_cb(timer_t *tmr, void *arg)
+static bool_t rr_stop_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
-    printk("RR_STOP_CB: fired at tick=%ld\n", sys_tick_cnt_get());
+    mk_printk("RR_STOP_CB: fired at tick=%ld\n", mk_sys_tick_cnt_get());
     g_rr_stop = 1;
     return FALSE;
 }
@@ -130,12 +130,12 @@ static void rr_thread_a(void *arg)
     (void)arg;
     /*
      * 纯忙等，依赖 SysTick ISR 时间片抢占。
-     * 每 N 次迭代调用一次 thread_schedule 作为 QEMU 兼容性中断注入点，
+     * 每 N 次迭代调用一次 mk_thread_schedule 作为 QEMU 兼容性中断注入点，
      * 防止 QEMU 在纯指令流中不触发待决中断。
      * NOP 用作编译器屏障，确保 g_rr_stop 每次迭代从内存读取。
      */
     int n = 0;
-    schedule_timeout(10);
+    mk_schedule_timeout(10);
 
     while (!g_rr_stop)
     {
@@ -173,32 +173,32 @@ static int test_timeslice_round_robin(void)
      * CONFIG_TIME_SLICE_TICKS=10 意味着每 10ms 时间片到期
      * SysTick ISR 会进行同优先级抢占，~5 次轮转机会。
      */
-    timer_init(&g_rr_stop_timer, rr_stop_cb, NULL);
-    timer_start(&g_rr_stop_timer, 50000000ULL);
+    mk_timer_init(&g_rr_stop_timer, rr_stop_cb, NULL);
+    mk_timer_start(&g_rr_stop_timer, 50000000ULL);
 
     /* 创建两个同优先级线程（prio 3），不立即运行 */
-    thread_t *ta = thread_create(1024, 3);
-    thread_t *tb = thread_create(1024, 3);
+    mk_thread_t *ta = mk_thread_create(1024, 3);
+    mk_thread_t *tb = mk_thread_create(1024, 3);
     TEST_ASSERT(ta != NULL && tb != NULL,
                 "round-robin thread creation");
 
     thread_knl_ef_set(ta, rr_thread_a, 0);
     thread_knl_ef_set(tb, rr_thread_b, 0);
 
-    task_t *tk = task_get_current();
+    mk_task_t *tk = mk_task_get_current();
     if (tk)
     {
-        task_attach_thread(tk, ta);
-        task_attach_thread(tk, tb);
+        mk_task_attach_thread(tk, ta);
+        mk_task_attach_thread(tk, tb);
     }
 
     /*
      * 批量启动，test_runner 被阻塞，直到两个线程都挂起后才返回。
      */
-    thread_t *threads[] = {ta, tb};
+    mk_thread_t *threads[] = {ta, tb};
     batch_run_threads(threads, 2);
 
-    printk("isr_count=%lu\n", (unsigned long)systick_isr_count());
+    mk_printk("isr_count=%lu\n", (unsigned long)mk_systick_isr_count());
 
     /* 两个线程均已挂起，检查计数器 */
     TEST_ASSERT(g_rr_count_a > 0,
@@ -220,8 +220,8 @@ static int test_timeslice_round_robin(void)
     //                 "threads got roughly fair share of CPU time");
     // }
 
-    /* 停止定时器（已到期，timer_stop 为安全 no-op）；线程通过 return 自动回收 */
-    timer_stop(&g_rr_stop_timer);
+    /* 停止定时器（已到期，mk_timer_stop 为安全 no-op）；线程通过 return 自动回收 */
+    mk_timer_stop(&g_rr_stop_timer);
 
     return 0;
 }

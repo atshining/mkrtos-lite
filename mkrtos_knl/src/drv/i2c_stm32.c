@@ -34,7 +34,7 @@
  * 默认 I2C 配置
  * ================================================================ */
 
-static const i2c_config_t i2c_default_config = {
+static const mk_i2c_config_t i2c_default_config = {
     .speed      = I2C_SPEED_STANDARD,
     .addressing = I2C_ADDRESSING_7BIT,
 };
@@ -90,13 +90,13 @@ static int i2c_gpio_configure_pins(const i2c_pin_desc_t *pins, int pin_count)
 
     for (i = 0; i < pin_count; i++)
     {
-        gpio_chip_t *chip;
-        gpio_pin_config_t cfg;
+        mk_gpio_chip_t *chip;
+        mk_gpio_pin_config_t cfg;
 
-        chip = gpio_chip_find(pins[i].chip_id);
+        chip = mk_gpio_chip_find(pins[i].chip_id);
         if (!chip || !chip->ops || !chip->ops->configure_pin)
         {
-            gpio_chip_put(chip);
+            mk_gpio_chip_put(chip);
             return -ENODEV;
         }
 
@@ -107,7 +107,7 @@ static int i2c_gpio_configure_pins(const i2c_pin_desc_t *pins, int pin_count)
         cfg.af    = pins[i].af;
 
         chip->ops->configure_pin(chip, &cfg);
-        gpio_chip_put(chip);
+        mk_gpio_chip_put(chip);
     }
 
     return 0;
@@ -163,7 +163,7 @@ static int get_i2c_er_irq_inx(int bus_id)
  *
  * 根据速率选择标准模式或快速模式，计算 CCR/TRISE 值。
  */
-static void stm32_i2c_apply_config(I2C_TypeDef *i2c, const i2c_config_t *cfg)
+static void stm32_i2c_apply_config(I2C_TypeDef *i2c, const mk_i2c_config_t *cfg)
 {
     I2C_InitTypeDef init;
 
@@ -222,7 +222,7 @@ static inline void i2c_send_byte(I2C_TypeDef *i2c, uint8_t data)
  *
  * 仅支持 7 位地址主模式。10 位地址硬件逻辑在 STM32 BSP 层处理。
  */
-static int stm32_i2c_master_xfer_poll(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
+static int stm32_i2c_master_xfer_poll(mk_i2c_bus_t *bus, mk_i2c_msg_t *msgs, int num)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
     int total = 0;
@@ -243,7 +243,7 @@ static int stm32_i2c_master_xfer_poll(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
 
     for (i = 0; i < num; i++)
     {
-        i2c_msg_t *m = &msgs[i];
+        mk_i2c_msg_t *m = &msgs[i];
         int is_read = (m->flags & I2C_M_RD) ? 1 : 0;
         uint16_t j;
 
@@ -385,9 +385,9 @@ static int stm32_i2c_master_xfer_poll(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
  * 处理 SB、ADDR、TXE、RXNE、BTF 等主模式事件。
  * 核心层的 i2c_core_isr_* 辅助函数管理消息状态机。
  */
-static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
+static void stm32_i2c_ev_irq_handler(mk_irq_entry_t *irq)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)irq->priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)irq->priv;
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
     if (!i2c)
@@ -401,7 +401,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
         /* 10 位读取重启动：直接发送读标头 11110XX|R */
         if (bus->cur_10bit_read_restart)
         {
-            i2c_msg_t *msg = &bus->cur_msgs[bus->cur_msg_idx];
+            mk_i2c_msg_t *msg = &bus->cur_msgs[bus->cur_msg_idx];
             uint8_t read_header = (uint8_t)(0xF1 | ((msg->addr >> 8) & 0x06));
             bus->cur_10bit_read_restart = FALSE;
             I2C_Send7bitAddress(i2c, read_header, I2C_Direction_Receiver);
@@ -409,7 +409,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
         }
 
         /* 发送从机地址的首字节 */
-        uint8_t addr_byte = i2c_core_isr_get_tx_byte(bus);
+        uint8_t addr_byte = mk_i2c_core_isr_get_tx_byte(bus);
 
         /*
          * addr_byte 的含义：
@@ -425,7 +425,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
     if (I2C_GetITStatus(i2c, I2C_IT_ADD10) != RESET)
     {
         /* 发送地址低字节（addr[7:0]） */
-        uint8_t addr_low = i2c_core_isr_get_tx_byte(bus);
+        uint8_t addr_low = mk_i2c_core_isr_get_tx_byte(bus);
         I2C_SendData(i2c, addr_low);
 
         /*
@@ -440,7 +440,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
     /* ADDR: 地址已发送 */
     if (I2C_GetITStatus(i2c, I2C_IT_ADDR) != RESET)
     {
-        i2c_msg_t *msg = &bus->cur_msgs[bus->cur_msg_idx];
+        mk_i2c_msg_t *msg = &bus->cur_msgs[bus->cur_msg_idx];
 
         /* 读 SR2 清除 ADDR 标志 */
         (void)i2c->SR2;
@@ -468,7 +468,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
         else
         {
             /* 发送第一个数据字节 */
-            uint8_t data = i2c_core_isr_get_tx_byte(bus);
+            uint8_t data = mk_i2c_core_isr_get_tx_byte(bus);
             I2C_SendData(i2c, data);
         }
         return;
@@ -509,7 +509,7 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
             }
 
             {
-                uint8_t data = i2c_core_isr_get_tx_byte(bus);
+                uint8_t data = mk_i2c_core_isr_get_tx_byte(bus);
                 I2C_SendData(i2c, data);
             }
         }
@@ -572,9 +572,9 @@ static void stm32_i2c_ev_irq_handler(irq_entry_t *irq)
  * 处理 BERR（总线错误）、AF（应答失败）、ARLO（仲裁丢失）等。
  * 出错后通知核心层传输出错，唤醒等待线程。
  */
-static void stm32_i2c_er_irq_handler(irq_entry_t *irq)
+static void stm32_i2c_er_irq_handler(mk_irq_entry_t *irq)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)irq->priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)irq->priv;
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
     if (!i2c)
@@ -634,7 +634,7 @@ static void stm32_i2c_er_irq_handler(irq_entry_t *irq)
  *
  * GPIO 配置延迟到 open 时完成，以解耦与 GPIO 子系统的初始化顺序。
  */
-static int stm32_i2c_init(i2c_bus_t *bus)
+static int stm32_i2c_init(mk_i2c_bus_t *bus)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
@@ -711,15 +711,15 @@ static int stm32_i2c_init(i2c_bus_t *bus)
 
         if (ev_inx >= 0 && !i2c_ev_irq_allocated[bus->bus_id])
         {
-            irq_alloc(ev_inx, bus, stm32_i2c_ev_irq_handler);
-            irq_enable(ev_inx);
+            mk_irq_alloc(ev_inx, bus, stm32_i2c_ev_irq_handler);
+            mk_irq_enable(ev_inx);
             i2c_ev_irq_allocated[bus->bus_id] = TRUE;
         }
 
         if (er_inx >= 0 && !i2c_er_irq_allocated[bus->bus_id])
         {
-            irq_alloc(er_inx, bus, stm32_i2c_er_irq_handler);
-            irq_enable(er_inx);
+            mk_irq_alloc(er_inx, bus, stm32_i2c_er_irq_handler);
+            mk_irq_enable(er_inx);
             i2c_er_irq_allocated[bus->bus_id] = TRUE;
         }
 
@@ -736,7 +736,7 @@ static int stm32_i2c_init(i2c_bus_t *bus)
 /**
  * @brief 硬件去初始化（chardev close 回调）
  */
-static void stm32_i2c_deinit(i2c_bus_t *bus)
+static void stm32_i2c_deinit(mk_i2c_bus_t *bus)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
@@ -757,8 +757,8 @@ static void stm32_i2c_deinit(i2c_bus_t *bus)
         {
             I2C_ITConfig(i2c, I2C_IT_EVT, DISABLE);
             I2C_ITConfig(i2c, I2C_IT_BUF, DISABLE);
-            irq_disable(ev_inx);
-            irq_free(ev_inx);
+            mk_irq_disable(ev_inx);
+            mk_irq_free(ev_inx);
             i2c_ev_irq_allocated[bus->bus_id] = FALSE;
         }
     }
@@ -770,8 +770,8 @@ static void stm32_i2c_deinit(i2c_bus_t *bus)
         if (er_inx >= 0)
         {
             I2C_ITConfig(i2c, I2C_IT_ERR, DISABLE);
-            irq_disable(er_inx);
-            irq_free(er_inx);
+            mk_irq_disable(er_inx);
+            mk_irq_free(er_inx);
             i2c_er_irq_allocated[bus->bus_id] = FALSE;
         }
     }
@@ -797,7 +797,7 @@ static void stm32_i2c_deinit(i2c_bus_t *bus)
 /**
  * @brief 应用 I2C 配置到硬件
  */
-static int stm32_i2c_configure(i2c_bus_t *bus, const i2c_config_t *cfg)
+static int stm32_i2c_configure(mk_i2c_bus_t *bus, const mk_i2c_config_t *cfg)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
@@ -818,7 +818,7 @@ static int stm32_i2c_configure(i2c_bus_t *bus, const i2c_config_t *cfg)
  * 核心层已设置 cur_msgs/cur_num。驱动仅需使能 I2C 中断
  * 并发送 START 条件，后续由 ISR 接管消息状态机。
  */
-static int stm32_i2c_master_xfer_start(i2c_bus_t *bus)
+static int stm32_i2c_master_xfer_start(mk_i2c_bus_t *bus)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
@@ -841,7 +841,7 @@ static int stm32_i2c_master_xfer_start(i2c_bus_t *bus)
 /**
  * @brief 切换中断/轮询模式
  */
-static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
+static int stm32_i2c_set_mode(mk_i2c_bus_t *bus, int irq_mode)
 {
     I2C_TypeDef *i2c = (I2C_TypeDef *)bus->hw_base;
 
@@ -860,15 +860,15 @@ static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
 
         if (!i2c_ev_irq_allocated[bus->bus_id])
         {
-            irq_alloc(ev_inx, bus, stm32_i2c_ev_irq_handler);
-            irq_enable(ev_inx);
+            mk_irq_alloc(ev_inx, bus, stm32_i2c_ev_irq_handler);
+            mk_irq_enable(ev_inx);
             i2c_ev_irq_allocated[bus->bus_id] = TRUE;
         }
 
         if (!i2c_er_irq_allocated[bus->bus_id])
         {
-            irq_alloc(er_inx, bus, stm32_i2c_er_irq_handler);
-            irq_enable(er_inx);
+            mk_irq_alloc(er_inx, bus, stm32_i2c_er_irq_handler);
+            mk_irq_enable(er_inx);
             i2c_er_irq_allocated[bus->bus_id] = TRUE;
         }
     }
@@ -883,8 +883,8 @@ static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
             int ev_inx = get_i2c_ev_irq_inx(bus->bus_id);
             if (ev_inx >= 0)
             {
-                irq_disable(ev_inx);
-                irq_free(ev_inx);
+                mk_irq_disable(ev_inx);
+                mk_irq_free(ev_inx);
                 i2c_ev_irq_allocated[bus->bus_id] = FALSE;
             }
         }
@@ -896,8 +896,8 @@ static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
             int er_inx = get_i2c_er_irq_inx(bus->bus_id);
             if (er_inx >= 0)
             {
-                irq_disable(er_inx);
-                irq_free(er_inx);
+                mk_irq_disable(er_inx);
+                mk_irq_free(er_inx);
                 i2c_er_irq_allocated[bus->bus_id] = FALSE;
             }
         }
@@ -908,13 +908,13 @@ static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
 
 #else /* !CONFIG_I2C_INTERRUPT */
 
-static int stm32_i2c_master_xfer_start(i2c_bus_t *bus)
+static int stm32_i2c_master_xfer_start(mk_i2c_bus_t *bus)
 {
     (void)bus;
     return -ENOSYS;
 }
 
-static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
+static int stm32_i2c_set_mode(mk_i2c_bus_t *bus, int irq_mode)
 {
     (void)bus;
     (void)irq_mode;
@@ -927,7 +927,7 @@ static int stm32_i2c_set_mode(i2c_bus_t *bus, int irq_mode)
  * 驱动操作接口表
  * ================================================================ */
 
-static const i2c_bus_ops_t stm32_i2c_ops = {
+static const mk_i2c_bus_ops_t stm32_i2c_ops = {
     .init              = stm32_i2c_init,
     .deinit            = stm32_i2c_deinit,
     .configure         = stm32_i2c_configure,
@@ -946,15 +946,15 @@ static const i2c_bus_ops_t stm32_i2c_ops = {
  * ================================================================ */
 
 #if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C1)
-static i2c_bus_t i2c0_bus;
+static mk_i2c_bus_t i2c0_bus;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C2)
-static i2c_bus_t i2c1_bus;
+static mk_i2c_bus_t i2c1_bus;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C3)
-static i2c_bus_t i2c2_bus;
+static mk_i2c_bus_t i2c2_bus;
 #endif
 
 /* ================================================================
@@ -964,7 +964,7 @@ static i2c_bus_t i2c2_bus;
 /**
  * @brief 初始化单个 I2C 总线实例并注册到核心层
  */
-static void i2c_bus_init_one(i2c_bus_t *bus, int bus_id, const char *name,
+static void i2c_bus_init_one(mk_i2c_bus_t *bus, int bus_id, const char *name,
                               void *hw_base)
 {
     bus->bus_id   = bus_id;
@@ -974,8 +974,8 @@ static void i2c_bus_init_one(i2c_bus_t *bus, int bus_id, const char *name,
     bus->ops      = &stm32_i2c_ops;
     bus->irq_mode = 0;
 
-    /* 注册总线（i2c_bus_register 内部完成 chardev 注册） */
-    i2c_bus_register(bus);
+    /* 注册总线（mk_i2c_bus_register 内部完成 chardev 注册） */
+    mk_i2c_bus_register(bus);
 }
 
 /* ================================================================
@@ -986,7 +986,7 @@ static void i2c_bus_init_one(i2c_bus_t *bus, int bus_id, const char *name,
  * @brief STM32 I2C 驱动总初始化
  *
  * 仅注册总线实例，GPIO 引脚配置延迟到 chardev open 时完成，
- * 以避免与 GPIO 子系统的 INIT_HIGH_HAD 产生顺序依赖。
+ * 以避免与 GPIO 子系统的 MK_INIT_HIGH_HAD 产生顺序依赖。
  */
 static void i2c_stm32_init(void)
 {
@@ -1001,4 +1001,4 @@ static void i2c_stm32_init(void)
 #endif
 }
 
-INIT_HIGH_HAD(i2c_stm32_init);
+MK_INIT_HIGH_HAD(i2c_stm32_init);

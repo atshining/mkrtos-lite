@@ -25,20 +25,20 @@
 static uint8_t mock_tx_buf[256];
 static uint8_t mock_rx_buf[256];
 static size_t  mock_last_len;
-static spi_config_t mock_saved_config;
+static mk_spi_config_t mock_saved_config;
 
-static int mock_init(spi_bus_t *bus)
+static int mock_init(mk_spi_bus_t *bus)
 {
     (void)bus;
     return 0;
 }
 
-static void mock_deinit(spi_bus_t *bus)
+static void mock_deinit(mk_spi_bus_t *bus)
 {
     (void)bus;
 }
 
-static int mock_configure(spi_bus_t *bus, const spi_config_t *cfg)
+static int mock_configure(mk_spi_bus_t *bus, const mk_spi_config_t *cfg)
 {
     (void)bus;
     if (!cfg)
@@ -52,7 +52,7 @@ static int mock_configure(spi_bus_t *bus, const spi_config_t *cfg)
 /**
  * @brief Mock 轮询传输 — loopback：TX 数据复制到 RX 缓冲区
  */
-static int mock_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
+static int mock_transfer_poll(mk_spi_bus_t *bus, const uint8_t *tx,
                                uint8_t *rx, size_t len)
 {
     size_t i;
@@ -91,13 +91,13 @@ static int mock_transfer_poll(spi_bus_t *bus, const uint8_t *tx,
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
 
-static int mock_transfer_start(spi_bus_t *bus)
+static int mock_transfer_start(mk_spi_bus_t *bus)
 {
     (void)bus;
     return 0;
 }
 
-static int mock_set_mode(spi_bus_t *bus, int irq_mode)
+static int mock_set_mode(mk_spi_bus_t *bus, int irq_mode)
 {
     (void)bus;
     (void)irq_mode;
@@ -106,7 +106,7 @@ static int mock_set_mode(spi_bus_t *bus, int irq_mode)
 
 #endif /* CONFIG_SPI_INTERRUPT */
 
-static const spi_bus_ops_t mock_ops = {
+static const mk_spi_bus_ops_t mock_ops = {
     .init           = mock_init,
     .deinit         = mock_deinit,
     .configure      = mock_configure,
@@ -128,7 +128,7 @@ static uint8_t mock_rx_mq_pool[MOCK_RX_POOL_SIZE];
 static uint8_t mock_tx_done_mq_pool[MOCK_TX_DONE_SIZE];
 #endif
 
-static spi_bus_t mock_bus;
+static mk_spi_bus_t mock_bus;
 
 /**
  * @brief 全局一次性 Mock SPI 总线注册
@@ -182,7 +182,7 @@ static void mock_bus_ensure_registered(void)
         mock_bus.name     = "test_spi0";
         mock_bus.hw_base  = NULL;
         mock_bus.ops      = &mock_ops;
-        mock_bus.config   = (spi_config_t){
+        mock_bus.config   = (mk_spi_config_t){
             .mode       = 0x0104,
             .direction  = 0x0000,
             .data_size  = 0x0000,
@@ -195,15 +195,15 @@ static void mock_bus_ensure_registered(void)
         };
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
-        (void)mq_init(&mock_bus.rx_mq, mock_rx_mq_pool,
+        (void)mk_mq_init(&mock_bus.rx_mq, mock_rx_mq_pool,
                       sizeof(mock_rx_mq_pool), CONFIG_SPI_RX_BUF_SIZE, 1);
-        (void)mq_init(&mock_bus.tx_done_mq, mock_tx_done_mq_pool,
+        (void)mk_mq_init(&mock_bus.tx_done_mq, mock_tx_done_mq_pool,
                       sizeof(mock_tx_done_mq_pool),
                       CONFIG_SPI_TX_DONE_QUEUE_SIZE, 1);
 #endif
 
         mock_saved_config = mock_bus.config;
-        spi_bus_register(&mock_bus);
+        mk_spi_bus_register(&mock_bus);
         mock_bus_registered = 1;
     }
 
@@ -219,38 +219,38 @@ static void mock_bus_ensure_registered(void)
  */
 static int test_spi_bus_register_find(void)
 {
-    spi_bus_t *found;
+    mk_spi_bus_t *found;
     int ret;
 
     mock_bus_ensure_registered();
 
     /* 按 bus_id 查找 */
-    found = spi_bus_find(99);
+    found = mk_spi_bus_find(99);
     TEST_ASSERT(found == &mock_bus,
-                "spi_bus_find should return the registered bus");
+                "mk_spi_bus_find should return the registered bus");
 
     /* 按名称查找 */
-    found = spi_bus_find_by_name("test_spi0");
+    found = mk_spi_bus_find_by_name("test_spi0");
     TEST_ASSERT(found == &mock_bus,
-                "spi_bus_find_by_name should return the registered bus");
+                "mk_spi_bus_find_by_name should return the registered bus");
 
     /* 查找不存在的总线 */
-    found = spi_bus_find(999);
+    found = mk_spi_bus_find(999);
     TEST_ASSERT(found == NULL,
-                "spi_bus_find should return NULL for unknown bus_id");
+                "mk_spi_bus_find should return NULL for unknown bus_id");
 
-    found = spi_bus_find_by_name("nonexistent");
+    found = mk_spi_bus_find_by_name("nonexistent");
     TEST_ASSERT(found == NULL,
-                "spi_bus_find_by_name should return NULL for unknown name");
+                "mk_spi_bus_find_by_name should return NULL for unknown name");
 
     /* 重复注册应失败 */
     {
-        spi_bus_t dup_bus;
+        mk_spi_bus_t dup_bus;
         memset(&dup_bus, 0, sizeof(dup_bus));
         dup_bus.bus_id = 99;
         dup_bus.name   = "test_spi_dup";
         dup_bus.ops    = &mock_ops;
-        ret = spi_bus_register(&dup_bus);
+        ret = mk_spi_bus_register(&dup_bus);
         TEST_ASSERT(ret == -EEXIST,
                     "duplicate bus_id registration should fail");
     }
@@ -268,31 +268,31 @@ static int test_spi_bus_register_null(void)
     mock_bus_ensure_registered();
 
     /* NULL 总线 */
-    ret = spi_bus_register(NULL);
-    TEST_ASSERT(ret == -EINVAL, "spi_bus_register(NULL) should return -EINVAL");
+    ret = mk_spi_bus_register(NULL);
+    TEST_ASSERT(ret == -EINVAL, "mk_spi_bus_register(NULL) should return -EINVAL");
 
     /* 无名称总线 */
     {
-        spi_bus_t no_name;
+        mk_spi_bus_t no_name;
         memset(&no_name, 0, sizeof(no_name));
         no_name.bus_id = 100;
         no_name.name   = NULL;
         no_name.ops    = &mock_ops;
-        ret = spi_bus_register(&no_name);
+        ret = mk_spi_bus_register(&no_name);
         TEST_ASSERT(ret == -EINVAL,
-                    "spi_bus_register(no name) should return -EINVAL");
+                    "mk_spi_bus_register(no name) should return -EINVAL");
     }
 
     /* 无 ops 总线 */
     {
-        spi_bus_t no_ops;
+        mk_spi_bus_t no_ops;
         memset(&no_ops, 0, sizeof(no_ops));
         no_ops.bus_id = 101;
         no_ops.name   = "no_ops";
         no_ops.ops    = NULL;
-        ret = spi_bus_register(&no_ops);
+        ret = mk_spi_bus_register(&no_ops);
         TEST_ASSERT(ret == -EINVAL,
-                    "spi_bus_register(no ops) should return -EINVAL");
+                    "mk_spi_bus_register(no ops) should return -EINVAL");
     }
 
     return 0;
@@ -303,13 +303,13 @@ static int test_spi_bus_register_null(void)
  */
 static int test_spi_chardev_integration(void)
 {
-    chardev_t *cdev;
+    mk_chardev_t *cdev;
 
     mock_bus_ensure_registered();
 
     /* 验证 chardev 已自动注册 */
-    cdev = chardev_find("test_spi0");
-    TEST_ASSERT(cdev != NULL, "chardev_find should find test_spi0");
+    cdev = mk_chardev_find("test_spi0");
+    TEST_ASSERT(cdev != NULL, "mk_chardev_find should find test_spi0");
     TEST_ASSERT(cdev == &mock_bus.dev,
                 "chardev should be the embedded dev");
 
@@ -332,12 +332,12 @@ static int test_spi_write_read_blocking(void)
     mock_bus_ensure_registered();
 
     /* 打开设备 */
-    ret = chardev_open(&mock_bus.dev, 0);
-    TEST_ASSERT(ret == 0, "chardev_open should succeed");
+    ret = mk_chardev_open(&mock_bus.dev, 0);
+    TEST_ASSERT(ret == 0, "mk_chardev_open should succeed");
 
     /* 写数据（纯发送） */
-    ret = chardev_write(&mock_bus.dev, tx_data, 10, 0);
-    TEST_ASSERT(ret == 10, "chardev_write should write all bytes");
+    ret = mk_chardev_write(&mock_bus.dev, tx_data, 10, 0);
+    TEST_ASSERT(ret == 10, "mk_chardev_write should write all bytes");
 
     /* 验证 mock 记录了 TX 数据 */
     TEST_ASSERT(memcmp(mock_tx_buf, tx_data, 10) == 0,
@@ -345,8 +345,8 @@ static int test_spi_write_read_blocking(void)
 
     /* 读数据（loopback — 发送的 0xFF 被 mock 作为 RX 返回） */
     memset(rx_buf, 0, sizeof(rx_buf));
-    ret = chardev_read(&mock_bus.dev, rx_buf, 10, 0);
-    TEST_ASSERT(ret == 10, "chardev_read should read requested bytes");
+    ret = mk_chardev_read(&mock_bus.dev, rx_buf, 10, 0);
+    TEST_ASSERT(ret == 10, "mk_chardev_read should read requested bytes");
 
     /* 验证 loopback 数据：read 传 NULL tx，mock 用 0xFF 填充并 loopback */
     {
@@ -359,8 +359,8 @@ static int test_spi_write_read_blocking(void)
     }
 
     /* 关闭设备 */
-    ret = chardev_close(&mock_bus.dev);
-    TEST_ASSERT(ret == 0, "chardev_close should succeed");
+    ret = mk_chardev_close(&mock_bus.dev);
+    TEST_ASSERT(ret == 0, "mk_chardev_close should succeed");
 
     return 0;
 }
@@ -376,28 +376,28 @@ static int test_spi_write_read_nonblocking(void)
     mock_bus_ensure_registered();
 
     /* 以非阻塞模式打开 */
-    ret = chardev_open(&mock_bus.dev, O_NONBLOCK);
-    TEST_ASSERT(ret == 0, "chardev_open O_NONBLOCK should succeed");
+    ret = mk_chardev_open(&mock_bus.dev, O_NONBLOCK);
+    TEST_ASSERT(ret == 0, "mk_chardev_open O_NONBLOCK should succeed");
 
     /* 非阻塞写 — 轮询模式 mock 立即完成 */
-    ret = chardev_write(&mock_bus.dev, tx_data, 8, O_NONBLOCK);
+    ret = mk_chardev_write(&mock_bus.dev, tx_data, 8, O_NONBLOCK);
     TEST_ASSERT(ret == 8,
-                "chardev_write nonblocking should write all bytes in poll mode");
+                "mk_chardev_write nonblocking should write all bytes in poll mode");
 
     /* 关闭设备 */
-    ret = chardev_close(&mock_bus.dev);
-    TEST_ASSERT(ret == 0, "chardev_close should succeed");
+    ret = mk_chardev_close(&mock_bus.dev);
+    TEST_ASSERT(ret == 0, "mk_chardev_close should succeed");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_SET_CONFIG / SPI_IOC_GET_CONFIG
+ * @brief 测试 MK_SPI_IOC_SET_CONFIG / MK_SPI_IOC_GET_CONFIG
  */
 static int test_spi_ioctl_set_get_config(void)
 {
-    spi_config_t cfg;
-    spi_config_t get_cfg;
+    mk_spi_config_t cfg;
+    mk_spi_config_t get_cfg;
     int ret;
 
     mock_bus_ensure_registered();
@@ -409,13 +409,13 @@ static int test_spi_ioctl_set_get_config(void)
     cfg.cpha      = 0x0001; /* SPI_CPHA_2Edge */
 
     /* 设置配置 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
-    TEST_ASSERT(ret == 0, "SPI_IOC_SET_CONFIG should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_SET_CONFIG should succeed");
 
     /* 获取配置并验证 */
     memset(&get_cfg, 0, sizeof(get_cfg));
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_CONFIG, &get_cfg);
-    TEST_ASSERT(ret == 0, "SPI_IOC_GET_CONFIG should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_CONFIG, &get_cfg);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_CONFIG should succeed");
 
     TEST_ASSERT(get_cfg.prescaler == cfg.prescaler,
                 "prescaler should round-trip");
@@ -427,32 +427,32 @@ static int test_spi_ioctl_set_get_config(void)
                 "mode should round-trip");
 
     /* NULL arg 应失败 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_SET_CONFIG(NULL) should return -EINVAL");
+                "MK_SPI_IOC_SET_CONFIG(NULL) should return -EINVAL");
 
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_CONFIG, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_CONFIG, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_GET_CONFIG(NULL) should return -EINVAL");
+                "MK_SPI_IOC_GET_CONFIG(NULL) should return -EINVAL");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_TRANSFER 全双工传输
+ * @brief 测试 MK_SPI_IOC_TRANSFER 全双工传输
  */
 static int test_spi_ioctl_transfer(void)
 {
     const uint8_t tx_data[] = "FULLDUPLEX";
     uint8_t rx_buf[16];
-    spi_transfer_t xfer;
+    mk_spi_transfer_t xfer;
     int ret;
 
     mock_bus_ensure_registered();
 
     /* 打开设备 */
-    ret = chardev_open(&mock_bus.dev, 0);
-    TEST_ASSERT(ret == 0, "chardev_open should succeed");
+    ret = mk_chardev_open(&mock_bus.dev, 0);
+    TEST_ASSERT(ret == 0, "mk_chardev_open should succeed");
 
     /* 准备全双工传输 */
     memset(rx_buf, 0, sizeof(rx_buf));
@@ -460,49 +460,49 @@ static int test_spi_ioctl_transfer(void)
     xfer.rx_buf = rx_buf;
     xfer.len    = 10;
 
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_TRANSFER, &xfer);
     TEST_ASSERT(ret == 10,
-                "SPI_IOC_TRANSFER should transfer all bytes");
+                "MK_SPI_IOC_TRANSFER should transfer all bytes");
 
     /* 验证 loopback 数据匹配 */
     TEST_ASSERT(memcmp(rx_buf, tx_data, 10) == 0,
                 "full-duplex transfer should loopback TX to RX");
 
     /* 关闭设备 */
-    ret = chardev_close(&mock_bus.dev);
-    TEST_ASSERT(ret == 0, "chardev_close should succeed");
+    ret = mk_chardev_close(&mock_bus.dev);
+    TEST_ASSERT(ret == 0, "mk_chardev_close should succeed");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_GET_BUS_INFO
+ * @brief 测试 MK_SPI_IOC_GET_BUS_INFO
  */
 static int test_spi_ioctl_get_bus_info(void)
 {
-    spi_bus_info_t info;
+    mk_spi_bus_info_t info;
     int ret;
 
     mock_bus_ensure_registered();
 
     /* 获取总线信息 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_BUS_INFO, &info);
-    TEST_ASSERT(ret == 0, "SPI_IOC_GET_BUS_INFO should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_BUS_INFO, &info);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_BUS_INFO should succeed");
     TEST_ASSERT(!info.is_busy,
                 "bus should not be busy when idle");
     TEST_ASSERT(info.irq_enabled == 0,
                 "default irq_mode should be 0 (polling)");
 
     /* NULL arg 应失败 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_BUS_INFO, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_BUS_INFO, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_GET_BUS_INFO(NULL) should return -EINVAL");
+                "MK_SPI_IOC_GET_BUS_INFO(NULL) should return -EINVAL");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_SET_MODE / SPI_IOC_GET_MODE（中断模式切换）
+ * @brief 测试 MK_SPI_IOC_SET_MODE / MK_SPI_IOC_GET_MODE（中断模式切换）
  */
 static int test_spi_ioctl_set_get_mode(void)
 {
@@ -514,49 +514,49 @@ static int test_spi_ioctl_set_get_mode(void)
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
     /* 切换到中断模式 */
     mode = 1;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
-    TEST_ASSERT(ret == 0, "SPI_IOC_SET_MODE to interrupt should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, &mode);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_SET_MODE to interrupt should succeed");
 
     /* 获取确认 */
     mode = 0;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_MODE, &mode);
-    TEST_ASSERT(ret == 0, "SPI_IOC_GET_MODE should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_MODE, &mode);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_MODE should succeed");
     TEST_ASSERT(mode == 1, "mode should be 1 (interrupt) after set");
 
     /* 切换回轮询模式 */
     mode = 0;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
-    TEST_ASSERT(ret == 0, "SPI_IOC_SET_MODE to polling should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, &mode);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_SET_MODE to polling should succeed");
 
     /* 获取确认 */
     mode = 1;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_MODE, &mode);
-    TEST_ASSERT(ret == 0, "SPI_IOC_GET_MODE should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_MODE, &mode);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_MODE should succeed");
     TEST_ASSERT(mode == 0, "mode should be 0 (polling) after set");
 
     /* 无效模式值 */
     mode = 2;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, &mode);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_SET_MODE(2) should return -EINVAL");
+                "MK_SPI_IOC_SET_MODE(2) should return -EINVAL");
 #else
     /* 中断未启用时应返回 -ENOSYS */
     mode = 1;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, &mode);
     TEST_ASSERT(ret == -ENOSYS,
-                "SPI_IOC_SET_MODE should return -ENOSYS without CONFIG_SPI_INTERRUPT");
+                "MK_SPI_IOC_SET_MODE should return -ENOSYS without CONFIG_SPI_INTERRUPT");
 #endif
 
     /* NULL arg 应失败 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_SET_MODE(NULL) should return -EINVAL");
+                "MK_SPI_IOC_SET_MODE(NULL) should return -EINVAL");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_SET_SPEED / SPI_IOC_GET_SPEED
+ * @brief 测试 MK_SPI_IOC_SET_SPEED / MK_SPI_IOC_GET_SPEED
  */
 static int test_spi_ioctl_set_get_speed(void)
 {
@@ -567,24 +567,24 @@ static int test_spi_ioctl_set_get_speed(void)
 
     /* 设置速度 */
     prescaler = 0x0008; /* SPI_BaudRatePrescaler_4 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_SPEED, &prescaler);
-    TEST_ASSERT(ret == 0, "SPI_IOC_SET_SPEED should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_SPEED, &prescaler);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_SET_SPEED should succeed");
 
     /* 获取确认 */
     prescaler = 0;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_SPEED, &prescaler);
-    TEST_ASSERT(ret == 0, "SPI_IOC_GET_SPEED should succeed");
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_SPEED, &prescaler);
+    TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_SPEED should succeed");
     TEST_ASSERT(prescaler == 0x0008,
                 "prescaler should round-trip via speed ioctl");
 
     /* NULL arg 应失败 */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_SPEED, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_SPEED, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_SET_SPEED(NULL) should return -EINVAL");
+                "MK_SPI_IOC_SET_SPEED(NULL) should return -EINVAL");
 
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_GET_SPEED, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_SPEED, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_GET_SPEED(NULL) should return -EINVAL");
+                "MK_SPI_IOC_GET_SPEED(NULL) should return -EINVAL");
 
     return 0;
 }
@@ -598,7 +598,7 @@ static int test_spi_ioctl_unknown_command(void)
 
     mock_bus_ensure_registered();
 
-    ret = chardev_ioctl(&mock_bus.dev, 0xFF, NULL);
+    ret = mk_chardev_ioctl(&mock_bus.dev, 0xFF, NULL);
     TEST_ASSERT(ret == -ENOSYS,
                 "unknown ioctl command should return -ENOSYS");
 
@@ -612,46 +612,46 @@ static int test_spi_param_validation(void)
 {
     const uint8_t tx_data[] = "test";
     uint8_t rx_buf[4];
-    spi_transfer_t xfer;
+    mk_spi_transfer_t xfer;
     int ret;
 
     mock_bus_ensure_registered();
 
     /* NULL bus 传输 */
-    ret = spi_transfer(NULL, tx_data, NULL, 4, 0);
+    ret = mk_spi_transfer(NULL, tx_data, NULL, 4, 0);
     TEST_ASSERT(ret == -EINVAL,
-                "spi_transfer(NULL bus) should return -EINVAL");
+                "mk_spi_transfer(NULL bus) should return -EINVAL");
 
     /* 零长度传输 */
-    ret = spi_transfer(&mock_bus, tx_data, NULL, 0, 0);
+    ret = mk_spi_transfer(&mock_bus, tx_data, NULL, 0, 0);
     TEST_ASSERT(ret == -EINVAL,
-                "spi_transfer(len=0) should return -EINVAL");
+                "mk_spi_transfer(len=0) should return -EINVAL");
 
     /* tx 和 rx 均为 NULL */
-    ret = spi_transfer(&mock_bus, NULL, NULL, 4, 0);
+    ret = mk_spi_transfer(&mock_bus, NULL, NULL, 4, 0);
     TEST_ASSERT(ret == -EINVAL,
-                "spi_transfer(tx=NULL,rx=NULL) should return -EINVAL");
+                "mk_spi_transfer(tx=NULL,rx=NULL) should return -EINVAL");
 
     /* NULL 名称查找 */
     {
-        spi_bus_t *found = spi_bus_find_by_name(NULL);
+        mk_spi_bus_t *found = mk_spi_bus_find_by_name(NULL);
         TEST_ASSERT(found == NULL,
-                    "spi_bus_find_by_name(NULL) should return NULL");
+                    "mk_spi_bus_find_by_name(NULL) should return NULL");
     }
 
-    /* SPI_IOC_TRANSFER NULL arg */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, NULL);
+    /* MK_SPI_IOC_TRANSFER NULL arg */
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_TRANSFER, NULL);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_TRANSFER(NULL) should return -EINVAL");
+                "MK_SPI_IOC_TRANSFER(NULL) should return -EINVAL");
 
-    /* SPI_IOC_TRANSFER len=0 */
+    /* MK_SPI_IOC_TRANSFER len=0 */
     memset(&xfer, 0, sizeof(xfer));
     xfer.tx_buf = tx_data;
     xfer.rx_buf = rx_buf;
     xfer.len    = 0;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_TRANSFER, &xfer);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_TRANSFER(len=0) should return -EINVAL");
+                "MK_SPI_IOC_TRANSFER(len=0) should return -EINVAL");
 
     return 0;
 }
@@ -667,20 +667,20 @@ static int test_spi_concurrent_access(void)
     mock_bus_ensure_registered();
 
     /* 先占住传输锁，模拟并发场景 */
-    mutex_lock(&mock_bus.lock);
+    mk_mutex_lock(&mock_bus.lock);
 
     /* 非阻塞并发传输应返回 -EAGAIN */
-    ret = spi_transfer(&mock_bus, tx_data, NULL, 8, O_NONBLOCK);
+    ret = mk_spi_transfer(&mock_bus, tx_data, NULL, 8, O_NONBLOCK);
     TEST_ASSERT(ret == -EAGAIN,
                 "nonblocking concurrent transfer should return -EAGAIN");
 
     /* 释放锁 */
-    mutex_unlock(&mock_bus.lock);
+    mk_mutex_unlock(&mock_bus.lock);
 
     /* 释放后应可正常传输 */
-    ret = spi_transfer(&mock_bus, tx_data, NULL, 8, 0);
+    ret = mk_spi_transfer(&mock_bus, tx_data, NULL, 8, 0);
     TEST_ASSERT(ret == 8,
-                "transfer should succeed after mutex_unlock");
+                "transfer should succeed after mk_mutex_unlock");
 
     return 0;
 }
@@ -690,7 +690,7 @@ static int test_spi_concurrent_access(void)
  */
 static int test_spi_duplicate_name(void)
 {
-    spi_bus_t dup_bus;
+    mk_spi_bus_t dup_bus;
     int ret;
 
     mock_bus_ensure_registered();
@@ -700,7 +700,7 @@ static int test_spi_duplicate_name(void)
     dup_bus.bus_id = 200;
     dup_bus.name   = "test_spi0"; /* 与 mock_bus 同名 */
     dup_bus.ops    = &mock_ops;
-    ret = spi_bus_register(&dup_bus);
+    ret = mk_spi_bus_register(&dup_bus);
     TEST_ASSERT(ret == -EEXIST,
                 "duplicate name registration should fail");
 
@@ -708,11 +708,11 @@ static int test_spi_duplicate_name(void)
 }
 
 /**
- * @brief 测试 SPI_IOC_SET_CONFIG 拒绝非主模式
+ * @brief 测试 MK_SPI_IOC_SET_CONFIG 拒绝非主模式
  */
 static int test_spi_config_reject_slave_mode(void)
 {
-    spi_config_t cfg;
+    mk_spi_config_t cfg;
     int ret;
 
     mock_bus_ensure_registered();
@@ -721,9 +721,9 @@ static int test_spi_config_reject_slave_mode(void)
     cfg = mock_bus.config;
     cfg.mode = 0x0000; /* SPI_Mode_Slave，非 0x0104 */
 
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_SET_CONFIG should reject non-master mode");
+                "MK_SPI_IOC_SET_CONFIG should reject non-master mode");
 
     return 0;
 }
@@ -733,7 +733,7 @@ static int test_spi_config_reject_slave_mode(void)
  */
 static int test_spi_ioctl_in_progress(void)
 {
-    spi_config_t cfg;
+    mk_spi_config_t cfg;
     uint8_t tx_buf[4];
     int mode;
     int ret;
@@ -741,45 +741,45 @@ static int test_spi_ioctl_in_progress(void)
     mock_bus_ensure_registered();
 
     /* 占用 mutex 模拟传输中 */
-    mutex_lock(&mock_bus.lock);
+    mk_mutex_lock(&mock_bus.lock);
 
     /* SET_CONFIG 在锁占用时应失败 */
     cfg = mock_bus.config;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == -EBUSY,
-                "SPI_IOC_SET_CONFIG should return -EBUSY when locked");
+                "MK_SPI_IOC_SET_CONFIG should return -EBUSY when locked");
 
     /* 非阻塞 TRANSFER 在锁占用时返回 -EAGAIN */
-    ret = spi_transfer(&mock_bus, tx_buf, NULL, 4, O_NONBLOCK);
+    ret = mk_spi_transfer(&mock_bus, tx_buf, NULL, 4, O_NONBLOCK);
     TEST_ASSERT(ret == -EAGAIN,
                 "nonblocking transfer should return -EAGAIN when locked");
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
     mode = 1;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_MODE, &mode);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_MODE, &mode);
     TEST_ASSERT(ret == -EBUSY,
-                "SPI_IOC_SET_MODE should return -EBUSY when locked");
+                "MK_SPI_IOC_SET_MODE should return -EBUSY when locked");
 #else
     (void)mode;
 #endif
 
     /* 释放锁后应可正常操作 */
-    mutex_unlock(&mock_bus.lock);
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
+    mk_mutex_unlock(&mock_bus.lock);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == 0,
-                "SPI_IOC_SET_CONFIG should succeed after mutex_unlock");
+                "MK_SPI_IOC_SET_CONFIG should succeed after mk_mutex_unlock");
 
     return 0;
 }
 
 /**
- * @brief 测试 SPI_IOC_TRANSFER 参数校验
+ * @brief 测试 MK_SPI_IOC_TRANSFER 参数校验
  */
 static int test_spi_transfer_ioctl_validation(void)
 {
     const uint8_t tx_data[] = "test";
     uint8_t rx_buf[4];
-    spi_transfer_t xfer;
+    mk_spi_transfer_t xfer;
     int ret;
 
     mock_bus_ensure_registered();
@@ -789,17 +789,17 @@ static int test_spi_transfer_ioctl_validation(void)
     xfer.tx_buf = NULL;
     xfer.rx_buf = NULL;
     xfer.len    = 4;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_TRANSFER, &xfer);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_TRANSFER with both buffers NULL should return -EINVAL");
+                "MK_SPI_IOC_TRANSFER with both buffers NULL should return -EINVAL");
 
     /* len=0 应失败 */
     xfer.tx_buf = tx_data;
     xfer.rx_buf = rx_buf;
     xfer.len    = 0;
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_TRANSFER, &xfer);
     TEST_ASSERT(ret == -EINVAL,
-                "SPI_IOC_TRANSFER with len=0 should return -EINVAL");
+                "MK_SPI_IOC_TRANSFER with len=0 should return -EINVAL");
 
     return 0;
 }
@@ -811,7 +811,7 @@ static int test_spi_16bit_data_validation(void)
 {
     const uint8_t tx_data[3] = {1, 2, 3};
     uint8_t rx_buf[4];
-    spi_config_t cfg;
+    mk_spi_config_t cfg;
     int ret;
 
     mock_bus_ensure_registered();
@@ -819,22 +819,22 @@ static int test_spi_16bit_data_validation(void)
     /* 切换到 16 位数据模式 */
     cfg = mock_bus.config;
     cfg.data_size = 0x0800; /* SPI_DataSize_16b */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == 0, "set 16-bit data size should succeed");
 
     /* 奇数长度应失败 */
-    ret = spi_transfer(&mock_bus, tx_data, NULL, 3, 0);
+    ret = mk_spi_transfer(&mock_bus, tx_data, NULL, 3, 0);
     TEST_ASSERT(ret == -EINVAL,
-                "spi_transfer with odd length in 16-bit mode should return -EINVAL");
+                "mk_spi_transfer with odd length in 16-bit mode should return -EINVAL");
 
     /* 偶数长度应成功 */
-    ret = spi_transfer(&mock_bus, tx_data, rx_buf, 2, 0);
+    ret = mk_spi_transfer(&mock_bus, tx_data, rx_buf, 2, 0);
     TEST_ASSERT(ret == 2,
-                "spi_transfer with even length in 16-bit mode should succeed");
+                "mk_spi_transfer with even length in 16-bit mode should succeed");
 
     /* 恢复 8 位模式 */
     cfg.data_size = 0x0000; /* SPI_DataSize_8b */
-    ret = chardev_ioctl(&mock_bus.dev, SPI_IOC_SET_CONFIG, &cfg);
+    ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == 0, "restore 8-bit data size should succeed");
 
     return 0;
@@ -850,40 +850,40 @@ static int test_spi_poll(void)
     mock_bus_ensure_registered();
 
     /* 总线空闲时 POLLOUT 应就绪 */
-    revents = chardev_poll(&mock_bus.dev, POLLOUT);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLOUT);
     TEST_ASSERT(revents & POLLOUT,
                 "POLLOUT should be ready when bus is idle");
 
     /* 总线忙时 POLLOUT 不应就绪 */
     mock_bus.in_progress = TRUE;
-    revents = chardev_poll(&mock_bus.dev, POLLOUT);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLOUT);
     TEST_ASSERT(!(revents & POLLOUT),
                 "POLLOUT should NOT be ready when bus is busy");
     mock_bus.in_progress = FALSE;
 
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
     /* 中断模式：无 RX 数据时 POLLIN 不应就绪 */
-    revents = chardev_poll(&mock_bus.dev, POLLIN);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLIN);
     TEST_ASSERT(!(revents & POLLIN),
                 "POLLIN should NOT be ready without RX data");
 
     /* 手动放入 RX 数据，POLLIN 应就绪 */
     {
         uint8_t dummy = 0xAA;
-        mq_send_from_isr(&mock_bus.rx_mq, &dummy);
+        mk_mq_send_from_isr(&mock_bus.rx_mq, &dummy);
     }
-    revents = chardev_poll(&mock_bus.dev, POLLIN);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLIN);
     TEST_ASSERT(revents & POLLIN,
                 "POLLIN should be ready when rx_mq has data");
 #else
     /* 轮询模式：总线空闲即 POLLIN 就绪 */
-    revents = chardev_poll(&mock_bus.dev, POLLIN);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLIN);
     TEST_ASSERT(revents & POLLIN,
                 "POLLIN should be ready when bus is idle (poll mode)");
 
     /* 总线忙时 POLLIN 不应就绪 */
     mock_bus.in_progress = TRUE;
-    revents = chardev_poll(&mock_bus.dev, POLLIN);
+    revents = mk_chardev_poll(&mock_bus.dev, POLLIN);
     TEST_ASSERT(!(revents & POLLIN),
                 "POLLIN should NOT be ready when bus is busy (poll mode)");
     mock_bus.in_progress = FALSE;
@@ -893,7 +893,7 @@ static int test_spi_poll(void)
     /* 清理：消费 POLLIN 测试中注入的 RX 数据，避免影响后续测试 */
     {
         uint8_t drain;
-        while (mq_recv_timeout_ns(&mock_bus.rx_mq, &drain, 0) > 0)
+        while (mk_mq_recv_timeout_ns(&mock_bus.rx_mq, &drain, 0) > 0)
         {
         }
     }
@@ -913,26 +913,26 @@ static int test_spi_open_error_paths(void)
 
     /* 临时移除 ops->init 模拟错误路径 */
     {
-        const spi_bus_ops_t *saved = mock_bus.ops;
-        spi_bus_ops_t bad_ops = *saved;
+        const mk_spi_bus_ops_t *saved = mock_bus.ops;
+        mk_spi_bus_ops_t bad_ops = *saved;
 
         bad_ops.init = NULL;
         mock_bus.ops = &bad_ops;      /* 临时指向局部副本 */
 
-        ret = chardev_open(&mock_bus.dev, 0);
+        ret = mk_chardev_open(&mock_bus.dev, 0);
         TEST_ASSERT(ret == -EINVAL,
-                    "chardev_open should fail when ops->init is NULL");
+                    "mk_chardev_open should fail when ops->init is NULL");
 
         mock_bus.ops = saved;         /* 恢复为静态常量指针 */
     }
 
     /* 正常打开应该成功（恢复后） */
-    ret = chardev_open(&mock_bus.dev, 0);
+    ret = mk_chardev_open(&mock_bus.dev, 0);
     TEST_ASSERT(ret == 0,
-                "chardev_open should succeed after restoring ops");
+                "mk_chardev_open should succeed after restoring ops");
 
-    ret = chardev_close(&mock_bus.dev);
-    TEST_ASSERT(ret == 0, "chardev_close should succeed");
+    ret = mk_chardev_close(&mock_bus.dev);
+    TEST_ASSERT(ret == 0, "mk_chardev_close should succeed");
 
     return 0;
 }

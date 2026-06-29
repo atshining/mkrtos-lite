@@ -37,20 +37,20 @@
  */
 static int cfg_read_dev(const char *dev_name, upgrade_cfg_t *cfg)
 {
-    blkdev_t *dev;
+    mk_blkdev_t *dev;
     int ret;
 
-    dev = blkdev_find(dev_name);
+    dev = mk_blkdev_find(dev_name);
     if (!dev) {
-        printk("upgrade_cfg: device '%s' not found\n", dev_name);
+        mk_printk("upgrade_cfg: device '%s' not found\n", dev_name);
         return -1;
     }
 
-    ret = blkdev_read(dev, 0, 0, cfg, sizeof(upgrade_cfg_t));
-    blkdev_put(dev);
+    ret = mk_blkdev_read(dev, 0, 0, cfg, sizeof(upgrade_cfg_t));
+    mk_blkdev_put(dev);
 
     if (ret < 0) {
-        printk("upgrade_cfg: read '%s' failed: %d\n", dev_name, ret);
+        mk_printk("upgrade_cfg: read '%s' failed: %d\n", dev_name, ret);
         return -1;
     }
 
@@ -62,43 +62,43 @@ static int cfg_read_dev(const char *dev_name, upgrade_cfg_t *cfg)
  */
 static int cfg_write_dev(const char *dev_name, const upgrade_cfg_t *cfg)
 {
-    blkdev_t *dev;
+    mk_blkdev_t *dev;
     int ret;
     upgrade_cfg_t verify;
 
-    dev = blkdev_find(dev_name);
+    dev = mk_blkdev_find(dev_name);
     if (!dev) {
-        printk("upgrade_cfg: device '%s' not found for write\n", dev_name);
+        mk_printk("upgrade_cfg: device '%s' not found for write\n", dev_name);
         return -1;
     }
 
     /* 擦除 */
-    ret = blkdev_erase(dev, 0);
+    ret = mk_blkdev_erase(dev, 0);
     if (ret < 0) {
-        printk("upgrade_cfg: erase '%s' failed: %d\n", dev_name, ret);
-        blkdev_put(dev);
+        mk_printk("upgrade_cfg: erase '%s' failed: %d\n", dev_name, ret);
+        mk_blkdev_put(dev);
         return -1;
     }
 
     /* 写入 */
-    ret = blkdev_write(dev, 0, 0, cfg, sizeof(upgrade_cfg_t));
+    ret = mk_blkdev_write(dev, 0, 0, cfg, sizeof(upgrade_cfg_t));
     if (ret < 0) {
-        printk("upgrade_cfg: write '%s' failed: %d\n", dev_name, ret);
-        blkdev_put(dev);
+        mk_printk("upgrade_cfg: write '%s' failed: %d\n", dev_name, ret);
+        mk_blkdev_put(dev);
         return -1;
     }
 
     /* 读回校验 */
-    ret = blkdev_read(dev, 0, 0, &verify, sizeof(upgrade_cfg_t));
-    blkdev_put(dev);
+    ret = mk_blkdev_read(dev, 0, 0, &verify, sizeof(upgrade_cfg_t));
+    mk_blkdev_put(dev);
 
     if (ret < 0) {
-        printk("upgrade_cfg: verify read '%s' failed: %d\n", dev_name, ret);
+        mk_printk("upgrade_cfg: verify read '%s' failed: %d\n", dev_name, ret);
         return -1;
     }
 
     if (memcmp(cfg, &verify, sizeof(upgrade_cfg_t)) != 0) {
-        printk("upgrade_cfg: verify '%s' mismatch\n", dev_name);
+        mk_printk("upgrade_cfg: verify '%s' mismatch\n", dev_name);
         return -1;
     }
 
@@ -108,7 +108,7 @@ static int cfg_write_dev(const char *dev_name, const upgrade_cfg_t *cfg)
 /**
  * @brief 读取有效 cfg 配置
  */
-int upgrade_cfg_read(upgrade_cfg_t *cfg)
+int mk_upgrade_cfg_read(upgrade_cfg_t *cfg)
 {
     upgrade_cfg_t cfg_a, cfg_b;
     int valid_a, valid_b;
@@ -132,21 +132,21 @@ int upgrade_cfg_read(upgrade_cfg_t *cfg)
         cfg->active_cfg_slot = (cfg_a.seq >= cfg_b.seq) ? CFG_SLOT_A : CFG_SLOT_B;
         return 0;
     } else if (valid_a) {
-        /* 仅 cfg_a 有效 — 延迟修复到首次 upgrade_cfg_write */
+        /* 仅 cfg_a 有效 — 延迟修复到首次 mk_upgrade_cfg_write */
         memcpy(cfg, &cfg_a, sizeof(upgrade_cfg_t));
         cfg->active_cfg_slot = CFG_SLOT_A;
-        printk("upgrade_cfg: cfg_b corrupted (will repair on first write)\n");
+        mk_printk("upgrade_cfg: cfg_b corrupted (will repair on first write)\n");
         return 0;
     } else if (valid_b) {
-        /* 仅 cfg_b 有效 — 延迟修复到首次 upgrade_cfg_write */
+        /* 仅 cfg_b 有效 — 延迟修复到首次 mk_upgrade_cfg_write */
         memcpy(cfg, &cfg_b, sizeof(upgrade_cfg_t));
         cfg->active_cfg_slot = CFG_SLOT_B;
-        printk("upgrade_cfg: cfg_a corrupted (will repair on first write)\n");
+        mk_printk("upgrade_cfg: cfg_a corrupted (will repair on first write)\n");
         return 0;
     }
 
     /* 两个都损坏 — 仅使用 RAM 默认值, 不写 Flash (init 阶段 Flash 可能未就绪) */
-    printk("upgrade_cfg: both cfg partitions corrupted, using defaults (RAM only)\n");
+    mk_printk("upgrade_cfg: both cfg partitions corrupted, using defaults (RAM only)\n");
     upgrade_cfg_init_default(cfg);
     cfg->last_error = UPGRADE_ERR_CFG_CORRUPT;
 
@@ -156,7 +156,7 @@ int upgrade_cfg_read(upgrade_cfg_t *cfg)
 /**
  * @brief 写入 cfg 配置 (选 seq 较小/CRC 损坏的槽位)
  */
-int upgrade_cfg_write(const upgrade_cfg_t *cfg)
+int mk_upgrade_cfg_write(const upgrade_cfg_t *cfg)
 {
     upgrade_cfg_t cfg_a, cfg_b;
     int valid_a, valid_b;
@@ -192,7 +192,7 @@ int upgrade_cfg_write(const upgrade_cfg_t *cfg)
     if (ret < 0) {
         /* 失败则尝试另一个 */
         const char *alt = (strcmp(target, CFG_A_DEV) == 0) ? CFG_B_DEV : CFG_A_DEV;
-        printk("upgrade_cfg: write to '%s' failed, trying '%s'\n", target, alt);
+        mk_printk("upgrade_cfg: write to '%s' failed, trying '%s'\n", target, alt);
         ret = cfg_write_dev(alt, &new_cfg);
     }
 

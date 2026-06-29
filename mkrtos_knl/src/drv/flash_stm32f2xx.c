@@ -21,8 +21,8 @@
  *   0x080B_F000 ─ LittleFS（16KB，Block 188~191）
  *
  * 使用方式：
- *   1. 注册设备: blkdev_register(&flash_dev);
- *   2. 挂载: vfs_mount_ext("/data", "littlefs", "flash0", 0);
+ *   1. 注册设备: mk_blkdev_register(&flash_dev);
+ *   2. 挂载: mk_vfs_mount_ext("/data", "littlefs", "flash0", 0);
  *   3. 查看: ls /dev/flash0
  */
 
@@ -51,7 +51,7 @@
 
 /*
  * 可用区域起始地址。
- * 默认从 Sector 0 开始，可通过 ioctl BLKDEV_IOC_SET_START 动态调整。
+ * 默认从 Sector 0 开始，可通过 ioctl MK_BLKDEV_IOC_SET_START 动态调整。
  */
 #ifndef CONFIG_FLASH_START_BLOCK
 #define CONFIG_FLASH_START_BLOCK 0
@@ -253,8 +253,8 @@ static int flash_sync(void *priv)
  * @brief Flash IO 控制
  *
  * 支持的命令：
- *   BLKDEV_IOC_GET_GEOM — 获取设备几何信息
- *   BLKDEV_IOC_SET_START — 设置起始逻辑块
+ *   MK_BLKDEV_IOC_GET_GEOM — 获取设备几何信息
+ *   MK_BLKDEV_IOC_SET_START — 设置起始逻辑块
  */
 static int flash_ioctl(void *priv, int cmd, void *arg)
 {
@@ -262,10 +262,10 @@ static int flash_ioctl(void *priv, int cmd, void *arg)
 
     switch (cmd)
     {
-    case BLKDEV_IOC_GET_GEOM:
+    case MK_BLKDEV_IOC_GET_GEOM:
         if (!arg) return -EINVAL;
         {
-            blkdev_geom_t *geom = (blkdev_geom_t *)arg;
+            mk_blkdev_geom_t *geom = (mk_blkdev_geom_t *)arg;
             geom->block_size = FLASH_BLOCK_SIZE;
             geom->block_count = FLASH_SIZE / FLASH_BLOCK_SIZE - fp->start_block;
             geom->read_size  = 1;  /* 内存映射，字节粒度读取 */
@@ -273,12 +273,12 @@ static int flash_ioctl(void *priv, int cmd, void *arg)
         }
         return 0;
 
-    case BLKDEV_IOC_SET_START:
+    case MK_BLKDEV_IOC_SET_START:
         if (!arg) return -EINVAL;
         fp->start_block = *(const uint32_t *)arg;
         return 0;
 
-    case BLKDEV_IOC_GET_BASE_ADDR:
+    case MK_BLKDEV_IOC_GET_BASE_ADDR:
         if (!arg) return -EINVAL;
         *(uint32_t *)arg = fp->base_addr + fp->start_block * FLASH_BLOCK_SIZE;
         return 0;
@@ -292,7 +292,7 @@ static int flash_ioctl(void *priv, int cmd, void *arg)
  * blkdev_ops 实例
  * ================================================================ */
 
-static const blkdev_ops_t flash_ops = {
+static const mk_blkdev_ops_t flash_ops = {
     .read  = flash_read,
     .write = flash_write,
     .erase = flash_erase,
@@ -301,10 +301,10 @@ static const blkdev_ops_t flash_ops = {
 };
 
 /* ================================================================
- * blkdev_t 设备实例
+ * mk_blkdev_t 设备实例
  * ================================================================ */
 
-static blkdev_t flash_dev = {
+static mk_blkdev_t flash_dev = {
     .name        = "flash0",
     .priv        = &flash_priv,
     .ops         = &flash_ops,
@@ -329,9 +329,9 @@ static void flash_init(void)
     flash_dev.block_count = total_blocks - flash_priv.start_block;
 
     /* 注册块设备 */
-    blkdev_register(&flash_dev);
+    mk_blkdev_register(&flash_dev);
 }
 
-INIT_ONBOOT(flash_init);
+MK_INIT_ONBOOT(flash_init);
 
 #endif /* CONFIG_DRV_FLASH_STM32F2XX */

@@ -2,15 +2,15 @@
 
 #include "types.h"
 
-typedef struct spinlock
+typedef struct mk_spinlock
 {
     umword_t val;
-} spinlock_t;
+} mk_spinlock_t;
 
-void spinlock_init(spinlock_t *lock);
-void spinlock_invalidate(spinlock_t *lock);
-bool_t spinlock_is_invalidation(spinlock_t *lock);
-mword_t spinlock_lock(spinlock_t *lock);
-mword_t spinlock_try_lock(spinlock_t *lock);
-void spinlock_set(spinlock_t *lock, mword_t status);
-mword_t spinlock_status(spinlock_t *lock);
+void mk_spinlock_init(mk_spinlock_t *lock);
+void mk_spinlock_invalidate(mk_spinlock_t *lock);
+bool_t mk_spinlock_is_invalidation(mk_spinlock_t *lock);
+mword_t mk_spinlock_lock(mk_spinlock_t *lock);
+mword_t mk_spinlock_try_lock(mk_spinlock_t *lock);
+void mk_spinlock_set(mk_spinlock_t *lock, mword_t status);
+mword_t mk_spinlock_status(mk_spinlock_t *lock);

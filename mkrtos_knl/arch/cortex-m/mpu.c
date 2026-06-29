@@ -25,7 +25,7 @@ void mpu_enable(void)
 {
     ARM_MPU_Enable(4);
 }
-void mpu_calc_regs(region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
+void mpu_calc_regs(mk_region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
 {
     region->rbar = ARM_MPU_RBAR(region_inx, addr);
     region->rasr = ARM_MPU_RASR(0, attrs, 0UL, 0UL,
@@ -58,7 +58,7 @@ void mpu_region_clr(int inx)
     }
 }
 
-void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
+void mpu_region_set_batch(const mk_region_info_t *regions, uint8_t count)
 {
     uint8_t i;
     uint32_t ctrl = MPU->CTRL;
@@ -81,9 +81,9 @@ void mpu_region_set_batch(const region_info_t *regions, uint8_t count)
         mpu_enable();
     }
 }
-void mpu_switch_to_task(struct task *tk)
+void mpu_switch_to_task(struct mk_task *tk)
 {
-    task_mem_t *tk_mem;
+    mk_task_mem_t *tk_mem;
 
     if (!tk)
     {
@@ -94,7 +94,7 @@ void mpu_switch_to_task(struct task *tk)
     mpu_disable();
     for (int i = 0; i < CONFIG_REGION_NUM; i++)
     {
-        region_info_t *ri = &tk_mem->pt_regions[i];
+        mk_region_info_t *ri = &tk_mem->pt_regions[i];
 
         /*
          * 检查位图判断此 region slot 是否被分配。
@@ -114,7 +114,7 @@ void mpu_switch_to_task(struct task *tk)
 }
 void mpu_switch_to(void)
 {
-    struct task *tk = task_get_current();
+    struct mk_task *tk = mk_task_get_current();
 
     mpu_switch_to_task(tk);
 }
@@ -122,7 +122,7 @@ void mpu_switch_to(void)
 void mpu_switch_to(void)
 {
 }
-void mpu_switch_to_task(struct task *tk)
+void mpu_switch_to_task(struct mk_task *tk)
 {
 }
 #endif

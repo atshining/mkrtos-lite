@@ -10,16 +10,16 @@
 
 #include "printk.h"
 
-extern void kmem_trace(void);
+extern void mk_kmem_trace(void);
 #define assert(cond)                                           \
     do                                                         \
     {                                                          \
         if (!(cond))                                           \
         {                                                      \
-            printk("\n%s:%d %s\n", __FILE__, __LINE__, #cond); \
+            mk_printk("\n%s:%d %s\n", __FILE__, __LINE__, #cond); \
             dumpstack();                                       \
-            kmem_trace();                                      \
-            /* sys_reset();   */                               \
+            mk_kmem_trace();                                      \
+            /* mk_sys_reset();   */                               \
             while (1)                                          \
                 ;                                              \
         }                                                      \

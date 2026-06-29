@@ -31,7 +31,7 @@
  
  #include <printk.h>
  /* print line, must config by user */
- #define cmb_println(...)               printkln(__VA_ARGS__);
+ #define cmb_println(...)               mk_printkln(__VA_ARGS__);
  /* enable OS platform */
  #define CMB_USING_OS_PLATFORM
  /* OS platform type, must config when CMB_USING_OS_PLATFORM is enable */

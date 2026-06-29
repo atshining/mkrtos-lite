@@ -1,3 +1,3 @@
 #pragma once 
 
-void vfs_system_init(void);
+void mk_vfs_system_init(void);

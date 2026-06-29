@@ -8,15 +8,15 @@
  * @copyright Copyright (c) 2026
  *
  * 基于 blkdev 后端桥接 appfs 到 VFS 框架。
- * 通过 BLKDEV_IOC_GET_BASE_ADDR 获取 flash 内存映射基地址，
+ * 通过 MK_BLKDEV_IOC_GET_BASE_ADDR 获取 flash 内存映射基地址，
  * 实现零元数据 RAM 缓存，所有 mem_addr 操作直接访问真实 flash。
  *
  * 设计要点：
- * - fs_priv (vfs_mount_t->priv) 指向 appfs_fs_data_t，含 fs_info_t/blkdev_t/工作缓冲区
+ * - fs_priv (mk_vfs_mount_t->priv) 指向 appfs_fs_data_t，含 fs_info_t/mk_blkdev_t/工作缓冲区
  * - node->priv 指向 appfs_node_priv_t，内含 dir_info_t 副本
  * - file->priv 为 appfs_dir_cursor_t（目录遍历）或 NULL（普通文件）
  * - 扁平命名空间，无子目录
- * - 支持 APPFS_IOC_GET_FILE_ADDR 获取文件 flash 地址（XIP）
+ * - 支持 MK_APPFS_IOC_GET_FILE_ADDR 获取文件 flash 地址（XIP）
  */
 #include <util.h>
 #if IS_ENABLED(CONFIG_VFS_APPFS)
@@ -56,16 +56,16 @@ typedef struct appfs_dir_cursor
  * @brief appfs 挂载点私有数据
  *
  * 包含 appfs 实例、块设备引用和预分配缓冲区。
- * 通过 vfs_mount_t->priv 访问，生命周期与挂载点一致。
+ * 通过 mk_vfs_mount_t->priv 访问，生命周期与挂载点一致。
  */
 typedef struct appfs_fs_data
 {
     fs_info_t fs;         /* appfs 文件系统实例（mem_addr 指向 flash） */
-    blkdev_t *bdev;       /* 后端块设备引用 */
+    mk_blkdev_t *bdev;       /* 后端块设备引用 */
     uint8_t *work_buf;    /* 工作缓冲区（block_size 字节） */
     /*
      * 线程安全说明：
-     * blkdev_read/write/erase 内部已持有 dev->lock，保证块设备级互斥。
+     * mk_blkdev_read/write/erase 内部已持有 dev->lock，保证块设备级互斥。
      * appfs 目录操作（lookup/readdir/rename 等）直接访问 mem_addr 指向的
      * 内存映射 flash，暂无需额外锁。未来若支持并发写同一文件，需在此添加 mutex。
      */
@@ -92,7 +92,7 @@ static int appfs_blkdev_read_block(fs_info_t *fs, int block_inx,
     appfs_fs_data_t *fs_data = (appfs_fs_data_t *)((char *)fs -
         offsetof(appfs_fs_data_t, fs));
 
-    return blkdev_read(fs_data->bdev, (uint32_t)block_inx, 0,
+    return mk_blkdev_read(fs_data->bdev, (uint32_t)block_inx, 0,
                        buf, (uint32_t)size);
 }
 
@@ -108,13 +108,13 @@ static int appfs_blkdev_write_and_erase_block(fs_info_t *fs, int block_inx,
         offsetof(appfs_fs_data_t, fs));
     int ret;
 
-    ret = blkdev_erase(fs_data->bdev, (uint32_t)block_inx);
+    ret = mk_blkdev_erase(fs_data->bdev, (uint32_t)block_inx);
     if (ret < 0)
     {
         return ret;
     }
 
-    ret = blkdev_write(fs_data->bdev, (uint32_t)block_inx, 0,
+    ret = mk_blkdev_write(fs_data->bdev, (uint32_t)block_inx, 0,
                        buf, (uint32_t)size);
     if (ret < 0)
     {
@@ -133,7 +133,7 @@ static int appfs_blkdev_erase_block(fs_info_t *fs, int block_inx)
     appfs_fs_data_t *fs_data = (appfs_fs_data_t *)((char *)fs -
         offsetof(appfs_fs_data_t, fs));
 
-    return blkdev_erase(fs_data->bdev, (uint32_t)block_inx);
+    return mk_blkdev_erase(fs_data->bdev, (uint32_t)block_inx);
 }
 
 /**
@@ -150,7 +150,7 @@ static int appfs_blkdev_init_fs_for_block(fs_info_t *fs)
  * ================================================================ */
 
 /**
- * @brief 从 vfs_file_t 或 vfs_node_t 获取 fs_data
+ * @brief 从 mk_vfs_file_t 或 mk_vfs_node_t 获取 fs_data
  */
 static inline appfs_fs_data_t *appfs_get_fs_data(void *fs_priv)
 {
@@ -158,21 +158,21 @@ static inline appfs_fs_data_t *appfs_get_fs_data(void *fs_priv)
 }
 
 /**
- * @brief 从 vfs_node_t 获取节点私有数据
+ * @brief 从 mk_vfs_node_t 获取节点私有数据
  */
-static inline appfs_node_priv_t *appfs_get_node_priv(vfs_node_t *node)
+static inline appfs_node_priv_t *appfs_get_node_priv(mk_vfs_node_t *node)
 {
     return (appfs_node_priv_t *)node->priv;
 }
 
 /* ================================================================
- * vfs_fs_ops_t 回调实现
+ * mk_vfs_fs_ops_t 回调实现
  * ================================================================ */
 
 /**
  * @brief 根节点初始化 — appfs 是扁平命名空间，根节点无需私有数据
  */
-static int appfs_vfs_root_init(void *fs_priv, vfs_node_t *root)
+static int appfs_vfs_root_init(void *fs_priv, mk_vfs_node_t *root)
 {
     (void)fs_priv;
     root->priv = NULL;
@@ -184,13 +184,13 @@ static int appfs_vfs_root_init(void *fs_priv, vfs_node_t *root)
  *
  * 直接通过 appfs_find_file_by_name 在 flash 上查找。
  */
-static vfs_node_t *appfs_vfs_lookup(void *fs_priv, vfs_node_t *parent,
+static mk_vfs_node_t *appfs_vfs_lookup(void *fs_priv, mk_vfs_node_t *parent,
                                      const char *name)
 {
     appfs_fs_data_t *fs_data = appfs_get_fs_data(fs_priv);
 
     /* appfs 无子目录：仅根节点可作为 parent */
-    if (parent->type != VFS_NODE_DIR || parent->priv != NULL)
+    if (parent->type != MK_VFS_NODE_DIR || parent->priv != NULL)
     {
         return NULL;
     }
@@ -202,7 +202,7 @@ static vfs_node_t *appfs_vfs_lookup(void *fs_priv, vfs_node_t *parent,
     }
 
     /* 分配节点 */
-    vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+    mk_vfs_node_t *node = mk_kmem_alloc(sizeof(mk_vfs_node_t));
     if (!node)
     {
         return NULL;
@@ -210,21 +210,21 @@ static vfs_node_t *appfs_vfs_lookup(void *fs_priv, vfs_node_t *parent,
 
     /* 复制名称 */
     size_t name_len = strlen(name) + 1;
-    char *name_copy = kmem_alloc(name_len);
+    char *name_copy = mk_kmem_alloc(name_len);
     if (!name_copy)
     {
-        kmem_free(node);
+        mk_kmem_free(node);
         return NULL;
     }
     memcpy(name_copy, name, name_len);
 
-    vfs_node_init(node, name_copy, VFS_NODE_FILE);
+    mk_vfs_node_init(node, name_copy, MK_VFS_NODE_FILE);
 
-    appfs_node_priv_t *node_priv = kmem_alloc(sizeof(appfs_node_priv_t));
+    appfs_node_priv_t *node_priv = mk_kmem_alloc(sizeof(appfs_node_priv_t));
     if (!node_priv)
     {
-        kmem_free((void *)node->name);
-        kmem_free(node);
+        mk_kmem_free((void *)node->name);
+        mk_kmem_free(node);
         return NULL;
     }
 
@@ -242,14 +242,14 @@ static vfs_node_t *appfs_vfs_lookup(void *fs_priv, vfs_node_t *parent,
  * 目录：分配游标，从 dirinfo 区域起始位置开始遍历
  * 文件：处理 O_TRUNC 截断，普通文件无需额外私有数据
  */
-static int appfs_vfs_open(void *fs_priv, vfs_node_t *node,
-                           vfs_file_t *file, int flags)
+static int appfs_vfs_open(void *fs_priv, mk_vfs_node_t *node,
+                           mk_vfs_file_t *file, int flags)
 {
     (void)fs_priv;
 
-    if (node->type == VFS_NODE_DIR)
+    if (node->type == MK_VFS_NODE_DIR)
     {
-        appfs_dir_cursor_t *cursor = kmem_alloc(sizeof(appfs_dir_cursor_t));
+        appfs_dir_cursor_t *cursor = mk_kmem_alloc(sizeof(appfs_dir_cursor_t));
         if (!cursor)
         {
             return -ENOMEM;
@@ -291,13 +291,13 @@ static int appfs_vfs_open(void *fs_priv, vfs_node_t *node,
 /**
  * @brief 关闭文件/目录 — 释放目录游标
  */
-static int appfs_vfs_close(void *fs_priv, vfs_file_t *file)
+static int appfs_vfs_close(void *fs_priv, mk_vfs_file_t *file)
 {
     (void)fs_priv;
 
     if (file->priv)
     {
-        kmem_free(file->priv);
+        mk_kmem_free(file->priv);
         file->priv = NULL;
     }
     return 0;
@@ -309,10 +309,10 @@ static int appfs_vfs_close(void *fs_priv, vfs_file_t *file)
  * 通过 appfs_read_file 从 flash 读取，内部使用 hw_read_block 回调。
  * 返回实际读取的字节数，读到文件末尾返回 0。
  */
-static ssize_t appfs_vfs_read(void *fs_priv, vfs_file_t *file,
+static ssize_t appfs_vfs_read(void *fs_priv, mk_vfs_file_t *file,
                                uint8_t *buf, size_t len)
 {
-    if (!file || !file->node || file->node->type == VFS_NODE_DIR)
+    if (!file || !file->node || file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -346,7 +346,7 @@ static ssize_t appfs_vfs_read(void *fs_priv, vfs_file_t *file,
  * 通过 appfs_file_resize 预分配 flash 块。resize 会释放旧块并重新分配，
  * 原有数据不保留。这是 appfs 的设计特性 —— 写前必须通过 truncate 预分配。
  */
-static int appfs_vfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
+static int appfs_vfs_truncate(void *fs_priv, mk_vfs_node_t *node, off_t size)
 {
     appfs_fs_data_t *fs_data = appfs_get_fs_data(fs_priv);
     appfs_node_priv_t *node_priv = appfs_get_node_priv(node);
@@ -383,10 +383,10 @@ static int appfs_vfs_truncate(void *fs_priv, vfs_node_t *node, off_t size)
  * 通过 appfs_write_file 写入 flash。要求写前已通过 truncate 预分配大小，
  * 写入超出文件大小时返回 -ENOSPC（不允许动态扩容）。
  */
-static ssize_t appfs_vfs_write(void *fs_priv, vfs_file_t *file,
+static ssize_t appfs_vfs_write(void *fs_priv, mk_vfs_file_t *file,
                                 const uint8_t *buf, size_t len)
 {
-    if (!file || !file->node || file->node->type == VFS_NODE_DIR)
+    if (!file || !file->node || file->node->type == MK_VFS_NODE_DIR)
     {
         return -EISDIR;
     }
@@ -424,12 +424,12 @@ static ssize_t appfs_vfs_write(void *fs_priv, vfs_file_t *file,
 /**
  * @brief 文件定位
  */
-static off_t appfs_vfs_lseek(void *fs_priv, vfs_file_t *file,
+static off_t appfs_vfs_lseek(void *fs_priv, mk_vfs_file_t *file,
                               off_t offset, int whence)
 {
     (void)fs_priv;
 
-    if (!file || !file->node || file->node->type == VFS_NODE_DIR)
+    if (!file || !file->node || file->node->type == MK_VFS_NODE_DIR)
     {
         return (off_t)-EISDIR;
     }
@@ -467,10 +467,10 @@ static off_t appfs_vfs_lseek(void *fs_priv, vfs_file_t *file,
  * 通过 appfs_dir_info_get_first/next 直接遍历 flash 上的 dir_info 数组。
  * 跳过 block_inx==0 的空槽位。
  */
-static int appfs_vfs_readdir(void *fs_priv, vfs_file_t *file,
-                              vfs_dirent_t *dirent)
+static int appfs_vfs_readdir(void *fs_priv, mk_vfs_file_t *file,
+                              mk_vfs_dirent_t *dirent)
 {
-    if (!file || !file->node || file->node->type != VFS_NODE_DIR)
+    if (!file || !file->node || file->node->type != MK_VFS_NODE_DIR)
     {
         return -ENOTDIR;
     }
@@ -520,7 +520,7 @@ static int appfs_vfs_readdir(void *fs_priv, vfs_file_t *file,
     /* 填充目录项 */
     strncpy(dirent->name, dir->name, sizeof(dirent->name) - 1);
     dirent->name[sizeof(dirent->name) - 1] = '\0';
-    dirent->type = VFS_NODE_FILE;
+    dirent->type = MK_VFS_NODE_FILE;
     dirent->size = dir->size;
 
     file->pos++;
@@ -531,10 +531,10 @@ static int appfs_vfs_readdir(void *fs_priv, vfs_file_t *file,
  * @brief IO 控制
  *
  * 支持命令：
- *   APPFS_IOC_GET_FILE_ADDR — 获取文件在 flash 中的绝对地址（用于 XIP）
+ *   MK_APPFS_IOC_GET_FILE_ADDR — 获取文件在 flash 中的绝对地址（用于 XIP）
  *   其他命令 — 返回 -ENOTTY
  */
-static int appfs_vfs_ioctl(void *fs_priv, vfs_file_t *file,
+static int appfs_vfs_ioctl(void *fs_priv, mk_vfs_file_t *file,
                             int cmd, void *arg)
 {
     if (!file || !file->node)
@@ -546,15 +546,15 @@ static int appfs_vfs_ioctl(void *fs_priv, vfs_file_t *file,
 
     switch (cmd)
     {
-    case APPFS_IOC_GET_FILE_ADDR:
+    case MK_APPFS_IOC_GET_FILE_ADDR:
     {
-        if (!arg || file->node->type == VFS_NODE_DIR)
+        if (!arg || file->node->type == MK_VFS_NODE_DIR)
         {
             return -EINVAL;
         }
 
         appfs_node_priv_t *node_priv = appfs_get_node_priv(file->node);
-        appfs_file_addr_t *addr_info = (appfs_file_addr_t *)arg;
+        mk_appfs_file_addr_t *addr_info = (mk_appfs_file_addr_t *)arg;
 
         addr_info->addr = appfs_get_file_addr(&fs_data->fs,
                                                &node_priv->dir);
@@ -562,7 +562,7 @@ static int appfs_vfs_ioctl(void *fs_priv, vfs_file_t *file,
         return 0;
     }
 
-    case APPFS_IOC_ARRANGE_FILES:
+    case MK_APPFS_IOC_ARRANGE_FILES:
     {
         /* 整理整个文件系统的碎片 */
         return appfs_arrange_files(&fs_data->fs);
@@ -576,7 +576,7 @@ static int appfs_vfs_ioctl(void *fs_priv, vfs_file_t *file,
 /**
  * @brief 获取文件/目录信息
  */
-static int appfs_vfs_stat(void *fs_priv, vfs_node_t *node,
+static int appfs_vfs_stat(void *fs_priv, mk_vfs_node_t *node,
                            struct stat *buf)
 {
     if (!node || !buf)
@@ -588,7 +588,7 @@ static int appfs_vfs_stat(void *fs_priv, vfs_node_t *node,
 
     memset(buf, 0, sizeof(*buf));
 
-    if (node->type == VFS_NODE_DIR)
+    if (node->type == MK_VFS_NODE_DIR)
     {
         buf->st_mode = S_IFDIR | 0755;
         buf->st_size = 0;
@@ -609,16 +609,16 @@ static int appfs_vfs_stat(void *fs_priv, vfs_node_t *node,
 /**
  * @brief 创建文件 — 仅支持普通文件（appfs 无子目录）
  */
-static vfs_node_t *appfs_vfs_create(void *fs_priv, vfs_node_t *parent,
+static mk_vfs_node_t *appfs_vfs_create(void *fs_priv, mk_vfs_node_t *parent,
                                      const char *name, int type)
 {
     /* 仅支持在根目录下创建文件 */
-    if (parent->type != VFS_NODE_DIR || parent->priv != NULL)
+    if (parent->type != MK_VFS_NODE_DIR || parent->priv != NULL)
     {
         return NULL;
     }
 
-    if (type == VFS_NODE_DIR)
+    if (type == MK_VFS_NODE_DIR)
     {
         return NULL; /* appfs 不支持子目录 */
     }
@@ -640,7 +640,7 @@ static vfs_node_t *appfs_vfs_create(void *fs_priv, vfs_node_t *parent,
     }
 
     /* 分配节点 */
-    vfs_node_t *node = kmem_alloc(sizeof(vfs_node_t));
+    mk_vfs_node_t *node = mk_kmem_alloc(sizeof(mk_vfs_node_t));
     if (!node)
     {
         return NULL;
@@ -648,21 +648,21 @@ static vfs_node_t *appfs_vfs_create(void *fs_priv, vfs_node_t *parent,
 
     /* 复制名称 */
     size_t name_len = strlen(name) + 1;
-    char *name_copy = kmem_alloc(name_len);
+    char *name_copy = mk_kmem_alloc(name_len);
     if (!name_copy)
     {
-        kmem_free(node);
+        mk_kmem_free(node);
         return NULL;
     }
     memcpy(name_copy, name, name_len);
 
-    vfs_node_init(node, name_copy, VFS_NODE_FILE);
+    mk_vfs_node_init(node, name_copy, MK_VFS_NODE_FILE);
 
-    appfs_node_priv_t *node_priv = kmem_alloc(sizeof(appfs_node_priv_t));
+    appfs_node_priv_t *node_priv = mk_kmem_alloc(sizeof(appfs_node_priv_t));
     if (!node_priv)
     {
-        kmem_free((void *)node->name);
-        kmem_free(node);
+        mk_kmem_free((void *)node->name);
+        mk_kmem_free(node);
         return NULL;
     }
 
@@ -677,7 +677,7 @@ static vfs_node_t *appfs_vfs_create(void *fs_priv, vfs_node_t *parent,
 /**
  * @brief 删除文件
  */
-static int appfs_vfs_unlink(void *fs_priv, vfs_node_t *parent,
+static int appfs_vfs_unlink(void *fs_priv, mk_vfs_node_t *parent,
                              const char *name)
 {
     (void)parent;
@@ -689,9 +689,9 @@ static int appfs_vfs_unlink(void *fs_priv, vfs_node_t *parent,
 /**
  * @brief 重命名文件 — 委托给 appfs_rename_file
  */
-static int appfs_vfs_rename(void *fs_priv, vfs_node_t *old_parent,
+static int appfs_vfs_rename(void *fs_priv, mk_vfs_node_t *old_parent,
                              const char *old_name,
-                             vfs_node_t *new_parent,
+                             mk_vfs_node_t *new_parent,
                              const char *new_name)
 {
     (void)old_parent;
@@ -704,7 +704,7 @@ static int appfs_vfs_rename(void *fs_priv, vfs_node_t *old_parent,
 /**
  * @brief 创建目录 — 不支持（扁平命名空间）
  */
-static int appfs_vfs_mkdir(void *fs_priv, vfs_node_t *parent,
+static int appfs_vfs_mkdir(void *fs_priv, mk_vfs_node_t *parent,
                             const char *name)
 {
     (void)fs_priv;
@@ -716,7 +716,7 @@ static int appfs_vfs_mkdir(void *fs_priv, vfs_node_t *parent,
 /**
  * @brief 删除目录 — 不支持（扁平命名空间）
  */
-static int appfs_vfs_rmdir(void *fs_priv, vfs_node_t *parent,
+static int appfs_vfs_rmdir(void *fs_priv, mk_vfs_node_t *parent,
                             const char *name)
 {
     (void)fs_priv;
@@ -728,20 +728,20 @@ static int appfs_vfs_rmdir(void *fs_priv, vfs_node_t *parent,
 /**
  * @brief 释放节点 — 释放私有数据和节点本身
  */
-static void appfs_vfs_release_node(void *fs_priv, vfs_node_t *node)
+static void appfs_vfs_release_node(void *fs_priv, mk_vfs_node_t *node)
 {
     (void)fs_priv;
 
     if (node->priv)
     {
-        kmem_free(node->priv);
+        mk_kmem_free(node->priv);
         node->priv = NULL;
     }
     if (node->name)
     {
-        kmem_free((void *)node->name);
+        mk_kmem_free((void *)node->name);
     }
-    kmem_free(node);
+    mk_kmem_free(node);
 }
 
 /**
@@ -760,57 +760,57 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
 
     if (!drv_name)
     {
-        printk("appfs: mount_setup drv_name is NULL\n");
+        mk_printk("appfs: mount_setup drv_name is NULL\n");
         return NULL;
     }
 
     /* 1. 查找块设备 */
-    blkdev_t *bdev = blkdev_find(drv_name);
+    mk_blkdev_t *bdev = mk_blkdev_find(drv_name);
     if (!bdev)
     {
-        printk("appfs: blkdev_find(%s) failed\n", drv_name);
+        mk_printk("appfs: mk_blkdev_find(%s) failed\n", drv_name);
         return NULL;
     }
 
     /* 2. 获取 flash 内存映射基地址 */
     uint32_t base_addr = 0;
-    int ret = blkdev_ioctl(bdev, BLKDEV_IOC_GET_BASE_ADDR, &base_addr);
+    int ret = mk_blkdev_ioctl(bdev, MK_BLKDEV_IOC_GET_BASE_ADDR, &base_addr);
     if (ret < 0 || base_addr == 0)
     {
-        printk("appfs: BLKDEV_IOC_GET_BASE_ADDR failed for %s (ret=%d)\n",
+        mk_printk("appfs: MK_BLKDEV_IOC_GET_BASE_ADDR failed for %s (ret=%d)\n",
                drv_name, ret);
-        blkdev_put(bdev);
+        mk_blkdev_put(bdev);
         return NULL;
     }
 
     /* 3. 获取块设备几何信息 */
-    blkdev_geom_t geom;
-    ret = blkdev_ioctl(bdev, BLKDEV_IOC_GET_GEOM, &geom);
+    mk_blkdev_geom_t geom;
+    ret = mk_blkdev_ioctl(bdev, MK_BLKDEV_IOC_GET_GEOM, &geom);
     if (ret < 0)
     {
-        printk("appfs: BLKDEV_IOC_GET_GEOM failed for %s (ret=%d)\n",
+        mk_printk("appfs: MK_BLKDEV_IOC_GET_GEOM failed for %s (ret=%d)\n",
                drv_name, ret);
-        blkdev_put(bdev);
+        mk_blkdev_put(bdev);
         return NULL;
     }
 
     /* 4. 分配 fs_data */
-    appfs_fs_data_t *fs_data = kmem_alloc(sizeof(appfs_fs_data_t));
+    appfs_fs_data_t *fs_data = mk_kmem_alloc(sizeof(appfs_fs_data_t));
     if (!fs_data)
     {
-        printk("appfs: kmem_alloc fs_data failed\n");
-        blkdev_put(bdev);
+        mk_printk("appfs: mk_kmem_alloc fs_data failed\n");
+        mk_blkdev_put(bdev);
         return NULL;
     }
     memset(fs_data, 0, sizeof(*fs_data));
 
     /* 5. 分配工作缓冲区 */
-    fs_data->work_buf = kmem_alloc(geom.block_size);
+    fs_data->work_buf = mk_kmem_alloc(geom.block_size);
     if (!fs_data->work_buf)
     {
-        printk("appfs: kmem_alloc work_buf failed\n");
-        kmem_free(fs_data);
-        blkdev_put(bdev);
+        mk_printk("appfs: mk_kmem_alloc work_buf failed\n");
+        mk_kmem_free(fs_data);
+        mk_blkdev_put(bdev);
         return NULL;
     }
 
@@ -827,14 +827,14 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
     fs_data->fs.save.block_nr             = (int)geom.block_count;
 
     /* 7. 读取超级块，检查是否已格式化 */
-    ret = blkdev_read(bdev, 0, 0, fs_data->work_buf,
+    ret = mk_blkdev_read(bdev, 0, 0, fs_data->work_buf,
                       (uint32_t)geom.block_size);
     if (ret < 0)
     {
-        printk("appfs: read superblock failed (ret=%d)\n", ret);
-        kmem_free(fs_data->work_buf);
-        kmem_free(fs_data);
-        blkdev_put(bdev);
+        mk_printk("appfs: read superblock failed (ret=%d)\n", ret);
+        mk_kmem_free(fs_data->work_buf);
+        mk_kmem_free(fs_data);
+        mk_blkdev_put(bdev);
         return NULL;
     }
 
@@ -847,7 +847,7 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
         ret = appfs_mount(&fs_data->fs);
         if (ret < 0)
         {
-            printk("appfs: mount failed (ret=%d)\n", ret);
+            mk_printk("appfs: mount failed (ret=%d)\n", ret);
         }
     }
     else
@@ -855,31 +855,31 @@ static void *appfs_vfs_mount_setup(const char *drv_name, int flags)
         /* 未格式化或版本不匹配：自动格式化 */
         if (strncmp(save->magic, APPFS_MAGIC, sizeof(save->magic)) == 0)
         {
-            printk("appfs: %s version mismatch (v%d != v%d), reformatting...\n",
+            mk_printk("appfs: %s version mismatch (v%d != v%d), reformatting...\n",
                    drv_name, save->version, APPFS_VERSION);
         }
         else
         {
-            printk("appfs: %s not formatted, auto-formatting...\n", drv_name);
+            mk_printk("appfs: %s not formatted, auto-formatting...\n", drv_name);
         }
         int file_nr = CONFIG_VFS_APPFS_MAX_FILES;
         ret = appfs_format(&fs_data->fs, file_nr);
         if (ret < 0)
         {
-            printk("appfs: auto-format failed (ret=%d)\n", ret);
-            kmem_free(fs_data->work_buf);
-            kmem_free(fs_data);
-            blkdev_put(bdev);
+            mk_printk("appfs: auto-format failed (ret=%d)\n", ret);
+            mk_kmem_free(fs_data->work_buf);
+            mk_kmem_free(fs_data);
+            mk_blkdev_put(bdev);
             return NULL;
         }
         ret = appfs_mount(&fs_data->fs);
         if (ret < 0)
         {
-            printk("appfs: mount after format failed (ret=%d)\n", ret);
+            mk_printk("appfs: mount after format failed (ret=%d)\n", ret);
         }
     }
 
-    printk("appfs: mounted %s at 0x%lx, %d blocks x %d bytes\n",
+    mk_printk("appfs: mounted %s at 0x%lx, %d blocks x %d bytes\n",
            drv_name, (unsigned long)base_addr,
            fs_data->fs.save.block_nr, fs_data->fs.save.block_size);
 
@@ -913,47 +913,47 @@ static int appfs_vfs_format(void *fs_priv, const char *drv_name,
         }
     }
 
-    blkdev_t *bdev = blkdev_find(drv_name);
+    mk_blkdev_t *bdev = mk_blkdev_find(drv_name);
     if (!bdev)
     {
-        printk("appfs: format: blkdev_find(%s) failed\n", drv_name);
+        mk_printk("appfs: format: mk_blkdev_find(%s) failed\n", drv_name);
         return -ENODEV;
     }
 
     /* 获取几何信息 */
-    blkdev_geom_t geom;
-    int ret = blkdev_ioctl(bdev, BLKDEV_IOC_GET_GEOM, &geom);
+    mk_blkdev_geom_t geom;
+    int ret = mk_blkdev_ioctl(bdev, MK_BLKDEV_IOC_GET_GEOM, &geom);
     if (ret < 0)
     {
-        printk("appfs: format: get geom failed (ret=%d)\n", ret);
-        blkdev_put(bdev);
+        mk_printk("appfs: format: get geom failed (ret=%d)\n", ret);
+        mk_blkdev_put(bdev);
         return ret;
     }
 
     /* 获取基地址 */
     uint32_t base_addr = 0;
-    ret = blkdev_ioctl(bdev, BLKDEV_IOC_GET_BASE_ADDR, &base_addr);
+    ret = mk_blkdev_ioctl(bdev, MK_BLKDEV_IOC_GET_BASE_ADDR, &base_addr);
     if (ret < 0 || base_addr == 0)
     {
-        printk("appfs: format: get base addr failed (ret=%d)\n", ret);
-        blkdev_put(bdev);
+        mk_printk("appfs: format: get base addr failed (ret=%d)\n", ret);
+        mk_blkdev_put(bdev);
         return -ENOSYS;
     }
 
     /* 分配临时 fs_data（fs_info_t 为首成员，container_of 可正确回退） */
-    appfs_fs_data_t *tmp = kmem_alloc(sizeof(appfs_fs_data_t));
+    appfs_fs_data_t *tmp = mk_kmem_alloc(sizeof(appfs_fs_data_t));
     if (!tmp)
     {
-        blkdev_put(bdev);
+        mk_blkdev_put(bdev);
         return -ENOMEM;
     }
     memset(tmp, 0, sizeof(*tmp));
 
-    uint8_t *work_buf = kmem_alloc(geom.block_size);
+    uint8_t *work_buf = mk_kmem_alloc(geom.block_size);
     if (!work_buf)
     {
-        kmem_free(tmp);
-        blkdev_put(bdev);
+        mk_kmem_free(tmp);
+        mk_blkdev_put(bdev);
         return -ENOMEM;
     }
 
@@ -970,26 +970,26 @@ static int appfs_vfs_format(void *fs_priv, const char *drv_name,
 
     ret = appfs_format(&tmp->fs, file_nr);
 
-    kmem_free(work_buf);
-    kmem_free(tmp);
-    blkdev_put(bdev);
+    mk_kmem_free(work_buf);
+    mk_kmem_free(tmp);
+    mk_blkdev_put(bdev);
 
     if (ret < 0)
     {
-        printk("appfs: format failed (ret=%d)\n", ret);
+        mk_printk("appfs: format failed (ret=%d)\n", ret);
     }
     else
     {
-        printk("appfs: formatted %s (%d files)\n", drv_name, file_nr);
+        mk_printk("appfs: formatted %s (%d files)\n", drv_name, file_nr);
     }
     return ret;
 }
 
 /* ================================================================
- * vfs_fs_ops_t 实例
+ * mk_vfs_fs_ops_t 实例
  * ================================================================ */
 
-static int appfs_poll(void *fs_priv, vfs_file_t *file, int events)
+static int appfs_poll(void *fs_priv, mk_vfs_file_t *file, int events)
 {
     (void)fs_priv;
 
@@ -997,14 +997,14 @@ static int appfs_poll(void *fs_priv, vfs_file_t *file, int events)
         return POLLERR;
 
     /* 目录不支持 poll */
-    if (file->node->type == VFS_NODE_DIR)
+    if (file->node->type == MK_VFS_NODE_DIR)
         return POLLERR;
 
     /* 普通文件始终可读写 */
     return events & (POLLIN | POLLOUT);
 }
 
-static const vfs_fs_ops_t appfs_ops = {
+static const mk_vfs_fs_ops_t appfs_ops = {
     .open         = appfs_vfs_open,
     .close        = appfs_vfs_close,
     .read         = appfs_vfs_read,
@@ -1028,10 +1028,10 @@ static const vfs_fs_ops_t appfs_ops = {
 };
 
 /* ================================================================
- * vfs_type_t 实例
+ * mk_vfs_type_t 实例
  * ================================================================ */
 
-static vfs_type_t appfs_type = {
+static mk_vfs_type_t appfs_type = {
     .name = "appfs",
     .ops  = &appfs_ops,
 };
@@ -1040,9 +1040,9 @@ static vfs_type_t appfs_type = {
  * 初始化
  * ================================================================ */
 
-int appfs_vfs_init(void)
+int mk_appfs_vfs_init(void)
 {
-    return vfs_register_fs_type(&appfs_type);
+    return mk_vfs_register_fs_type(&appfs_type);
 }
 
 #endif /* CONFIG_VFS_APPFS */

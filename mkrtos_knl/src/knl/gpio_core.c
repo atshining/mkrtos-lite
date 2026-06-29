@@ -20,15 +20,15 @@
 /**
  * @brief 全局 GPIO 芯片链表
  *
- * 写操作仅在初始化阶段发生（gpio_chip_register），
- * 读操作在运行时发生（gpio_chip_find*）。由 gpio_chip_list_lock 保护。
+ * 写操作仅在初始化阶段发生（mk_gpio_chip_register），
+ * 读操作在运行时发生（mk_gpio_chip_find*）。由 gpio_chip_list_lock 保护。
  */
-static slist_head_t gpio_chip_list = SLIST_HEAD_INIT(gpio_chip_list);
+static mk_slist_head_t gpio_chip_list = SLIST_HEAD_INIT(gpio_chip_list);
 
 /**
  * @brief 全局 GPIO 芯片链表互斥锁
  */
-static mutex_t gpio_chip_list_lock;
+static mk_mutex_t gpio_chip_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明（定义见文件末尾）
@@ -46,7 +46,7 @@ static int  gpio_chardev_poll(void *priv, int events);
 /**
  * @brief GPIO chardev 操作接口表（所有 GPIO 芯片共享）
  */
-static const chardev_ops_t gpio_chardev_ops = {
+static const mk_chardev_ops_t gpio_chardev_ops = {
     .open  = gpio_chardev_open,
     .close = gpio_chardev_close,
     .write = gpio_chardev_write,
@@ -60,7 +60,7 @@ static const chardev_ops_t gpio_chardev_ops = {
  * ================================================================ */
 
 /** 所有引脚默认配置：输入、推挽、2MHz、浮空、AF0 */
-static const gpio_pin_config_t gpio_default_pin_cfg = {
+static const mk_gpio_pin_config_t gpio_default_pin_cfg = {
     .pin   = 0,
     .mode  = 0x00, /* GPIO_Mode_IN */
     .otype = 0x00, /* GPIO_OType_PP */
@@ -73,9 +73,9 @@ static const gpio_pin_config_t gpio_default_pin_cfg = {
  * 芯片注册与查找
  * ================================================================ */
 
-int gpio_chip_register(gpio_chip_t *chip)
+int mk_gpio_chip_register(mk_gpio_chip_t *chip)
 {
-    gpio_chip_t *exist;
+    mk_gpio_chip_t *exist;
     int ret = 0;
     int i;
 
@@ -84,10 +84,10 @@ int gpio_chip_register(gpio_chip_t *chip)
         return -EINVAL;
     }
 
-    mutex_lock(&gpio_chip_list_lock);
+    mk_mutex_lock(&gpio_chip_list_lock);
 
     /* 检查重复 chip_id */
-    slist_foreach(exist, &gpio_chip_list, node)
+    mk_slist_foreach(exist, &gpio_chip_list, node)
     {
         if (exist->chip_id == chip->chip_id)
         {
@@ -97,7 +97,7 @@ int gpio_chip_register(gpio_chip_t *chip)
     }
 
     /* 检查重复名称 */
-    slist_foreach(exist, &gpio_chip_list, node)
+    mk_slist_foreach(exist, &gpio_chip_list, node)
     {
         if (exist->name && chip->name &&
             strcmp(exist->name, chip->name) == 0)
@@ -108,8 +108,8 @@ int gpio_chip_register(gpio_chip_t *chip)
     }
 
     /* 初始化同步对象 */
-    spinlock_init(&chip->lock);
-    ref_counter_init(&chip->ref);
+    mk_spinlock_init(&chip->lock);
+    mk_ref_counter_init(&chip->ref);
     chip->flags = 0;          /* 默认非快速模式 */
     chip->intr_pending = 0;   /* 无待处理中断 */
 
@@ -125,7 +125,7 @@ int gpio_chip_register(gpio_chip_t *chip)
     chip->dev.priv = chip;
     chip->dev.ops = &gpio_chardev_ops;
     chip->dev.flags = 0;
-    ret = chardev_register(&chip->dev);
+    ret = mk_chardev_register(&chip->dev);
     if (ret < 0)
     {
         goto out;
@@ -133,63 +133,63 @@ int gpio_chip_register(gpio_chip_t *chip)
 
     /* 加入全局列表 */
     INIT_SLIST_HEAD(&chip->node);
-    slist_add_append(&gpio_chip_list, &chip->node);
+    mk_slist_add_append(&gpio_chip_list, &chip->node);
 
 out:
-    mutex_unlock(&gpio_chip_list_lock);
+    mk_mutex_unlock(&gpio_chip_list_lock);
     return ret;
 }
 
-gpio_chip_t *gpio_chip_find(int chip_id)
+mk_gpio_chip_t *mk_gpio_chip_find(int chip_id)
 {
-    gpio_chip_t *chip;
-    gpio_chip_t *found = NULL;
+    mk_gpio_chip_t *chip;
+    mk_gpio_chip_t *found = NULL;
 
-    mutex_lock(&gpio_chip_list_lock);
+    mk_mutex_lock(&gpio_chip_list_lock);
 
-    slist_foreach(chip, &gpio_chip_list, node)
+    mk_slist_foreach(chip, &gpio_chip_list, node)
     {
         if (chip->chip_id == (uint8_t)chip_id)
         {
             found = chip;
-            ref_counter_inc(&found->ref);
+            mk_ref_counter_inc(&found->ref);
             break;
         }
     }
 
-    mutex_unlock(&gpio_chip_list_lock);
+    mk_mutex_unlock(&gpio_chip_list_lock);
     return found;
 }
 
-gpio_chip_t *gpio_chip_find_by_name(const char *name)
+mk_gpio_chip_t *gpio_chip_find_by_name(const char *name)
 {
-    gpio_chip_t *chip;
-    gpio_chip_t *found = NULL;
+    mk_gpio_chip_t *chip;
+    mk_gpio_chip_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
-    mutex_lock(&gpio_chip_list_lock);
+    mk_mutex_lock(&gpio_chip_list_lock);
 
-    slist_foreach(chip, &gpio_chip_list, node)
+    mk_slist_foreach(chip, &gpio_chip_list, node)
     {
         if (chip->name && strcmp(chip->name, name) == 0)
         {
             found = chip;
-            ref_counter_inc(&found->ref);
+            mk_ref_counter_inc(&found->ref);
             break;
         }
     }
 
-    mutex_unlock(&gpio_chip_list_lock);
+    mk_mutex_unlock(&gpio_chip_list_lock);
     return found;
 }
 
-int gpio_chip_unregister(gpio_chip_t *chip)
+int mk_gpio_chip_unregister(mk_gpio_chip_t *chip)
 {
-    gpio_chip_t *iter;
+    mk_gpio_chip_t *iter;
     bool_t found = FALSE;
 
     if (!chip)
@@ -197,10 +197,10 @@ int gpio_chip_unregister(gpio_chip_t *chip)
         return -EINVAL;
     }
 
-    mutex_lock(&gpio_chip_list_lock);
+    mk_mutex_lock(&gpio_chip_list_lock);
 
     /* 验证芯片确实在全局链表中 */
-    slist_foreach(iter, &gpio_chip_list, node)
+    mk_slist_foreach(iter, &gpio_chip_list, node)
     {
         if (iter == chip)
         {
@@ -211,34 +211,34 @@ int gpio_chip_unregister(gpio_chip_t *chip)
 
     if (!found)
     {
-        mutex_unlock(&gpio_chip_list_lock);
+        mk_mutex_unlock(&gpio_chip_list_lock);
         return -ENOENT;
     }
 
     /* 从全局链表移除 */
-    slist_del(&chip->node);
+    mk_slist_del(&chip->node);
 
-    mutex_unlock(&gpio_chip_list_lock);
+    mk_mutex_unlock(&gpio_chip_list_lock);
 
     /* 注销内嵌 chardev */
-    return chardev_unregister(&chip->dev);
+    return mk_chardev_unregister(&chip->dev);
 }
 
-void gpio_chip_put(gpio_chip_t *chip)
+void mk_gpio_chip_put(mk_gpio_chip_t *chip)
 {
     if (!chip)
     {
         return;
     }
 
-    ref_counter_dec(&chip->ref);
+    mk_ref_counter_dec(&chip->ref);
 }
 
 /* ================================================================
  * 中断通知（ISR 安全）
  * ================================================================ */
 
-bool_t gpio_chip_intr_notify(gpio_chip_t *chip, uint8_t pin)
+bool_t mk_gpio_chip_intr_notify(mk_gpio_chip_t *chip, uint8_t pin)
 {
     mword_t s;
     bool_t ret;
@@ -249,16 +249,16 @@ bool_t gpio_chip_intr_notify(gpio_chip_t *chip, uint8_t pin)
     }
 
     /* ISR 与线程并发保护 intr_pending */
-    s = spinlock_lock(&chip->lock);
+    s = mk_spinlock_lock(&chip->lock);
     chip->intr_pending |= GPIO_PIN_MASK(pin);
-    spinlock_set(&chip->lock, s);
+    mk_spinlock_set(&chip->lock, s);
 
     /*
-     * chardev_poll_notify 在锁外调用：
+     * mk_chardev_poll_notify 在锁外调用：
      * spinlock 仅保护 intr_pending 位操作，
-     * chardev_poll_notify 本身是 ISR 安全的。
+     * mk_chardev_poll_notify 本身是 ISR 安全的。
      */
-    ret = chardev_poll_notify(&chip->dev);
+    ret = mk_chardev_poll_notify(&chip->dev);
 
     return ret;
 }
@@ -274,7 +274,7 @@ bool_t gpio_chip_intr_notify(gpio_chip_t *chip, uint8_t pin)
  *  - 模拟模式下上/下拉无意义（但仍接受用户值）
  *  - AF 模式下 af 编号范围
  */
-static int gpio_validate_pin_config(const gpio_pin_config_t *cfg)
+static int gpio_validate_pin_config(const mk_gpio_pin_config_t *cfg)
 {
     if (!cfg)
     {
@@ -302,11 +302,11 @@ static int gpio_validate_pin_config(const gpio_pin_config_t *cfg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_SET_PIN_CONFIG
+ * @brief 处理 MK_GPIO_IOC_SET_PIN_CONFIG
  */
-static int gpio_ioctl_set_pin_config(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_set_pin_config(mk_gpio_chip_t *chip, void *arg)
 {
-    const gpio_pin_config_t *cfg;
+    const mk_gpio_pin_config_t *cfg;
     int ret;
 
     if (!arg)
@@ -314,7 +314,7 @@ static int gpio_ioctl_set_pin_config(gpio_chip_t *chip, void *arg)
         return -EINVAL;
     }
 
-    cfg = (const gpio_pin_config_t *)arg;
+    cfg = (const mk_gpio_pin_config_t *)arg;
 
     ret = gpio_validate_pin_config(cfg);
     if (ret < 0)
@@ -338,18 +338,18 @@ static int gpio_ioctl_set_pin_config(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_GET_PIN_CONFIG
+ * @brief 处理 MK_GPIO_IOC_GET_PIN_CONFIG
  */
-static int gpio_ioctl_get_pin_config(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_get_pin_config(mk_gpio_chip_t *chip, void *arg)
 {
-    gpio_pin_config_t *cfg;
+    mk_gpio_pin_config_t *cfg;
 
     if (!arg)
     {
         return -EINVAL;
     }
 
-    cfg = (gpio_pin_config_t *)arg;
+    cfg = (mk_gpio_pin_config_t *)arg;
 
     if (cfg->pin >= GPIO_PINS_PER_CHIP)
     {
@@ -363,18 +363,18 @@ static int gpio_ioctl_get_pin_config(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_WRITE_PIN
+ * @brief 处理 MK_GPIO_IOC_WRITE_PIN
  */
-static int gpio_ioctl_write_pin(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_write_pin(mk_gpio_chip_t *chip, void *arg)
 {
-    const gpio_pin_value_t *pv;
+    const mk_gpio_pin_value_t *pv;
 
     if (!arg)
     {
         return -EINVAL;
     }
 
-    pv = (const gpio_pin_value_t *)arg;
+    pv = (const mk_gpio_pin_value_t *)arg;
 
     if (pv->pin >= GPIO_PINS_PER_CHIP)
     {
@@ -390,11 +390,11 @@ static int gpio_ioctl_write_pin(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_READ_PIN
+ * @brief 处理 MK_GPIO_IOC_READ_PIN
  */
-static int gpio_ioctl_read_pin(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_read_pin(mk_gpio_chip_t *chip, void *arg)
 {
-    gpio_pin_value_t *pv;
+    mk_gpio_pin_value_t *pv;
     uint8_t read_val;
     int ret;
 
@@ -403,7 +403,7 @@ static int gpio_ioctl_read_pin(gpio_chip_t *chip, void *arg)
         return -EINVAL;
     }
 
-    pv = (gpio_pin_value_t *)arg;
+    pv = (mk_gpio_pin_value_t *)arg;
 
     if (pv->pin >= GPIO_PINS_PER_CHIP)
     {
@@ -426,9 +426,9 @@ static int gpio_ioctl_read_pin(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_TOGGLE_PIN
+ * @brief 处理 MK_GPIO_IOC_TOGGLE_PIN
  */
-static int gpio_ioctl_toggle_pin(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_toggle_pin(mk_gpio_chip_t *chip, void *arg)
 {
     const uint8_t *pin;
 
@@ -453,18 +453,18 @@ static int gpio_ioctl_toggle_pin(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_WRITE_PORT
+ * @brief 处理 MK_GPIO_IOC_WRITE_PORT
  */
-static int gpio_ioctl_write_port(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_write_port(mk_gpio_chip_t *chip, void *arg)
 {
-    const gpio_port_value_t *pv;
+    const mk_gpio_port_value_t *pv;
 
     if (!arg)
     {
         return -EINVAL;
     }
 
-    pv = (const gpio_port_value_t *)arg;
+    pv = (const mk_gpio_port_value_t *)arg;
 
     if (!chip->ops || !chip->ops->write_port)
     {
@@ -475,11 +475,11 @@ static int gpio_ioctl_write_port(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_READ_PORT
+ * @brief 处理 MK_GPIO_IOC_READ_PORT
  */
-static int gpio_ioctl_read_port(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_read_port(mk_gpio_chip_t *chip, void *arg)
 {
-    gpio_port_value_t *pv;
+    mk_gpio_port_value_t *pv;
     uint16_t val;
     int ret;
 
@@ -488,7 +488,7 @@ static int gpio_ioctl_read_port(gpio_chip_t *chip, void *arg)
         return -EINVAL;
     }
 
-    pv = (gpio_port_value_t *)arg;
+    pv = (mk_gpio_port_value_t *)arg;
 
     if (!chip->ops || !chip->ops->read_port)
     {
@@ -506,18 +506,18 @@ static int gpio_ioctl_read_port(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_INTR_ENABLE
+ * @brief 处理 MK_GPIO_IOC_INTR_ENABLE
  */
-static int gpio_ioctl_intr_enable(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_intr_enable(mk_gpio_chip_t *chip, void *arg)
 {
-    const gpio_intr_config_t *icfg;
+    const mk_gpio_intr_config_t *icfg;
 
     if (!arg)
     {
         return -EINVAL;
     }
 
-    icfg = (const gpio_intr_config_t *)arg;
+    icfg = (const mk_gpio_intr_config_t *)arg;
 
     if (icfg->pin >= GPIO_PINS_PER_CHIP)
     {
@@ -538,9 +538,9 @@ static int gpio_ioctl_intr_enable(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_INTR_DISABLE
+ * @brief 处理 MK_GPIO_IOC_INTR_DISABLE
  */
-static int gpio_ioctl_intr_disable(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_intr_disable(mk_gpio_chip_t *chip, void *arg)
 {
     const uint8_t *pin;
 
@@ -565,9 +565,9 @@ static int gpio_ioctl_intr_disable(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_INTR_GET_PENDING — 读取并清除
+ * @brief 处理 MK_GPIO_IOC_INTR_GET_PENDING — 读取并清除
  */
-static int gpio_ioctl_intr_get_pending(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_intr_get_pending(mk_gpio_chip_t *chip, void *arg)
 {
     uint16_t *pval;
 
@@ -584,9 +584,9 @@ static int gpio_ioctl_intr_get_pending(gpio_chip_t *chip, void *arg)
 }
 
 /**
- * @brief 处理 GPIO_IOC_SET_FAST
+ * @brief 处理 MK_GPIO_IOC_SET_FAST
  */
-static int gpio_ioctl_set_fast(gpio_chip_t *chip, void *arg)
+static int gpio_ioctl_set_fast(mk_gpio_chip_t *chip, void *arg)
 {
     int enabled;
     int ret;
@@ -632,7 +632,7 @@ static int gpio_ioctl_set_fast(gpio_chip_t *chip, void *arg)
  */
 static int gpio_chardev_open(void *priv, int flags)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
 
     if (!chip || !chip->ops || !chip->ops->init)
     {
@@ -648,7 +648,7 @@ static int gpio_chardev_open(void *priv, int flags)
  */
 static int gpio_chardev_close(void *priv)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
 
     if (!chip || !chip->ops || !chip->ops->deinit)
     {
@@ -670,7 +670,7 @@ static int gpio_chardev_close(void *priv)
 static int gpio_chardev_write(void *priv, const uint8_t *buf,
                                size_t len, int flags)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
     uint16_t port_val;
     int ret;
 
@@ -707,7 +707,7 @@ static int gpio_chardev_write(void *priv, const uint8_t *buf,
 static int gpio_chardev_read(void *priv, uint8_t *buf, size_t len,
                               int flags)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
     uint16_t val;
     int ret;
 
@@ -743,15 +743,15 @@ static int gpio_chardev_read(void *priv, uint8_t *buf, size_t len,
  * SET_FAST / INTR_* 等配置类命令始终持有锁。
  *
  * 支持的命令:
- *   GPIO_IOC_SET_PIN_CONFIG / GET_PIN_CONFIG — 引脚配置
- *   GPIO_IOC_WRITE_PIN / READ_PIN / TOGGLE_PIN — 引脚读写翻转
- *   GPIO_IOC_WRITE_PORT / READ_PORT — 端口读写
- *   GPIO_IOC_INTR_ENABLE / DISABLE / GET_PENDING — 中断控制
- *   GPIO_IOC_SET_FAST / GET_FAST — 快速模式
+ *   MK_GPIO_IOC_SET_PIN_CONFIG / GET_PIN_CONFIG — 引脚配置
+ *   MK_GPIO_IOC_WRITE_PIN / READ_PIN / TOGGLE_PIN — 引脚读写翻转
+ *   MK_GPIO_IOC_WRITE_PORT / READ_PORT — 端口读写
+ *   MK_GPIO_IOC_INTR_ENABLE / DISABLE / GET_PENDING — 中断控制
+ *   MK_GPIO_IOC_SET_FAST / GET_FAST — 快速模式
  */
 static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
     mword_t s;
     int is_fast;
     int ret;
@@ -764,65 +764,65 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
     is_fast = (chip->flags & GPIO_CHIP_FLAG_FAST_MODE) ? 1 : 0;
 
     /* 配置类命令（SET_FAST、中断*）和正常模式始终持有 spinlock */
-    if (!is_fast || cmd == GPIO_IOC_SET_FAST ||
-        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE ||
-        cmd == GPIO_IOC_INTR_GET_PENDING)
+    if (!is_fast || cmd == MK_GPIO_IOC_SET_FAST ||
+        cmd == MK_GPIO_IOC_INTR_ENABLE || cmd == MK_GPIO_IOC_INTR_DISABLE ||
+        cmd == MK_GPIO_IOC_INTR_GET_PENDING)
     {
-        s = spinlock_lock(&chip->lock);
+        s = mk_spinlock_lock(&chip->lock);
     }
 
     switch (cmd)
     {
     /* ---- 引脚配置 ---- */
-    case GPIO_IOC_SET_PIN_CONFIG:
+    case MK_GPIO_IOC_SET_PIN_CONFIG:
         ret = gpio_ioctl_set_pin_config(chip, arg);
         break;
 
-    case GPIO_IOC_GET_PIN_CONFIG:
+    case MK_GPIO_IOC_GET_PIN_CONFIG:
         ret = gpio_ioctl_get_pin_config(chip, arg);
         break;
 
     /* ---- 引脚读写翻转 ---- */
-    case GPIO_IOC_WRITE_PIN:
+    case MK_GPIO_IOC_WRITE_PIN:
         ret = gpio_ioctl_write_pin(chip, arg);
         break;
 
-    case GPIO_IOC_READ_PIN:
+    case MK_GPIO_IOC_READ_PIN:
         ret = gpio_ioctl_read_pin(chip, arg);
         break;
 
-    case GPIO_IOC_TOGGLE_PIN:
+    case MK_GPIO_IOC_TOGGLE_PIN:
         ret = gpio_ioctl_toggle_pin(chip, arg);
         break;
 
     /* ---- 端口读写 ---- */
-    case GPIO_IOC_WRITE_PORT:
+    case MK_GPIO_IOC_WRITE_PORT:
         ret = gpio_ioctl_write_port(chip, arg);
         break;
 
-    case GPIO_IOC_READ_PORT:
+    case MK_GPIO_IOC_READ_PORT:
         ret = gpio_ioctl_read_port(chip, arg);
         break;
 
     /* ---- 中断控制 ---- */
-    case GPIO_IOC_INTR_ENABLE:
+    case MK_GPIO_IOC_INTR_ENABLE:
         ret = gpio_ioctl_intr_enable(chip, arg);
         break;
 
-    case GPIO_IOC_INTR_DISABLE:
+    case MK_GPIO_IOC_INTR_DISABLE:
         ret = gpio_ioctl_intr_disable(chip, arg);
         break;
 
-    case GPIO_IOC_INTR_GET_PENDING:
+    case MK_GPIO_IOC_INTR_GET_PENDING:
         ret = gpio_ioctl_intr_get_pending(chip, arg);
         break;
 
     /* ---- 快速模式 ---- */
-    case GPIO_IOC_SET_FAST:
+    case MK_GPIO_IOC_SET_FAST:
         ret = gpio_ioctl_set_fast(chip, arg);
         break;
 
-    case GPIO_IOC_GET_FAST:
+    case MK_GPIO_IOC_GET_FAST:
         if (!arg)
         {
             ret = -EINVAL;
@@ -837,11 +837,11 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
         break;
     }
 
-    if (!is_fast || cmd == GPIO_IOC_SET_FAST ||
-        cmd == GPIO_IOC_INTR_ENABLE || cmd == GPIO_IOC_INTR_DISABLE ||
-        cmd == GPIO_IOC_INTR_GET_PENDING)
+    if (!is_fast || cmd == MK_GPIO_IOC_SET_FAST ||
+        cmd == MK_GPIO_IOC_INTR_ENABLE || cmd == MK_GPIO_IOC_INTR_DISABLE ||
+        cmd == MK_GPIO_IOC_INTR_GET_PENDING)
     {
-        spinlock_set(&chip->lock, s);
+        mk_spinlock_set(&chip->lock, s);
     }
 
     return ret;
@@ -855,7 +855,7 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
  */
 static int gpio_chardev_poll(void *priv, int events)
 {
-    gpio_chip_t *chip = (gpio_chip_t *)priv;
+    mk_gpio_chip_t *chip = (mk_gpio_chip_t *)priv;
     int revents = 0;
     mword_t s;
 
@@ -866,12 +866,12 @@ static int gpio_chardev_poll(void *priv, int events)
 
     if (events & POLLIN)
     {
-        s = spinlock_lock(&chip->lock);
+        s = mk_spinlock_lock(&chip->lock);
         if (chip->intr_pending != 0)
         {
             revents |= POLLIN;
         }
-        spinlock_set(&chip->lock, s);
+        mk_spinlock_set(&chip->lock, s);
     }
 
     if (events & POLLOUT)
@@ -890,12 +890,12 @@ static int gpio_chardev_poll(void *priv, int events)
  * @brief GPIO 核心层初始化
  *
  * 初始化 gpio_chip_list_lock mutex。
- * 使用 INIT_LOW_HARD(102) 确保在驱动 INIT_HIGH_HAD(103) 调用
- * gpio_chip_register 之前完成初始化。
+ * 使用 MK_INIT_LOW_HARD(102) 确保在驱动 MK_INIT_HIGH_HAD(103) 调用
+ * mk_gpio_chip_register 之前完成初始化。
  */
 static void gpio_core_init(void)
 {
-    mutex_init(&gpio_chip_list_lock);
+    mk_mutex_init(&gpio_chip_list_lock);
 }
 
-INIT_LOW_HARD(gpio_core_init);
+MK_INIT_LOW_HARD(gpio_core_init);

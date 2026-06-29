@@ -25,7 +25,7 @@
  * 使用方式：
  *   1. 使能 Kconfig: CONFIG_DRV_W25QXX=y, CONFIG_DRV_SPI_STM32_SPI2=y
  *   2. 设备自动注册为 /dev/flash-spi1
- *   3. 挂载: vfs_mount_ext("/data", "littlefs", "flash-spi1", 0);
+ *   3. 挂载: mk_vfs_mount_ext("/data", "littlefs", "flash-spi1", 0);
  */
 
 #include <util.h>
@@ -143,10 +143,10 @@ static int w25qxx_lookup_capacity(uint16_t device_id, uint32_t *capacity,
  * ================================================================ */
 
 typedef struct w25qxx_dev_priv {
-    spi_bus_t   *spi;           /* SPI 总线指针 */
+    mk_spi_bus_t   *spi;           /* SPI 总线指针 */
     uint32_t     capacity;      /* 检测到的容量（字节） */
 #if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
-    gpio_chip_t *cs_gpio;       /* CS GPIO 芯片 */
+    mk_gpio_chip_t *cs_gpio;       /* CS GPIO 芯片 */
     uint8_t      cs_pin;        /* CS GPIO 引脚号 */
 #endif
 } w25qxx_dev_priv_t;
@@ -221,7 +221,7 @@ static inline int w25qxx_cs_deassert(void)
 /**
  * @brief 执行 SPI 写入（命令 + 可选地址 + 可选数据）
  *
- * 在单次 spi_transfer 中发送命令、3 字节地址（大端）和数据。
+ * 在单次 mk_spi_transfer 中发送命令、3 字节地址（大端）和数据。
  * 全程保持 CS 有效。
  *
  * @param cmd      命令字节
@@ -255,7 +255,7 @@ static int w25qxx_spi_write(uint8_t cmd, int32_t addr,
     ret = w25qxx_cs_assert();
     if (ret < 0) return ret;
 
-    ret = spi_transfer(w25qxx_priv.spi, buf, NULL, total, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, buf, NULL, total, 0);
 
     w25qxx_cs_deassert();
     return (ret > 0) ? 0 : ret;
@@ -290,11 +290,11 @@ static int w25qxx_spi_read(uint8_t cmd, uint32_t addr,
     if (ret < 0) return ret;
 
     /* 阶段1：发送命令 + 3 字节地址 */
-    ret = spi_transfer(w25qxx_priv.spi, cmd_buf, NULL, 4, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, cmd_buf, NULL, 4, 0);
     if (ret < 0) goto out;
 
     /* 阶段2：发送 dummy 字节，读取数据 */
-    ret = spi_transfer(w25qxx_priv.spi, NULL, rx, rx_len, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, NULL, rx, rx_len, 0);
 
 out:
     w25qxx_cs_deassert();
@@ -316,11 +316,11 @@ static int w25qxx_read_status(uint8_t cmd, uint8_t *val)
     if (ret < 0) return ret;
 
     /* 发送命令字节 */
-    ret = spi_transfer(w25qxx_priv.spi, &cmd, NULL, 1, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, &cmd, NULL, 1, 0);
     if (ret < 0) goto out;
 
     /* 读取状态字节 */
-    ret = spi_transfer(w25qxx_priv.spi, NULL, val, 1, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, NULL, val, 1, 0);
 
 out:
     w25qxx_cs_deassert();
@@ -367,14 +367,14 @@ static void w25qxx_diagnose_write_protect(void)
     ret = w25qxx_read_status(W25Q_CMD_READ_STATUS1, &sr1);
     if (ret < 0)
     {
-        printk("w25qxx: failed to read SR1: %d\n", ret);
+        mk_printk("w25qxx: failed to read SR1: %d\n", ret);
         return;
     }
 
     ret = w25qxx_read_status(W25Q_CMD_READ_STATUS2, &sr2);
     if (ret < 0)
     {
-        printk("w25qxx: failed to read SR2: %d\n", ret);
+        mk_printk("w25qxx: failed to read SR2: %d\n", ret);
         return;
     }
 
@@ -383,7 +383,7 @@ static void w25qxx_diagnose_write_protect(void)
 
     if (bp == 0 && cmp == 0)
     {
-        printk("w25qxx: no block protection active\n");
+        mk_printk("w25qxx: no block protection active\n");
         return;
     }
 
@@ -399,12 +399,12 @@ static void w25qxx_diagnose_write_protect(void)
         1,   /* 111: all */
     };
 
-    printk("w25qxx: BLOCK PROTECT ACTIVE! SR1=0x%02X SR2=0x%02X "
+    mk_printk("w25qxx: BLOCK PROTECT ACTIVE! SR1=0x%02X SR2=0x%02X "
            "(BP=%u CMP=%u, protected=~%u/%u of flash)\n",
            sr1, sr2, bp, cmp,
            (unsigned int)(cmp ? bp_fraction[bp] - 1 : 1),
            (unsigned int)bp_fraction[bp]);
-    printk("w25qxx: use 'write SR1=0x00' to clear protection bits\n");
+    mk_printk("w25qxx: use 'write SR1=0x00' to clear protection bits\n");
 }
 
 /**
@@ -430,7 +430,7 @@ static int w25qxx_write_enable(void)
 
     if (!(sr1 & W25Q_SR1_WEL))
     {
-        printk("w25qxx: write enable failed (WEL not set, SR1=0x%02X)\n", sr1);
+        mk_printk("w25qxx: write enable failed (WEL not set, SR1=0x%02X)\n", sr1);
         /* 未设置 WEL 通常意味着块保护生效 → 诊断 */
         w25qxx_diagnose_write_protect();
         return -EROFS;
@@ -653,11 +653,11 @@ static int w25qxx_ioctl(void *priv, int cmd, void *arg)
 
     switch (cmd)
     {
-    case BLKDEV_IOC_GET_GEOM:
+    case MK_BLKDEV_IOC_GET_GEOM:
         if (!arg)
             return -EINVAL;
         {
-            blkdev_geom_t *geom = (blkdev_geom_t *)arg;
+            mk_blkdev_geom_t *geom = (mk_blkdev_geom_t *)arg;
             geom->block_size  = W25Q_BLOCK_SIZE;
             geom->block_count = wp->capacity / W25Q_BLOCK_SIZE;
             geom->read_size   = 1;
@@ -687,7 +687,7 @@ static int w25qxx_ioctl(void *priv, int cmd, void *arg)
  * blkdev_ops 实例
  * ================================================================ */
 
-static const blkdev_ops_t w25qxx_ops = {
+static const mk_blkdev_ops_t w25qxx_ops = {
     .read  = w25qxx_read,
     .write = w25qxx_write,
     .erase = w25qxx_erase,
@@ -696,10 +696,10 @@ static const blkdev_ops_t w25qxx_ops = {
 };
 
 /* ================================================================
- * blkdev_t 设备实例
+ * mk_blkdev_t 设备实例
  * ================================================================ */
 
-static blkdev_t w25qxx_dev = {
+static mk_blkdev_t w25qxx_dev = {
     .name        = "flash-spi1",
     .priv        = &w25qxx_priv,
     .ops         = &w25qxx_ops,
@@ -726,17 +726,17 @@ static int w25qxx_detect_capacity(uint32_t *capacity, const char **model)
     if (ret < 0) return ret;
 
     /* 发送 JEDEC ID 命令 */
-    ret = spi_transfer(w25qxx_priv.spi, &cmd, NULL, 1, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, &cmd, NULL, 1, 0);
     if (ret < 0) goto out;
 
     /* 读取 3 字节 ID */
-    ret = spi_transfer(w25qxx_priv.spi, NULL, jedec_id, 3, 0);
+    ret = mk_spi_transfer(w25qxx_priv.spi, NULL, jedec_id, 3, 0);
     if (ret < 0) goto out;
 
     /* 验证 Manufacturer ID */
     if (jedec_id[0] != 0xEF)
     {
-        printk("w25qxx: unknown manufacturer 0x%02X (expected 0xEF)\n",
+        mk_printk("w25qxx: unknown manufacturer 0x%02X (expected 0xEF)\n",
                jedec_id[0]);
         ret = -ENODEV;
         goto out;
@@ -748,7 +748,7 @@ static int w25qxx_detect_capacity(uint32_t *capacity, const char **model)
     ret = w25qxx_lookup_capacity(device_id, capacity, model);
     if (ret < 0)
     {
-        printk("w25qxx: unknown device ID 0x%04X\n", device_id);
+        mk_printk("w25qxx: unknown device ID 0x%04X\n", device_id);
     }
 
 out:
@@ -767,10 +767,10 @@ static void w25qxx_init(void)
     const char       *model    = NULL;
 
     /* 1. 查找 SPI1 总线 */
-    w25qxx_priv.spi = spi_bus_find_by_name(W25Q_SPI_BUS_NAME);
+    w25qxx_priv.spi = mk_spi_bus_find_by_name(W25Q_SPI_BUS_NAME);
     if (!w25qxx_priv.spi)
     {
-        printk("w25qxx: SPI bus \"%s\" not found\n", W25Q_SPI_BUS_NAME);
+        mk_printk("w25qxx: SPI bus \"%s\" not found\n", W25Q_SPI_BUS_NAME);
         return;
     }
 
@@ -778,12 +778,12 @@ static void w25qxx_init(void)
     ret = w25qxx_priv.spi->ops->init(w25qxx_priv.spi);
     if (ret < 0)
     {
-        printk("w25qxx: SPI init failed: %d\n", ret);
+        mk_printk("w25qxx: SPI init failed: %d\n", ret);
         return;
     }
 
     /* 3. 配置 SPI 参数（Mode 0, MSB, 高速） */
-    spi_config_t spi_cfg = {
+    mk_spi_config_t spi_cfg = {
         .mode      = SPI_Mode_Master,
         .direction = SPI_Direction_2Lines_FullDuplex,
         .data_size = SPI_DataSize_8b,
@@ -797,7 +797,7 @@ static void w25qxx_init(void)
     ret = w25qxx_priv.spi->ops->configure(w25qxx_priv.spi, &spi_cfg);
     if (ret < 0)
     {
-        printk("w25qxx: SPI configure failed: %d\n", ret);
+        mk_printk("w25qxx: SPI configure failed: %d\n", ret);
         goto err_deinit;
     }
 
@@ -820,11 +820,11 @@ static void w25qxx_init(void)
         w25qxx_priv.cs_gpio = gpio_chip_find_by_name(cs_port);
         if (!w25qxx_priv.cs_gpio)
         {
-            printk("w25qxx: CS GPIO port \"%s\" not found\n", cs_port);
+            mk_printk("w25qxx: CS GPIO port \"%s\" not found\n", cs_port);
             goto err_deinit;
         }
 
-        gpio_pin_config_t pin_cfg = {
+        mk_gpio_pin_config_t pin_cfg = {
             .pin   = cs_pin,
             .mode  = GPIO_Mode_OUT,
             .otype = GPIO_OType_PP,
@@ -836,7 +836,7 @@ static void w25qxx_init(void)
             w25qxx_priv.cs_gpio, &pin_cfg);
         if (ret < 0)
         {
-            printk("w25qxx: CS GPIO pin %u config failed: %d\n",
+            mk_printk("w25qxx: CS GPIO pin %u config failed: %d\n",
                    cs_pin, ret);
             goto err_deinit;
         }
@@ -846,7 +846,7 @@ static void w25qxx_init(void)
         /* CS 初始高电平（不选中） */
         w25qxx_cs_deassert();
 
-        printk("w25qxx: GPIO CS control enabled (%s pin %u)\n",
+        mk_printk("w25qxx: GPIO CS control enabled (%s pin %u)\n",
                cs_port, cs_pin);
     }
 #endif
@@ -856,12 +856,12 @@ static void w25qxx_init(void)
     if (ret < 0)
     {
         capacity = (uint32_t)CONFIG_W25QXX_FLASH_SIZE_MB * 1024 * 1024;
-        printk("w25qxx: using fallback capacity %u MB\n",
+        mk_printk("w25qxx: using fallback capacity %u MB\n",
                (unsigned int)CONFIG_W25QXX_FLASH_SIZE_MB);
     }
     else
     {
-        printk("w25qxx: detected %s, capacity %u MB\n",
+        mk_printk("w25qxx: detected %s, capacity %u MB\n",
                model, (unsigned int)(capacity / (1024 * 1024)));
     }
 
@@ -869,10 +869,10 @@ static void w25qxx_init(void)
     w25qxx_priv.capacity   = capacity;
     w25qxx_dev.block_count = capacity / W25Q_BLOCK_SIZE;
 
-    ret = blkdev_register(&w25qxx_dev);
+    ret = mk_blkdev_register(&w25qxx_dev);
     if (ret < 0)
     {
-        printk("w25qxx: blkdev_register failed: %d\n", ret);
+        mk_printk("w25qxx: mk_blkdev_register failed: %d\n", ret);
         goto err_deinit;
     }
 
@@ -882,13 +882,13 @@ static void w25qxx_init(void)
         ret = w25qxx_read_status(W25Q_CMD_READ_STATUS1, &sr1);
         if (ret == 0 && (sr1 & W25Q_SR1_BP_MASK))
         {
-            printk("w25qxx: WARNING - block protection bits set "
+            mk_printk("w25qxx: WARNING - block protection bits set "
                    "(SR1=0x%02X)\n", sr1);
             w25qxx_diagnose_write_protect();
         }
     }
 
-    printk("w25qxx: /dev/%s registered, %u blocks (%u KB each)\n",
+    mk_printk("w25qxx: /dev/%s registered, %u blocks (%u KB each)\n",
            w25qxx_dev.name,
            (unsigned int)w25qxx_dev.block_count,
            (unsigned int)W25Q_BLOCK_SIZE / 1024);
@@ -909,10 +909,10 @@ static void w25qxx_deinit(void)
     if (!w25qxx_priv.spi)
         return;
 
-    printk("w25qxx: deinit\n");
+    mk_printk("w25qxx: deinit\n");
 
     /* 反注册块设备 */
-    blkdev_unregister(&w25qxx_dev);
+    mk_blkdev_unregister(&w25qxx_dev);
 
     /* 去初始化 SPI 总线 */
     w25qxx_priv.spi->ops->deinit(w25qxx_priv.spi);
@@ -926,6 +926,6 @@ static void w25qxx_deinit(void)
     w25qxx_priv.capacity = 0;
 }
 
-INIT_ONBOOT(w25qxx_init);
+MK_INIT_ONBOOT(w25qxx_init);
 
 #endif /* CONFIG_DRV_W25QXX */

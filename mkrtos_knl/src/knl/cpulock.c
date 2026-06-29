@@ -15,7 +15,7 @@
  * 
  * @return umword_t 
  */
-umword_t cpulock_lock(void)
+umword_t mk_cpulock_lock(void)
 {
     umword_t res;
 
@@ -28,7 +28,7 @@ umword_t cpulock_lock(void)
  * 
  * @return umword_t 
  */
-umword_t cpulock_get_status(void)
+umword_t mk_cpulock_get_status(void)
 {
     umword_t res;
 
@@ -40,7 +40,7 @@ umword_t cpulock_get_status(void)
  * 
  * @param s 
  */
-void cpulock_set(umword_t s)
+void mk_cpulock_set(umword_t s)
 {
     if (s)
     {

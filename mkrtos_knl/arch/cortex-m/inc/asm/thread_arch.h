@@ -62,14 +62,14 @@ typedef struct entry_frame
     entry_frame_hard_t ef_hard;
 } entry_frame_t;
 
-struct thread;
-typedef struct thread thread_t;
+struct mk_thread;
+typedef struct mk_thread mk_thread_t;
 
 void thread_sche_arch(void);
 void thread_sche_arch_direct(void);
-void thread_knl_ef_set(thread_t *cur_th, void *pc, umword_t rg0);
+void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0);
 void thread_exit_arch(void);
-void sched_defer_cleanup(thread_t *dying);
+void sched_defer_cleanup(mk_thread_t *dying);
 
 /**
  * @brief 设置用户态线程的初始上下文
@@ -93,5 +93,5 @@ void sched_defer_cleanup(thread_t *dying);
  * @param argc         参数个数
  * @param argv         参数向量（必须指向用户可访问的 RAM 区域）
  */
-void thread_user_ef_set(thread_t *th, void *entry_pc, umword_t ram_base,
+void thread_user_ef_set(mk_thread_t *th, void *entry_pc, umword_t ram_base,
                         void *user_sp_top, int argc, char **argv);

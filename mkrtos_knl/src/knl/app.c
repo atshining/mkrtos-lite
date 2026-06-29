@@ -37,11 +37,11 @@
  * @brief 通过地址获得app的信息
  *
  * @param addr 内存地址
- * @return app_info_t* app的信息
+ * @return mk_app_info_t* app的信息
  */
-app_info_t *app_info_get(void *addr)
+mk_app_info_t *app_info_get(void *addr)
 {
-    app_info_t *app = (app_info_t *)((umword_t)addr & (~0x3UL));
+    mk_app_info_t *app = (mk_app_info_t *)((umword_t)addr & (~0x3UL));
     const char *magic = APP_MAGIC;
 
     for (int i = 0; i < sizeof(app->magic) - 1; i++)
@@ -59,9 +59,9 @@ app_info_t *app_info_get(void *addr)
  *
  * 流程:
  *   1. 通过 VFS open/ioctl 获取 app 在 flash 中的地址和大小
- *   2. 解析 app_info_t 头部
- *   3. 用 mpu_mem_alloc 分配 RAM 并设 MPU 保护 (REGION_RWX)
- *   4. 用 mpu_region_protect 保护 text (REGION_RO, 最佳努力, 允许超范围)
+ *   2. 解析 mk_app_info_t 头部
+ *   3. 用 mk_mpu_mem_alloc 分配 RAM 并设 MPU 保护 (REGION_RWX)
+ *   4. 用 mk_mpu_region_protect 保护 text (REGION_RO, 最佳努力, 允许超范围)
  *   5. 将 argc/argv 拷贝到用户栈
  *   6. 创建 task、主线程, 设置用户态初始上下文
  *   7. 启动线程执行
@@ -71,17 +71,17 @@ app_info_t *app_info_get(void *addr)
  * @param argv  参数向量 (内核空间, 会被拷贝到用户栈)
  * @return 0 成功, 负值错误码
  */
-int app_lunch(const char *name, int argc, char *argv[])
+int mk_app_lunch(const char *name, int argc, char *argv[])
 {
-    app_info_t *app;
-    task_t *tk = NULL;
-    thread_t *th = NULL;
+    mk_app_info_t *app;
+    mk_task_t *tk = NULL;
+    mk_thread_t *th = NULL;
     void *ram = NULL;
-    region_info_t ram_regions[MPU_COVER_MAX_REGIONS];
+    mk_region_info_t ram_regions[MK_MPU_COVER_MAX_REGIONS];
     uint8_t ram_count = 0;
-    region_info_t text_regions[APP_TEXT_MAX_REGIONS];
+    mk_region_info_t text_regions[APP_TEXT_MAX_REGIONS];
     uint8_t text_count = 0;
-    appfs_file_addr_t file_addr;
+    mk_appfs_file_addr_t file_addr;
     char path[64];
     umword_t text_addr, ram_base;
     size_t text_size;
@@ -106,43 +106,43 @@ int app_lunch(const char *name, int argc, char *argv[])
      * Step 1 -- 通过 VFS ioctl 获取 app 在 flash 中的地址
      * ================================================================ */
     xsnprintf(path, sizeof(path), "/app/%s", name);
-    fd = vfs_open(path, O_RDONLY);
+    fd = mk_vfs_open(path, O_RDONLY);
     if (fd < 0)
     {
-        printk("app %s: open failed %d\n", name, fd);
+        mk_printk("app %s: open failed %d\n", name, fd);
         return fd;
     }
-    ret = vfs_ioctl(fd, APPFS_IOC_GET_FILE_ADDR, &file_addr);
-    vfs_close(fd);
+    ret = mk_vfs_ioctl(fd, MK_APPFS_IOC_GET_FILE_ADDR, &file_addr);
+    mk_vfs_close(fd);
     if (ret < 0)
     {
-        printk("app %s: ioctl failed %d\n", name, ret);
+        mk_printk("app %s: ioctl failed %d\n", name, ret);
         return ret;
     }
     text_addr = file_addr.addr;
     text_size = file_addr.size;
 
     /* ================================================================
-     * Step 2 -- 解析 app_info_t 头部
+     * Step 2 -- 解析 mk_app_info_t 头部
      * ================================================================ */
     app = app_info_get((void *)text_addr);
     if (!app)
     {
-        printk("app %s: invalid magic\n", name);
+        mk_printk("app %s: invalid magic\n", name);
         return -EINVAL;
     }
 
-    printk("Launching app: %s, text=0x%lx size=%lu ram=%lu\n",
+    mk_printk("Launching app: %s, text=0x%lx size=%lu ram=%lu\n",
            name, (void *)text_addr, (unsigned long)text_size,
            (unsigned long)app->i.ram_size);
 
     /* ================================================================
      * Step 3 -- 创建任务
      * ================================================================ */
-    tk = task_create();
+    tk = mk_task_create();
     if (!tk)
     {
-        printk("app %s: task_create failed\n", name);
+        mk_printk("app %s: mk_task_create failed\n", name);
         return -ENOMEM;
     }
 
@@ -152,11 +152,11 @@ int app_lunch(const char *name, int argc, char *argv[])
      * 分配连续的 RAM 区域 (data + bss + heap + stack),
      * 设置 REGION_RWX 供用户态读写执行。
      * ================================================================ */
-    ram = mpu_mem_alloc(tk, app->i.ram_size, REGION_RWX,
+    ram = mk_mpu_mem_alloc(tk, app->i.ram_size, REGION_RWX,
                         ram_regions, &ram_count, APP_RAM_MAX_REGIONS);
     if (!ram)
     {
-        printk("app %s: RAM alloc failed (size=%lu)\n",
+        mk_printk("app %s: RAM alloc failed (size=%lu)\n",
                name, (unsigned long)app->i.ram_size);
         ret = -ENOMEM;
         goto fail_task;
@@ -185,12 +185,12 @@ int app_lunch(const char *name, int argc, char *argv[])
             protect_size = p;
         }
 
-        ret = mpu_region_protect(tk, protect_addr, protect_size,
+        ret = mk_mpu_region_protect(tk, protect_addr, protect_size,
                                  REGION_RO, text_regions, &text_count,
                                  APP_TEXT_MAX_REGIONS);
         if (ret < 0)
         {
-            printk("app %s: text MPU protect warning (continuing)\n", name);
+            mk_printk("app %s: text MPU protect warning (continuing)\n", name);
             text_count = 0;
         }
     }
@@ -200,16 +200,16 @@ int app_lunch(const char *name, int argc, char *argv[])
      * Step 5.5 -- MPU 保护共享内存池（最佳努力，非致命）
      * ================================================================ */
     {
-        void  *pool_addr = shm_pool_get_addr();
-        size_t pool_size = shm_pool_get_size();
+        void  *pool_addr = mk_shm_pool_get_addr();
+        size_t pool_size = mk_shm_pool_get_size();
 
         if (pool_addr && pool_size > 0)
         {
-            region_info_t shm_regions[MPU_COVER_MAX_REGIONS];
+            mk_region_info_t shm_regions[MK_MPU_COVER_MAX_REGIONS];
             uint8_t shm_region_count = 0;
-            int free_slots = mpu_count_free_slots(&tk->mem);
+            int free_slots = mk_mpu_count_free_slots(&tk->mem);
 
-            ret = mpu_region_protect(tk,
+            ret = mk_mpu_region_protect(tk,
                                      (umword_t)pool_addr,
                                      pool_size,
                                      REGION_RWX,
@@ -218,7 +218,7 @@ int app_lunch(const char *name, int argc, char *argv[])
                                      (uint8_t)free_slots);
             if (ret < 0)
             {
-                printk("app %s: shm pool MPU protect failed (%d), "
+                mk_printk("app %s: shm pool MPU protect failed (%d), "
                        "shm disabled for this task\n", name, ret);
                 tk->mem.shm_pool_mapped = FALSE;
                 tk->mem.shm_pool_region_count = 0;
@@ -227,7 +227,7 @@ int app_lunch(const char *name, int argc, char *argv[])
             {
                 tk->mem.shm_pool_mapped = TRUE;
                 memcpy(tk->mem.shm_pool_regions, shm_regions,
-                       (size_t)shm_region_count * sizeof(region_info_t));
+                       (size_t)shm_region_count * sizeof(mk_region_info_t));
                 tk->mem.shm_pool_region_count = shm_region_count;
             }
         }
@@ -271,7 +271,7 @@ int app_lunch(const char *name, int argc, char *argv[])
         /* 校验栈空间 */
         if (args_total + frame_total > app->i.stack_size)
         {
-            printk("app %s: args too large for stack\n", name);
+            mk_printk("app %s: args too large for stack\n", name);
             ret = -E2BIG;
             goto fail_ram;
         }
@@ -310,29 +310,29 @@ int app_lunch(const char *name, int argc, char *argv[])
     /* ================================================================
 	     * Step 7 -- 创建主线程并设置用户态初始上下文
      * ================================================================ */
-    th = thread_create(THREAD_KNL_STACK_SIZE, APP_DEFAULT_PRIO);
+    th = mk_thread_create(THREAD_KNL_STACK_SIZE, APP_DEFAULT_PRIO);
     if (!th)
     {
-        printk("app %s: thread_create failed\n", name);
+        mk_printk("app %s: mk_thread_create failed\n", name);
         ret = -ENOMEM;
         goto fail_ram;
     }
 
-    task_attach_thread(tk, th);
+    mk_task_attach_thread(tk, th);
 
     /* 为用户任务预打开标准输入/输出/错误 */
     {
-        int fd0 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 0 = stdin  */
-        int fd1 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 1 = stdout */
-        int fd2 = vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 2 = stderr */
+        int fd0 = mk_vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 0 = stdin  */
+        int fd1 = mk_vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 1 = stdout */
+        int fd2 = mk_vfs_open_for_task(tk, "/dev/uart0", O_RDWR); /* fd 2 = stderr */
 
         if (fd0 < 0 || fd1 < 0 || fd2 < 0)
         {
-            printk("app %s: stdio open failed (stdin=%d stdout=%d stderr=%d)\n",
+            mk_printk("app %s: stdio open failed (stdin=%d stdout=%d stderr=%d)\n",
                    name, fd0, fd1, fd2);
             /*
              * 已成功打开的 fd 无需手动关闭 — task_release 中的
-             * vfs_fdtable_destroy 会统一释放所有 fd 及其关联资源。
+             * mk_vfs_fdtable_destroy 会统一释放所有 fd 及其关联资源。
              */
             ret = -ENODEV;
             goto fail_thread;
@@ -349,15 +349,15 @@ int app_lunch(const char *name, int argc, char *argv[])
     tk->text_addr = text_addr;
     tk->text_size = text_size;
     memcpy(tk->mem.usp_ram_regions, ram_regions,
-           (size_t)ram_count * sizeof(region_info_t));
+           (size_t)ram_count * sizeof(mk_region_info_t));
     tk->mem.usp_ram_region_count = ram_count;
 
-    printk("Launched app: %s text=0x%lx ram=0x%lx\n",
+    mk_printk("Launched app: %s text=0x%lx ram=0x%lx\n",
            name, (void *)text_addr, ram);
     /* ================================================================
      * Step 8 -- 启动线程
      * ================================================================ */
-    thread_run(th);
+    mk_thread_run(th);
 
     return 0;
 
@@ -366,45 +366,45 @@ int app_lunch(const char *name, int argc, char *argv[])
      * ================================================================ */
 fail_thread:
     /*
-     * 线程已创建并 attach 到 task，但尚未 thread_run。
-     * 回退 task_attach_thread + 释放线程资源，随后走 fail_ram。
+     * 线程已创建并 attach 到 task，但尚未 mk_thread_run。
+     * 回退 mk_task_attach_thread + 释放线程资源，随后走 fail_ram。
      */
     if (th)
     {
-        /* 回退 task_attach_thread: 摘除 task_node，递减 task 引用 */
+        /* 回退 mk_task_attach_thread: 摘除 task_node，递减 task 引用 */
         {
-            mword_t status = cpulock_lock();
-            slist_del(&th->kobj.task_node);
-            slist_init(&th->kobj.task_node);
-            cpulock_set(status);
+            mword_t status = mk_cpulock_lock();
+            mk_slist_del(&th->kobj.task_node);
+            mk_slist_init(&th->kobj.task_node);
+            mk_cpulock_set(status);
         }
         th->tk = NULL;
-        kobject_release_dec_and_check(&tk->kobj);
+        mk_kobject_release_dec_and_check(&tk->kobj);
 
         /* 释放内核栈和线程对象（尚未运行，无僵尸队列） */
         if (th->k_stack)
-            kmem_free_align(th->k_stack);
-        kmem_free_align(th);
+            mk_kmem_free_align(th->k_stack);
+        mk_kmem_free_align(th);
         th = NULL;
     }
 
 fail_ram:
     /* 释放 text MPU region slots */
     for (i = 0; i < text_count; i++)
-        mpu_free_region_slot(&tk->mem, (int)text_regions[i].slot);
+        mk_mpu_free_region_slot(&tk->mem, (int)text_regions[i].slot);
 
     /* 释放 shm 池 MPU region slots */
 #if CONFIG_SHM_POOL_SIZE > 0
     for (i = 0; i < tk->mem.shm_pool_region_count; i++)
-        mpu_free_region_slot(&tk->mem, (int)tk->mem.shm_pool_regions[i].slot);
+        mk_mpu_free_region_slot(&tk->mem, (int)tk->mem.shm_pool_regions[i].slot);
     tk->mem.shm_pool_region_count = 0;
 #endif
 
     /* 释放 RAM (含 MPU region) */
-    mpu_mem_free(tk, ram, ram_regions, ram_count);
+    mk_mpu_mem_free(tk, ram, ram_regions, ram_count);
 
 fail_task:
     /* 释放 task */
-    kobject_release_dec_and_check(&tk->kobj);
+    mk_kobject_release_dec_and_check(&tk->kobj);
     return ret;
 }

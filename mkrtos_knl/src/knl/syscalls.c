@@ -46,13 +46,13 @@ static long sys_open(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     int flags = (int)SYSCALL_ARG1(entry);
-    return vfs_open(path, flags);
+    return mk_vfs_open(path, flags);
 }
 
 static long sys_close(entry_frame_t *entry)
 {
     int fd = (int)SYSCALL_ARG0(entry);
-    return vfs_close(fd);
+    return mk_vfs_close(fd);
 }
 
 static long sys_read(entry_frame_t *entry)
@@ -60,7 +60,7 @@ static long sys_read(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     uint8_t *buf = (uint8_t *)(umword_t)SYSCALL_ARG1(entry);
     size_t len = (size_t)SYSCALL_ARG2(entry);
-    return vfs_read(fd, buf, len);
+    return mk_vfs_read(fd, buf, len);
 }
 
 static long sys_write(entry_frame_t *entry)
@@ -68,7 +68,7 @@ static long sys_write(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     const uint8_t *buf = (const uint8_t *)(umword_t)SYSCALL_ARG1(entry);
     size_t len = (size_t)SYSCALL_ARG2(entry);
-    return vfs_write(fd, buf, len);
+    return mk_vfs_write(fd, buf, len);
 }
 
 static long sys_lseek(entry_frame_t *entry)
@@ -76,7 +76,7 @@ static long sys_lseek(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     off_t offset = (off_t)SYSCALL_ARG1(entry);
     int whence = (int)SYSCALL_ARG2(entry);
-    return vfs_lseek(fd, offset, whence);
+    return mk_vfs_lseek(fd, offset, whence);
 }
 
 static long sys_ioctl(entry_frame_t *entry)
@@ -84,53 +84,53 @@ static long sys_ioctl(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     int cmd = (int)SYSCALL_ARG1(entry);
     void *arg = (void *)(umword_t)SYSCALL_ARG2(entry);
-    return vfs_ioctl(fd, cmd, arg);
+    return mk_vfs_ioctl(fd, cmd, arg);
 }
 
 static long sys_stat(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
-    return vfs_stat(path, buf);
+    return mk_vfs_stat(path, buf);
 }
 
 static long sys_fstat(entry_frame_t *entry)
 {
     int fd = (int)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
-    return vfs_fstat(fd, buf);
+    return mk_vfs_fstat(fd, buf);
 }
 
 static long sys_lstat(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
-    return vfs_stat(path, buf);
+    return mk_vfs_stat(path, buf);
 }
 
 static long sys_mkdir(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
-    return vfs_mkdir(path);
+    return mk_vfs_mkdir(path);
 }
 
 static long sys_rmdir(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
-    return vfs_rmdir(path);
+    return mk_vfs_rmdir(path);
 }
 
 static long sys_unlink(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
-    return vfs_unlink(path);
+    return mk_vfs_unlink(path);
 }
 
 static long sys_rename(entry_frame_t *entry)
 {
     const char *oldpath = (const char *)(umword_t)SYSCALL_ARG0(entry);
     const char *newpath = (const char *)(umword_t)SYSCALL_ARG1(entry);
-    return vfs_rename(oldpath, newpath);
+    return mk_vfs_rename(oldpath, newpath);
 }
 
 static long sys_poll(entry_frame_t *entry)
@@ -138,7 +138,7 @@ static long sys_poll(entry_frame_t *entry)
     struct pollfd *fds = (struct pollfd *)(umword_t)SYSCALL_ARG0(entry);
     nfds_t nfds = (nfds_t)SYSCALL_ARG1(entry);
     int timeout_ms = (int)SYSCALL_ARG2(entry);
-    return vfs_poll(fds, nfds, timeout_ms);
+    return mk_vfs_poll(fds, nfds, timeout_ms);
 }
 #else
 #define sys_open   NULL
@@ -163,27 +163,27 @@ static long sys_poll(entry_frame_t *entry)
  *
  * 注意：sys_mutex_lock (21) 和 sys_sem_wait (26) 仍保留在 syscall
  * table 中以保持 ABI 兼容，但用户态已不再调用它们 —— 用户态
- * mutex_lock()/sem_wait() 现在将 ms 转为 ns 后直接调用对应的
+ * mk_mutex_lock()/mk_sem_wait() 现在将 ms 转为 ns 后直接调用对应的
  * _ns 变体 (31/32)，消除不必要的 ms→ns→ms→ns 双重转换。
  * ================================================================ */
 
 static long sys_mutex_create(entry_frame_t *entry)
 {
     int type = (int)SYSCALL_ARG0(entry);  // 0=NORMAL, 1=RECURSIVE, 2=ERRORCHECK
-    task_t *task = task_get_current();
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_mutex_t *mutex;
     int handle;
 
-    mutex = mutex_create_typed(type);
+    mutex = mk_mutex_create_typed(type);
     if (!mutex)
         return -ENOMEM;
 
-    handle = task_sync_alloc(task, &mutex->kobj);
+    handle = mk_task_sync_alloc(task, &mutex->kobj);
     if (handle < 0)
     {
-        /* 仅从全局列表移除即释放内存，无需 mutex_destroy：
-         * 对象刚创建，无等待者，无需 wakeup + thread_schedule */
-        kobject_list_remove(&mutex->kobj);
+        /* 仅从全局列表移除即释放内存，无需 mk_mutex_destroy：
+         * 对象刚创建，无等待者，无需 wakeup + mk_thread_schedule */
+        mk_kobject_list_remove(&mutex->kobj);
         return handle;
     }
 
@@ -193,78 +193,78 @@ static long sys_mutex_create(entry_frame_t *entry)
 /**
  * @brief [保留] 毫秒超时互斥锁 — 用户态已不再调用，保留仅用于 ABI 兼容
  *
- * 用户态 mutex_lock() 现在将 ms 转换为 ns 后调用 sys_mutex_lock_ns (31)，
+ * 用户态 mk_mutex_lock() 现在将 ms 转换为 ns 后调用 sys_mutex_lock_ns (31)，
  * 消除了用户态 ms → 内核 ms → 内核 ns 的双重转换。
  */
 static long sys_mutex_lock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
     umword_t timeout_ms = SYSCALL_ARG1(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_mutex_t *mutex;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    mutex = container_of(kobj, mutex_t, kobj);
+    mutex = container_of(kobj, mk_mutex_t, kobj);
 
-    if (timeout_ms == WAIT_FOREVER)
-        return mutex_lock(mutex);
+    if (timeout_ms == MK_WAIT_FOREVER)
+        return mk_mutex_lock(mutex);
     else
-        return mutex_lock_timeout(mutex, timeout_ms);
+        return mk_mutex_lock_timeout(mutex, timeout_ms);
 }
 
 static long sys_mutex_trylock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_mutex_t *mutex;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    mutex = container_of(kobj, mutex_t, kobj);
-    return mutex_trylock(mutex);
+    mutex = container_of(kobj, mk_mutex_t, kobj);
+    return mk_mutex_trylock(mutex);
 }
 
 static long sys_mutex_unlock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_mutex_t *mutex;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    mutex = container_of(kobj, mutex_t, kobj);
-    return mutex_unlock(mutex);
+    mutex = container_of(kobj, mk_mutex_t, kobj);
+    return mk_mutex_unlock(mutex);
 }
 
 static long sys_mutex_destroy(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_mutex_t *mutex;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    mutex = container_of(kobj, mutex_t, kobj);
+    mutex = container_of(kobj, mk_mutex_t, kobj);
 
     /* 先解除名称绑定（若有），防止悬空命名 */
-    sync_name_unregister_for_kobj(kobj);
+    mk_sync_name_unregister_for_kobj(kobj);
 
     /* 先从 task 的 handle 表移除（减 task 引用），再销毁内核对象 */
-    task_sync_free(task, handle);
-    mutex_destroy(mutex);
+    mk_task_sync_free(task, handle);
+    mk_mutex_destroy(mutex);
 
     return 0;
 }
@@ -273,21 +273,21 @@ static long sys_sem_create(entry_frame_t *entry)
 {
     int initial_count = (int)SYSCALL_ARG0(entry);
     int max_count = (int)SYSCALL_ARG1(entry);
-    task_t *task = task_get_current();
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_semaphore_t *sem;
     int handle;
 
 
-    sem = sem_create(initial_count, max_count);
+    sem = mk_sem_create(initial_count, max_count);
     if (!sem)
         return -ENOMEM;
 
-    handle = task_sync_alloc(task, &sem->kobj);
+    handle = mk_task_sync_alloc(task, &sem->kobj);
     if (handle < 0)
     {
-        /* 仅从全局列表移除即释放内存，无需 sem_destroy：
-         * 对象刚创建，无等待者，无需 wakeup + thread_schedule */
-        kobject_list_remove(&sem->kobj);
+        /* 仅从全局列表移除即释放内存，无需 mk_sem_destroy：
+         * 对象刚创建，无等待者，无需 wakeup + mk_thread_schedule */
+        mk_kobject_list_remove(&sem->kobj);
         return handle;
     }
 
@@ -297,78 +297,78 @@ static long sys_sem_create(entry_frame_t *entry)
 /**
  * @brief [保留] 毫秒超时信号量 — 用户态已不再调用，保留仅用于 ABI 兼容
  *
- * 用户态 sem_wait() 现在将 ms 转换为 ns 后调用 sys_sem_wait_ns (32)，
+ * 用户态 mk_sem_wait() 现在将 ms 转换为 ns 后调用 sys_sem_wait_ns (32)，
  * 消除了用户态 ms → 内核 ms → 内核 ns 的双重转换。
  */
 static long sys_sem_wait(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
     umword_t timeout_ms = SYSCALL_ARG1(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
 
-    if (timeout_ms == WAIT_FOREVER)
-        return sem_wait(sem);
+    if (timeout_ms == MK_WAIT_FOREVER)
+        return mk_sem_wait(sem);
     else
-        return sem_wait_timeout(sem, timeout_ms);
+        return mk_sem_wait_timeout(sem, timeout_ms);
 }
 
 static long sys_sem_trywait(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
-    return sem_trywait(sem);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
+    return mk_sem_trywait(sem);
 }
 
 static long sys_sem_post(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
-    return sem_post(sem);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
+    return mk_sem_post(sem);
 }
 
 static long sys_sem_destroy(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
 
     /* 先解除名称绑定（若有），防止悬空命名 */
-    sync_name_unregister_for_kobj(kobj);
+    mk_sync_name_unregister_for_kobj(kobj);
 
     /* 先从 task 的 handle 表移除，再销毁内核对象 */
-    task_sync_free(task, handle);
-    sem_destroy(sem);
+    mk_task_sync_free(task, handle);
+    mk_sem_destroy(sem);
 
     return 0;
 }
@@ -376,16 +376,16 @@ static long sys_sem_destroy(entry_frame_t *entry)
 static long sys_sem_get_count(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
-    return sem_get_count(sem);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
+    return mk_sem_get_count(sem);
 }
 
 /* ================================================================
@@ -400,16 +400,16 @@ static long sys_mutex_lock_ns(entry_frame_t *entry)
     int handle = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    mutex_t *mutex;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_mutex_t *mutex;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    mutex = container_of(kobj, mutex_t, kobj);
-    return mutex_lock_timeout_ns(mutex, timeout_ns);
+    mutex = container_of(kobj, mk_mutex_t, kobj);
+    return mk_mutex_lock_timeout_ns(mutex, timeout_ns);
 }
 
 static long sys_sem_wait_ns(entry_frame_t *entry)
@@ -417,16 +417,16 @@ static long sys_sem_wait_ns(entry_frame_t *entry)
     int handle = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    semaphore_t *sem;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_semaphore_t *sem;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SEMAPHORE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SEMAPHORE_KOBJ_TYPE)
         return -EINVAL;
 
-    sem = container_of(kobj, semaphore_t, kobj);
-    return sem_wait_timeout_ns(sem, timeout_ns);
+    sem = container_of(kobj, mk_semaphore_t, kobj);
+    return mk_sem_wait_timeout_ns(sem, timeout_ns);
 }
 
 /* ================================================================
@@ -448,8 +448,8 @@ static long sys_sync_create_named(entry_frame_t *entry)
     const char *name = (const char *)(umword_t)SYSCALL_ARG1(entry);
     int arg1 = (int)SYSCALL_ARG2(entry);
     int arg2 = (int)SYSCALL_ARG3(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj = NULL;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj = NULL;
     bool_t existed = FALSE;
     int handle;
 
@@ -458,21 +458,21 @@ static long sys_sync_create_named(entry_frame_t *entry)
 
     switch (type) {
     case 0: { /* mutex */
-        mutex_t *m = mutex_create_named(name, &existed);
+        mk_mutex_t *m = mk_mutex_create_named(name, &existed);
         if (!m)
             return -ENOMEM;
         kobj = &m->kobj;
         break;
     }
     case 1: { /* semaphore */
-        semaphore_t *s = sem_create_named(name, arg1, arg2, &existed);
+        mk_semaphore_t *s = mk_sem_create_named(name, arg1, arg2, &existed);
         if (!s)
             return -ENOMEM;
         kobj = &s->kobj;
         break;
     }
     case 2: { /* message queue */
-        message_queue_t *q = mq_create_named(name, (size_t)arg1,
+        mk_message_queue_t *q = mk_mq_create_named(name, (size_t)arg1,
                                               (size_t)arg2, &existed);
         if (!q)
             return -ENOMEM;
@@ -481,7 +481,7 @@ static long sys_sync_create_named(entry_frame_t *entry)
     }
 #if IS_ENABLED(CONFIG_CONDVAR)
     case 3: { /* condvar */
-        condvar_t *cv = condvar_create_named(name, &existed);
+        mk_condvar_t *cv = mk_condvar_create_named(name, &existed);
         if (!cv)
             return -ENOMEM;
         kobj = &cv->kobj;
@@ -490,7 +490,7 @@ static long sys_sync_create_named(entry_frame_t *entry)
 #endif
 #if IS_ENABLED(CONFIG_RWLOCK)
     case 4: { /* rwlock */
-        rwlock_t *rw = rwlock_create_named(name, &existed);
+        mk_rwlock_t *rw = mk_rwlock_create_named(name, &existed);
         if (!rw)
             return -ENOMEM;
         kobj = &rw->kobj;
@@ -501,7 +501,7 @@ static long sys_sync_create_named(entry_frame_t *entry)
         return -EINVAL;
     }
 
-    handle = task_sync_alloc(task, kobj);
+    handle = mk_task_sync_alloc(task, kobj);
     if (handle < 0)
     {
         /*
@@ -511,12 +511,12 @@ static long sys_sync_create_named(entry_frame_t *entry)
          */
         if (existed)
         {
-            kobject_release_dec_and_check(kobj);
+            mk_kobject_release_dec_and_check(kobj);
         }
         else
         {
-            sync_name_unregister_for_kobj(kobj);
-            kobject_list_remove(kobj);
+            mk_sync_name_unregister_for_kobj(kobj);
+            mk_kobject_list_remove(kobj);
         }
         return handle;
     }
@@ -535,36 +535,36 @@ static long sys_sync_open_named(entry_frame_t *entry)
 {
     int type = (int)SYSCALL_ARG0(entry);
     const char *name = (const char *)(umword_t)SYSCALL_ARG1(entry);
-    task_t *task = task_get_current();
-    enum knl_obj_type ktype;
-    kobject_t *kobj;
+    mk_task_t *task = mk_task_get_current();
+    enum mk_knl_obj_type ktype;
+    mk_kobject_t *kobj;
     int handle;
 
     if (!name)
         return -EINVAL;
 
     switch (type) {
-    case 0: ktype = MUTEX_KOBJ_TYPE;        break;
-    case 1: ktype = SEMAPHORE_KOBJ_TYPE;    break;
-    case 2: ktype = MESSAGE_QUEUE_KOBJ_TYPE;break;
+    case 0: ktype = MK_MUTEX_KOBJ_TYPE;        break;
+    case 1: ktype = MK_SEMAPHORE_KOBJ_TYPE;    break;
+    case 2: ktype = MK_MESSAGE_QUEUE_KOBJ_TYPE;break;
 #if IS_ENABLED(CONFIG_CONDVAR)
-    case 3: ktype = CONDVAR_KOBJ_TYPE;      break;
+    case 3: ktype = MK_CONDVAR_KOBJ_TYPE;      break;
 #endif
 #if IS_ENABLED(CONFIG_RWLOCK)
-    case 4: ktype = RWLOCK_KOBJ_TYPE;       break;
+    case 4: ktype = MK_RWLOCK_KOBJ_TYPE;       break;
 #endif
     default: return -EINVAL;
     }
 
-    kobj = sync_name_lookup(name, ktype);
+    kobj = mk_sync_name_lookup(name, ktype);
     if (!kobj)
         return -ENOENT;
 
-    handle = task_sync_alloc(task, kobj);
+    handle = mk_task_sync_alloc(task, kobj);
     if (handle < 0)
     {
         /* 释放 lookup 时获取的引用 */
-        kobject_release_dec_and_check(kobj);
+        mk_kobject_release_dec_and_check(kobj);
         return handle;
     }
 
@@ -577,9 +577,9 @@ static long sys_sync_open_named(entry_frame_t *entry)
 static long sys_sync_close(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
+    mk_task_t *task = mk_task_get_current();
 
-    return sync_close(task, handle);
+    return mk_sync_close(task, handle);
 }
 
 /**
@@ -588,14 +588,14 @@ static long sys_sync_close(entry_frame_t *entry)
 static long sys_sync_get_refcount(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
 
-    kobj = task_sync_get(task, handle);
+    kobj = mk_task_sync_get(task, handle);
     if (!kobj)
         return -EINVAL;
 
-    return (long)ref_counter_val(&kobj->inc);
+    return (long)mk_ref_counter_val(&kobj->inc);
 }
 
 /* ================================================================
@@ -608,16 +608,16 @@ static long sys_mq_send(entry_frame_t *entry)
     const void *data = (const void *)(umword_t)SYSCALL_ARG1(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
                         | ((uint64_t)SYSCALL_ARG3(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    message_queue_t *mq;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_message_queue_t *mq;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MESSAGE_QUEUE_KOBJ_TYPE)
         return -EINVAL;
 
-    mq = container_of(kobj, message_queue_t, kobj);
-    return mq_send_timeout_ns(mq, data, timeout_ns);
+    mq = container_of(kobj, mk_message_queue_t, kobj);
+    return mk_mq_send_timeout_ns(mq, data, timeout_ns);
 }
 
 static long sys_mq_recv(entry_frame_t *entry)
@@ -626,32 +626,32 @@ static long sys_mq_recv(entry_frame_t *entry)
     void *buf = (void *)(umword_t)SYSCALL_ARG1(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
                         | ((uint64_t)SYSCALL_ARG3(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    message_queue_t *mq;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_message_queue_t *mq;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MESSAGE_QUEUE_KOBJ_TYPE)
         return -EINVAL;
 
-    mq = container_of(kobj, message_queue_t, kobj);
-    ssize_t ret = mq_recv_timeout_ns(mq, buf, timeout_ns);
+    mq = container_of(kobj, mk_message_queue_t, kobj);
+    ssize_t ret = mk_mq_recv_timeout_ns(mq, buf, timeout_ns);
     return (long)ret;
 }
 
 static long sys_mq_get_count(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    message_queue_t *mq;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_message_queue_t *mq;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != MESSAGE_QUEUE_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_MESSAGE_QUEUE_KOBJ_TYPE)
         return -EINVAL;
 
-    mq = container_of(kobj, message_queue_t, kobj);
-    return (long)mq_get_count(mq);
+    mq = container_of(kobj, mk_message_queue_t, kobj);
+    return (long)mk_mq_get_count(mq);
 }
 
 /* ================================================================
@@ -665,9 +665,9 @@ static long sys_mq_get_count(entry_frame_t *entry)
  *   timeout_ns = arg0 | (arg1 << 32)
  *
  * 让出 CPU 使 idle 线程有机会回收僵尸资源。
- * 基于高精度 schedule_timeout_ns，精度为纳秒级。
+ * 基于高精度 mk_schedule_timeout_ns，精度为纳秒级。
  *
- * @param timeout_ns 挂起纳秒数，0 = 立即返回，WAIT_FOREVER_NS = 永久等待
+ * @param timeout_ns 挂起纳秒数，0 = 立即返回，MK_WAIT_FOREVER_NS = 永久等待
  * @return >0 被提前唤醒（剩余纳秒），0 超时到期，<0 异常唤醒
  */
 static long sys_sleep_ns(entry_frame_t *entry)
@@ -675,7 +675,7 @@ static long sys_sleep_ns(entry_frame_t *entry)
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG0(entry)
                         | ((uint64_t)SYSCALL_ARG1(entry) << 32);
 
-    return (long)schedule_timeout_ns(timeout_ns);
+    return (long)mk_schedule_timeout_ns(timeout_ns);
 }
 
 /* ================================================================
@@ -696,8 +696,8 @@ static long sys_thread_create(entry_frame_t *entry)
     void *stack    = (void *)(umword_t)SYSCALL_ARG1(entry);
     size_t stack_size = (size_t)SYSCALL_ARG2(entry);
     void *arg      = (void *)(umword_t)SYSCALL_ARG3(entry);
-    task_t *tk;
-    thread_t *cur, *th;
+    mk_task_t *tk;
+    mk_thread_t *cur, *th;
     umword_t ram_base;
     int prio;
     entry_frame_t *ef;
@@ -706,24 +706,24 @@ static long sys_thread_create(entry_frame_t *entry)
     if (!stack || stack_size < 256)
         return -EINVAL;
 
-    tk  = task_get_current();
-    cur = thread_get_current();
+    tk  = mk_task_get_current();
+    cur = mk_thread_get_current();
 
     ram_base = (umword_t)tk->mem.usp_ram;
     if (!ram_base)
         return -ENOTSUP;
 
-    prio = thread_get_prio(cur);
+    prio = mk_thread_get_prio(cur);
 
     /*
      * 用户态线程的内核栈仅用于 syscall/异常处理，2KB 足够。
      * 用户栈（调用者预分配）才是主要执行栈。
      */
-    th = thread_create(2048, prio);  /* 加大内核栈: pthread 调用链增加了深度 */
+    th = mk_thread_create(2048, prio);  /* 加大内核栈: pthread 调用链增加了深度 */
     if (!th)
         return -ENOMEM;
 
-    task_attach_thread(tk, th);
+    mk_task_attach_thread(tk, th);
 
     thread_user_ef_set(th, entry_pc, ram_base,
                        (void *)((umword_t)stack + stack_size), 0, NULL);
@@ -743,13 +743,13 @@ static long sys_thread_create(entry_frame_t *entry)
     th->pthread_ptr = arg;
 
     /* 为线程创建 join 信号量（pthread join 使用） */
-    th->join_sem = sem_create(0, 1);
+    th->join_sem = mk_sem_create(0, 1);
     if (!th->join_sem) {
-        kobject_list_remove(&th->kobj);
+        mk_kobject_list_remove(&th->kobj);
         return -ENOMEM;
     }
 
-    thread_run(th);
+    mk_thread_run(th);
 
     return (long)th->tid;
 }
@@ -757,43 +757,43 @@ static long sys_thread_create(entry_frame_t *entry)
 /**
  * @brief 退出当前线程
  *
- * 若当前线程为主线程（usp_bottom != NULL），通过 thread_delete
+ * 若当前线程为主线程（usp_bottom != NULL），通过 mk_thread_delete
  * 删除 task 中所有其他线程，确保 task 关闭时无残留线程。
- * 最后调用 thread_delete(self) 退出自身，永不返回。
+ * 最后调用 mk_thread_delete(self) 退出自身，永不返回。
  */
 static long sys_thread_exit(entry_frame_t *entry)
 {
-    thread_t *cur = thread_get_current();
-    task_t *tk = cur->tk;
+    mk_thread_t *cur = mk_thread_get_current();
+    mk_task_t *tk = cur->tk;
 
     (void)entry;
 
     /*
-     * 主线程退出 → task 关闭：统一通过 thread_delete 删除所有其他线程。
-     * cpulock 支持嵌套：外层持锁保护 slist_foreach 迭代安全，
-     * thread_delete 内部的 cpulock_lock/set 不影响外层状态。
+     * 主线程退出 → task 关闭：统一通过 mk_thread_delete 删除所有其他线程。
+     * cpulock 支持嵌套：外层持锁保护 mk_slist_foreach 迭代安全，
+     * mk_thread_delete 内部的 mk_cpulock_lock/set 不影响外层状态。
      */
     if (cur->usp_bottom != NULL && tk)
     {
-        thread_t *other;
-        mword_t s = cpulock_lock();
+        mk_thread_t *other;
+        mword_t s = mk_cpulock_lock();
 
-        slist_foreach(other, &tk->thread_list, kobj.task_node)
+        mk_slist_foreach(other, &tk->thread_list, kobj.task_node)
         {
             if (other == cur)
                 continue;
 
-            if (thread_get_status(other) & THREAD_IDLE)
+            if (mk_thread_get_status(other) & MK_THREAD_IDLE)
                 continue;
 
-            thread_delete(other);
+            mk_thread_delete(other);
         }
 
-        cpulock_set(s);
+        mk_cpulock_set(s);
     }
 
-    /* 统一通过 thread_delete 退出自身 */
-    thread_delete(cur);
+    /* 统一通过 mk_thread_delete 退出自身 */
+    mk_thread_delete(cur);
 
     /* never reaches here */
     __builtin_unreachable();
@@ -815,16 +815,16 @@ static long sys_thread_join(entry_frame_t *entry)
     int tid = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    thread_t *target;
+    mk_thread_t *target;
     int ret;
 
-    target = thread_find_by_tid(tid);
+    target = mk_thread_find_by_tid(tid);
     if (!target)
         /* 线程已彻底回收 (TID 已释放): 必然已退出, 返回成功 */
         return 0;
 
     /* 若目标已死, 无论是否 detached 都返回成功 */
-    if (target->status & THREAD_DEAD)
+    if (target->status & MK_THREAD_DEAD)
         return 0;
 
     if (target->detachstate == 1)  /* 存活中的 detached 线程不可 join */
@@ -834,7 +834,7 @@ static long sys_thread_join(entry_frame_t *entry)
         return -EINVAL;
 
     /* 阻塞等待目标退出 */
-    ret = sem_wait_timeout_ns(target->join_sem, timeout_ns);
+    ret = mk_sem_wait_timeout_ns(target->join_sem, timeout_ns);
     if (ret < 0)
         return ret;
 
@@ -851,20 +851,20 @@ static long sys_thread_join(entry_frame_t *entry)
 static long sys_thread_detach(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
-    thread_t *target;
+    mk_thread_t *target;
     mword_t status;
-    semaphore_t *sem_to_destroy = NULL;
+    mk_semaphore_t *sem_to_destroy = NULL;
 
-    target = thread_find_by_tid(tid);
+    target = mk_thread_find_by_tid(tid);
     if (!target)
         return -ESRCH;
 
     /* cpulock 保护 detachstate/join_sem 的 check-and-set,
-     * 防止与 thread_release 中的 sem_post/sem_destroy 竞态 */
-    status = cpulock_lock();
+     * 防止与 thread_release 中的 mk_sem_post/mk_sem_destroy 竞态 */
+    status = mk_cpulock_lock();
 
     if (target->detachstate == 1) {
-        cpulock_set(status);
+        mk_cpulock_set(status);
         return -EINVAL;
     }
 
@@ -875,11 +875,11 @@ static long sys_thread_detach(entry_frame_t *entry)
         target->join_sem = NULL;
     }
 
-    cpulock_set(status);
+    mk_cpulock_set(status);
 
-    /* 锁外销毁 (sem_destroy 内部可能 thread_schedule) */
+    /* 锁外销毁 (mk_sem_destroy 内部可能 mk_thread_schedule) */
     if (sem_to_destroy)
-        sem_destroy(sem_to_destroy);
+        mk_sem_destroy(sem_to_destroy);
 
     return 0;
 }
@@ -890,7 +890,7 @@ static long sys_thread_detach(entry_frame_t *entry)
 static long sys_thread_self(entry_frame_t *entry)
 {
     (void)entry;
-    return (long)thread_get_current()->tid;
+    return (long)mk_thread_get_current()->tid;
 }
 
 /**
@@ -903,12 +903,12 @@ static long sys_tls_set_pthread(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
     void *pthread_ptr = (void *)(umword_t)SYSCALL_ARG1(entry);
-    thread_t *target;
+    mk_thread_t *target;
 
     if (tid == 0)
-        target = thread_get_current();
+        target = mk_thread_get_current();
     else
-        target = thread_find_by_tid(tid);
+        target = mk_thread_find_by_tid(tid);
 
     if (!target)
         return -ESRCH;
@@ -927,12 +927,12 @@ static long sys_tls_set_pthread(entry_frame_t *entry)
 static long sys_tls_get_pthread(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
-    thread_t *target;
+    mk_thread_t *target;
 
     if (tid == 0)
-        target = thread_get_current();
+        target = mk_thread_get_current();
     else
-        target = thread_find_by_tid(tid);
+        target = mk_thread_find_by_tid(tid);
 
     if (!target)
         return -ESRCH;
@@ -946,18 +946,18 @@ static long sys_tls_get_pthread(entry_frame_t *entry)
 static long sys_thread_cancel(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
-    thread_t *target;
+    mk_thread_t *target;
 
-    target = thread_find_by_tid(tid);
+    target = mk_thread_find_by_tid(tid);
     if (!target)
         return -ESRCH;
 
     /* 设置取消请求标志 */
     target->cancel_requested = 1;
 
-    /* 强制唤醒目标线程 (thread_force_wakeup 内部检查 THREAD_SUSPEND,
+    /* 强制唤醒目标线程 (mk_thread_force_wakeup 内部检查 MK_THREAD_SUSPEND,
      * 若目标未阻塞则 no-op, 无需外层再判断 blocking_wq) */
-    thread_force_wakeup(target);
+    mk_thread_force_wakeup(target);
 
     return 0;
 }
@@ -969,17 +969,17 @@ static long sys_thread_set_prio(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
     int prio = (int)SYSCALL_ARG1(entry);
-    thread_t *target;
+    mk_thread_t *target;
 
     if (tid == 0)
-        target = thread_get_current();
+        target = mk_thread_get_current();
     else
-        target = thread_find_by_tid(tid);
+        target = mk_thread_find_by_tid(tid);
 
     if (!target)
         return -ESRCH;
 
-    return thread_change_prio(target, prio);
+    return mk_thread_change_prio(target, prio);
 }
 
 /**
@@ -991,7 +991,7 @@ static long sys_thread_set_prio(entry_frame_t *entry)
 static long sys_tls_register_slot(entry_frame_t *entry)
 {
     void *slot_addr = (void *)(umword_t)SYSCALL_ARG0(entry);
-    task_t *tk = task_get_current();
+    mk_task_t *tk = mk_task_get_current();
 
     if (!slot_addr || !tk)
         return -EINVAL;
@@ -1017,12 +1017,12 @@ static long sys_tls_register_slot(entry_frame_t *entry)
 #if IS_ENABLED(CONFIG_RTC)
 
 /**
- * @brief epoch↔date 转换: rtc_time_t → Unix 时间戳 (秒)
+ * @brief epoch↔date 转换: mk_rtc_time_t → Unix 时间戳 (秒)
  *
  * 移植自 musl libc 1.2.6 — __tm_to_secs.c。
- * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
+ * 注意: mk_rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
  */
-long long rtc_to_epoch(const rtc_time_t *rt)
+long long rtc_to_epoch(const mk_rtc_time_t *rt)
 {
     int is_leap;
     long long year = (long long)rt->tm_year; /* tm_year = year - 1900 (musl 原生格式) */
@@ -1089,12 +1089,12 @@ long long rtc_to_epoch(const rtc_time_t *rt)
 }
 
 /**
- * @brief epoch↔date 转换: Unix 时间戳 → rtc_time_t
+ * @brief epoch↔date 转换: Unix 时间戳 → mk_rtc_time_t
  *
  * 移植自 musl libc 1.2.6 — __secs_to_tm.c。
- * 注意: rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
+ * 注意: mk_rtc_time_t 的 tm_mon 是 1-12，而 musl 的 struct tm 是 0-11。
  */
-int epoch_to_rtc(long long t, rtc_time_t *rt)
+int epoch_to_rtc(long long t, mk_rtc_time_t *rt)
 {
     /* 2000-03-01 (mod 400 year, immediately after feb29) */
 #define LEAPOCH (946684800LL + 86400LL * (31 + 29))
@@ -1153,7 +1153,7 @@ int epoch_to_rtc(long long t, rtc_time_t *rt)
         return -1;
 
     rt->tm_year = (uint8_t)(years + 100);       /* year - 1900 */
-    rt->tm_mon  = (uint8_t)(months + 3);        /* musl 0-based → rtc_time_t 1-based (+1) */
+    rt->tm_mon  = (uint8_t)(months + 3);        /* musl 0-based → mk_rtc_time_t 1-based (+1) */
     rt->tm_mday = (uint8_t)(remdays + 1);
     rt->tm_wday = (uint8_t)wday;
     rt->tm_hour = (uint8_t)(remsecs / 3600);
@@ -1183,7 +1183,7 @@ static long sys_clock_gettime(entry_frame_t *entry)
 
     if (clk_id == CLOCK_REALTIME)
     {
-        rtc_time_t rt;
+        mk_rtc_time_t rt;
         int ret = rtc_read_time(&rt);
         if (ret < 0)
             return ret;
@@ -1195,7 +1195,7 @@ static long sys_clock_gettime(entry_frame_t *entry)
     }
     else if (clk_id == CLOCK_MONOTONIC)
     {
-        uint64_t ns = time_now_ns();
+        uint64_t ns = mk_time_now_ns();
         ts->tv_sec  = (long)(ns / 1000000000ULL);
         ts->tv_nsec = (long)(ns % 1000000000ULL);
         return 0;
@@ -1225,7 +1225,7 @@ static long sys_clock_settime(entry_frame_t *entry)
     if (ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000L)
         return -EINVAL;
 
-    rtc_time_t rt;
+    mk_rtc_time_t rt;
     if (epoch_to_rtc((long long)ts->tv_sec, &rt) != 0)
         return -EINVAL;
 
@@ -1247,19 +1247,19 @@ static long sys_clock_settime(entry_frame_t *entry)
 static long sys_timer_create(entry_frame_t *entry)
 {
     int clock_id = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_posix_timer_t *pt;
     int handle;
 
-    pt = posix_timer_create(clock_id);
+    pt = mk_posix_timer_create(clock_id);
     if (!pt)
         return -EINVAL;
 
-    handle = task_sync_alloc(task, &pt->kobj);
+    handle = mk_task_sync_alloc(task, &pt->kobj);
     if (handle < 0)
     {
         /* 句柄表满: 清理定时器 */
-        kobject_list_remove(&pt->kobj);
+        mk_kobject_list_remove(&pt->kobj);
         return handle;
     }
 
@@ -1270,7 +1270,7 @@ static long sys_timer_create(entry_frame_t *entry)
  * @brief sys_timer_settime — 设置/武装定时器
  *
  * arg0: handle
- * arg1: flags (0 或 TIMER_ABSTIME)
+ * arg1: flags (0 或 MK_TIMER_ABSTIME)
  * arg2: const struct itimerspec *value
  * arg3: struct itimerspec *ovalue (可为 NULL)
  */
@@ -1280,16 +1280,16 @@ static long sys_timer_settime(entry_frame_t *entry)
     int flags = (int)SYSCALL_ARG1(entry);
     const struct itimerspec *value = (const struct itimerspec *)(umword_t)SYSCALL_ARG2(entry);
     struct itimerspec *ovalue = (struct itimerspec *)(umword_t)SYSCALL_ARG3(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_posix_timer_t *pt;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
 
-    pt = container_of(kobj, posix_timer_t, kobj);
-    return posix_timer_settime(pt, flags, value, ovalue);
+    pt = container_of(kobj, mk_posix_timer_t, kobj);
+    return mk_posix_timer_settime(pt, flags, value, ovalue);
 }
 
 /**
@@ -1302,16 +1302,16 @@ static long sys_timer_gettime(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
     struct itimerspec *curr = (struct itimerspec *)(umword_t)SYSCALL_ARG1(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_posix_timer_t *pt;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
 
-    pt = container_of(kobj, posix_timer_t, kobj);
-    return posix_timer_gettime(pt, curr);
+    pt = container_of(kobj, mk_posix_timer_t, kobj);
+    return mk_posix_timer_gettime(pt, curr);
 }
 
 /**
@@ -1322,20 +1322,20 @@ static long sys_timer_gettime(entry_frame_t *entry)
 static long sys_timer_delete(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_posix_timer_t *pt;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
 
-    pt = container_of(kobj, posix_timer_t, kobj);
+    pt = container_of(kobj, mk_posix_timer_t, kobj);
 
     /* 释放 handle */
-    task_sync_free(task, handle);
+    mk_task_sync_free(task, handle);
 
-    return posix_timer_delete(pt);
+    return mk_posix_timer_delete(pt);
 }
 
 /**
@@ -1347,16 +1347,16 @@ static long sys_timer_delete(entry_frame_t *entry)
 static long sys_timer_getoverrun(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_posix_timer_t *pt;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
 
-    pt = container_of(kobj, posix_timer_t, kobj);
-    return posix_timer_getoverrun(pt);
+    pt = container_of(kobj, mk_posix_timer_t, kobj);
+    return mk_posix_timer_getoverrun(pt);
 }
 
 /**
@@ -1372,16 +1372,16 @@ static long sys_timer_wait(entry_frame_t *entry)
     int handle = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    posix_timer_t *pt;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_posix_timer_t *pt;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != POSIX_TIMER_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
 
-    pt = container_of(kobj, posix_timer_t, kobj);
-    return posix_timer_wait(pt, timeout_ns);
+    pt = container_of(kobj, mk_posix_timer_t, kobj);
+    return mk_posix_timer_wait(pt, timeout_ns);
 }
 
 /* ================================================================
@@ -1403,7 +1403,7 @@ static long sys_shm_open(entry_frame_t *entry)
     if (!name)
         return -EINVAL;
 
-    return shm_open_by_name(task_get_current(), name, size);
+    return mk_shm_open_by_name(mk_task_get_current(), name, size);
 }
 
 /**
@@ -1419,7 +1419,7 @@ static long sys_shm_unlink(entry_frame_t *entry)
     if (!name)
         return -EINVAL;
 
-    return shm_unlink(name);
+    return mk_shm_unlink(name);
 }
 
 /**
@@ -1431,16 +1431,16 @@ static long sys_shm_unlink(entry_frame_t *entry)
 static long sys_shm_getptr(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    shm_object_t *shm;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_shm_object_t *shm;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SHM_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SHM_KOBJ_TYPE)
         return -EINVAL;
 
-    shm = container_of(kobj, shm_object_t, kobj);
-    return (long)(umword_t)shm_getptr(shm);
+    shm = container_of(kobj, mk_shm_object_t, kobj);
+    return (long)(umword_t)mk_shm_getptr(shm);
 }
 
 /**
@@ -1452,16 +1452,16 @@ static long sys_shm_getptr(entry_frame_t *entry)
 static long sys_shm_getsize(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    shm_object_t *shm;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_shm_object_t *shm;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != SHM_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_SHM_KOBJ_TYPE)
         return -EINVAL;
 
-    shm = container_of(kobj, shm_object_t, kobj);
-    return (long)shm_getsize(shm);
+    shm = container_of(kobj, mk_shm_object_t, kobj);
+    return (long)mk_shm_getsize(shm);
 }
 
 /* ================================================================
@@ -1477,12 +1477,12 @@ static long sys_klog_write(entry_frame_t *entry)
 
     if (!msg)
         return -EINVAL;
-    if (level < KLOG_ERROR || level > KLOG_VERBOSE)
+    if (level < MK_KLOG_ERROR || level > MK_KLOG_VERBOSE)
         return -EINVAL;
     if (!tag)
         tag = "USER";
 
-    klog_write(level, tag, "%s", msg);
+    mk_klog_write(level, tag, "%s", msg);
     return 0;
 }
 #else
@@ -1497,20 +1497,20 @@ static long sys_klog_write(entry_frame_t *entry)
 static long sys_condvar_create(entry_frame_t *entry)
 {
     (void)entry;
-    task_t *task = task_get_current();
-    condvar_t *cv;
+    mk_task_t *task = mk_task_get_current();
+    mk_condvar_t *cv;
     int handle;
 
-    cv = condvar_create();
+    cv = mk_condvar_create();
     if (!cv)
         return -ENOMEM;
 
-    handle = task_sync_alloc(task, &cv->kobj);
+    handle = mk_task_sync_alloc(task, &cv->kobj);
     if (handle < 0)
     {
-        /* 仅从全局列表移除即释放内存，无需 condvar_destroy：
-         * 对象刚创建，无等待者，无需 wakeup + thread_schedule */
-        kobject_list_remove(&cv->kobj);
+        /* 仅从全局列表移除即释放内存，无需 mk_condvar_destroy：
+         * 对象刚创建，无等待者，无需 wakeup + mk_thread_schedule */
+        mk_kobject_list_remove(&cv->kobj);
         return handle;
     }
 
@@ -1523,73 +1523,73 @@ static long sys_condvar_wait(entry_frame_t *entry)
     int mtx_handle = (int)SYSCALL_ARG1(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG2(entry)
                         | ((uint64_t)SYSCALL_ARG3(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj_cv, *kobj_mtx;
-    condvar_t *cv;
-    mutex_t *mtx;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj_cv, *kobj_mtx;
+    mk_condvar_t *cv;
+    mk_mutex_t *mtx;
 
-    kobj_cv = task_sync_get(task, cv_handle);
-    if (!kobj_cv || kobj_cv->kobj_type != CONDVAR_KOBJ_TYPE)
+    kobj_cv = mk_task_sync_get(task, cv_handle);
+    if (!kobj_cv || kobj_cv->kobj_type != MK_CONDVAR_KOBJ_TYPE)
         return -EINVAL;
 
-    kobj_mtx = task_sync_get(task, mtx_handle);
-    if (!kobj_mtx || kobj_mtx->kobj_type != MUTEX_KOBJ_TYPE)
+    kobj_mtx = mk_task_sync_get(task, mtx_handle);
+    if (!kobj_mtx || kobj_mtx->kobj_type != MK_MUTEX_KOBJ_TYPE)
         return -EINVAL;
 
-    cv = container_of(kobj_cv, condvar_t, kobj);
-    mtx = container_of(kobj_mtx, mutex_t, kobj);
-    return condvar_wait_timeout_ns(cv, mtx, timeout_ns);
+    cv = container_of(kobj_cv, mk_condvar_t, kobj);
+    mtx = container_of(kobj_mtx, mk_mutex_t, kobj);
+    return mk_condvar_wait_timeout_ns(cv, mtx, timeout_ns);
 }
 
 static long sys_condvar_signal(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    condvar_t *cv;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_condvar_t *cv;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_CONDVAR_KOBJ_TYPE)
         return -EINVAL;
 
-    cv = container_of(kobj, condvar_t, kobj);
-    return condvar_signal(cv);
+    cv = container_of(kobj, mk_condvar_t, kobj);
+    return mk_condvar_signal(cv);
 }
 
 static long sys_condvar_broadcast(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    condvar_t *cv;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_condvar_t *cv;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_CONDVAR_KOBJ_TYPE)
         return -EINVAL;
 
-    cv = container_of(kobj, condvar_t, kobj);
-    return condvar_broadcast(cv);
+    cv = container_of(kobj, mk_condvar_t, kobj);
+    return mk_condvar_broadcast(cv);
 }
 
 static long sys_condvar_destroy(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    condvar_t *cv;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_condvar_t *cv;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != CONDVAR_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_CONDVAR_KOBJ_TYPE)
         return -EINVAL;
 
-    cv = container_of(kobj, condvar_t, kobj);
+    cv = container_of(kobj, mk_condvar_t, kobj);
 
     /* 先解除名称绑定（若有），防止悬空命名 */
-    sync_name_unregister_for_kobj(kobj);
+    mk_sync_name_unregister_for_kobj(kobj);
 
     /* 先从 task 的 handle 表移除，再销毁内核对象 */
-    task_sync_free(task, handle);
-    condvar_destroy(cv);
+    mk_task_sync_free(task, handle);
+    mk_condvar_destroy(cv);
 
     return 0;
 }
@@ -1609,18 +1609,18 @@ static long sys_condvar_destroy(entry_frame_t *entry)
 static long sys_rwlock_create(entry_frame_t *entry)
 {
     (void)entry;
-    task_t *task = task_get_current();
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_rwlock_t *rw;
     int handle;
 
-    rw = rwlock_create();
+    rw = mk_rwlock_create();
     if (!rw)
         return -ENOMEM;
 
-    handle = task_sync_alloc(task, &rw->kobj);
+    handle = mk_task_sync_alloc(task, &rw->kobj);
     if (handle < 0)
     {
-        kobject_list_remove(&rw->kobj);
+        mk_kobject_list_remove(&rw->kobj);
         return handle;
     }
 
@@ -1632,31 +1632,31 @@ static long sys_rwlock_read_lock(entry_frame_t *entry)
     int handle = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
-    return rwlock_read_lock_timeout_ns(rw, timeout_ns);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
+    return mk_rwlock_read_lock_timeout_ns(rw, timeout_ns);
 }
 
 static long sys_rwlock_read_unlock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
-    return rwlock_read_unlock(rw);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
+    return mk_rwlock_read_unlock(rw);
 }
 
 static long sys_rwlock_write_lock(entry_frame_t *entry)
@@ -1664,52 +1664,52 @@ static long sys_rwlock_write_lock(entry_frame_t *entry)
     int handle = (int)SYSCALL_ARG0(entry);
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
-    return rwlock_write_lock_timeout_ns(rw, timeout_ns);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
+    return mk_rwlock_write_lock_timeout_ns(rw, timeout_ns);
 }
 
 static long sys_rwlock_write_unlock(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
-    return rwlock_write_unlock(rw);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
+    return mk_rwlock_write_unlock(rw);
 }
 
 static long sys_rwlock_destroy(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
 
     /* 先解除名称绑定（若有） */
-    sync_name_unregister_for_kobj(kobj);
+    mk_sync_name_unregister_for_kobj(kobj);
 
     /* 先从 task 的 handle 表移除，再销毁内核对象 */
-    task_sync_free(task, handle);
-    rwlock_destroy(rw);
+    mk_task_sync_free(task, handle);
+    mk_rwlock_destroy(rw);
 
     return 0;
 }
@@ -1717,18 +1717,18 @@ static long sys_rwlock_destroy(entry_frame_t *entry)
 static long sys_rwlock_get_count(entry_frame_t *entry)
 {
     int handle = (int)SYSCALL_ARG0(entry);
-    task_t *task = task_get_current();
-    kobject_t *kobj;
-    rwlock_t *rw;
+    mk_task_t *task = mk_task_get_current();
+    mk_kobject_t *kobj;
+    mk_rwlock_t *rw;
     int readers;
     bool_t writing;
 
-    kobj = task_sync_get(task, handle);
-    if (!kobj || kobj->kobj_type != RWLOCK_KOBJ_TYPE)
+    kobj = mk_task_sync_get(task, handle);
+    if (!kobj || kobj->kobj_type != MK_RWLOCK_KOBJ_TYPE)
         return -EINVAL;
 
-    rw = container_of(kobj, rwlock_t, kobj);
-    (void)rwlock_get_count(rw, &readers, &writing, NULL);
+    rw = container_of(kobj, mk_rwlock_t, kobj);
+    (void)mk_rwlock_get_count(rw, &readers, &writing, NULL);
 
     /*
      * 返回值打包：低 16 位为 readers 计数，bit 16 为 writing 标志。
@@ -1840,7 +1840,7 @@ void syscall_entry(entry_frame_t *entry)
     /* syscall number is in r5 */
     umword_t nr = entry->regs[SC_REG5];
     long ret = -ENOSYS;
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
 
     /*
      * 标记当前线程正在执行系统调用。
@@ -1867,7 +1867,7 @@ void syscall_entry(entry_frame_t *entry)
      * ================================================================ */
     if (cur && cur->deferred_cb)
     {
-        thread_deferred_cb_t cb = cur->deferred_cb;
+        mk_thread_deferred_cb_t cb = cur->deferred_cb;
         cur->deferred_cb = NULL;
         _dmb(ish);
         cb(cur);

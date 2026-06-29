@@ -9,7 +9,7 @@
  *
  * 使用前必须：
  * 1. 通过 gpio_chip_find_by_name() 获取 chip 指针
- * 2. 调用 GPIO_IOC_SET_FAST 启用快速模式
+ * 2. 调用 MK_GPIO_IOC_SET_FAST 启用快速模式
  *
  * 此头文件包含 BSP 相关实现，仅可在驱动层或知晓硬件细节的代码中包含。
  */
@@ -23,7 +23,7 @@
  *
  * 无锁、无校验、无间接调用。无效参数时静默返回。
  */
-static inline void gpio_fast_write_pin(gpio_chip_t *chip,
+static inline void gpio_fast_write_pin(mk_gpio_chip_t *chip,
                                         uint8_t pin, uint8_t value)
 {
     GPIO_TypeDef *port;
@@ -51,7 +51,7 @@ static inline void gpio_fast_write_pin(gpio_chip_t *chip,
 /**
  * @brief 快速读引脚（直接寄存器访问）
  */
-static inline uint8_t gpio_fast_read_pin(gpio_chip_t *chip, uint8_t pin)
+static inline uint8_t gpio_fast_read_pin(mk_gpio_chip_t *chip, uint8_t pin)
 {
     GPIO_TypeDef *port;
     uint16_t mask;
@@ -71,7 +71,7 @@ static inline uint8_t gpio_fast_read_pin(gpio_chip_t *chip, uint8_t pin)
 /**
  * @brief 快速翻转引脚（直接寄存器访问）
  */
-static inline void gpio_fast_toggle_pin(gpio_chip_t *chip, uint8_t pin)
+static inline void gpio_fast_toggle_pin(mk_gpio_chip_t *chip, uint8_t pin)
 {
     GPIO_TypeDef *port;
     uint16_t mask;

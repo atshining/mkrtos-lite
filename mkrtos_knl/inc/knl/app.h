@@ -2,7 +2,7 @@
 #pragma once
 #include "types.h"
 
-typedef struct app_info
+typedef struct mk_app_info
 {
     const char d[32];
     const char magic[8];
@@ -27,7 +27,7 @@ typedef struct app_info
         // const char d1[128];
     };
     const char dot_text[];
-} app_info_t;
+} mk_app_info_t;
 
-app_info_t *app_info_get(void *addr);
-int app_lunch(const char *name, int argc, char *argv[]);
+mk_app_info_t *app_info_get(void *addr);
+int mk_app_lunch(const char *name, int argc, char *argv[]);

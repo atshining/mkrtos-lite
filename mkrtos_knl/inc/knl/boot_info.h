@@ -71,4 +71,4 @@ typedef struct boot_info
     mem_list_t mem;
     flash_list_t flash;
     flash_part_table_t part_table;               /* 分区表（可能为空） */
-} boot_info_t;
+} mk_boot_info_t;

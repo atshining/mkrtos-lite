@@ -19,23 +19,23 @@
 /**
  * @brief UART 配置参数
  */
-typedef struct uart_config
+typedef struct mk_uart_config
 {
     uint32_t baudrate;   //!< 波特率 (如 115200)
     uint16_t word_len;   //!< 数据位 (USART_WordLength_8b / _9b)
     uint16_t stop_bits;  //!< 停止位 (USART_StopBits_1 / _0_5 / _2 / _1_5)
     uint16_t parity;     //!< 校验位 (USART_Parity_No / _Even / _Odd)
     uint16_t flow_ctrl;  //!< 流控 (USART_HardwareFlowControl_None / _RTS / _CTS / _RTS_CTS)
-} uart_config_t;
+} mk_uart_config_t;
 
 /**
  * @brief UART 缓冲区信息
  */
-typedef struct uart_buf_info
+typedef struct mk_uart_buf_info
 {
     int rx_count;  //!< 接收缓冲区中可用字节数
     int rx_size;   //!< 接收缓冲区总大小
-} uart_buf_info_t;
+} mk_uart_buf_info_t;
 
 /* ================================================================
  * UART ioctl 命令
@@ -45,34 +45,34 @@ typedef struct uart_buf_info
  * @brief 设置波特率
  * @arg uint32_t* 目标波特率
  */
-#define UART_IOC_SET_BAUDRATE 0x01
+#define MK_UART_IOC_SET_BAUDRATE 0x01
 
 /**
  * @brief 获取当前波特率
  * @arg uint32_t* 当前波特率输出
  */
-#define UART_IOC_GET_BAUDRATE 0x02
+#define MK_UART_IOC_GET_BAUDRATE 0x02
 
 /**
  * @brief 设置完整 UART 配置
- * @arg const uart_config_t* 新配置
+ * @arg const mk_uart_config_t* 新配置
  */
-#define UART_IOC_SET_CONFIG 0x03
+#define MK_UART_IOC_SET_CONFIG 0x03
 
 /**
  * @brief 获取当前 UART 配置
- * @arg uart_config_t* 当前配置输出
+ * @arg mk_uart_config_t* 当前配置输出
  */
-#define UART_IOC_GET_CONFIG 0x04
+#define MK_UART_IOC_GET_CONFIG 0x04
 
 /**
  * @brief 获取接收缓冲区信息
- * @arg uart_buf_info_t* 缓冲区信息输出
+ * @arg mk_uart_buf_info_t* 缓冲区信息输出
  */
-#define UART_IOC_GET_BUF_INFO 0x10
+#define MK_UART_IOC_GET_BUF_INFO 0x10
 
 /**
  * @brief 清空接收缓冲区
  * @arg NULL
  */
-#define UART_IOC_FLUSH_RX 0x11
+#define MK_UART_IOC_FLUSH_RX 0x11

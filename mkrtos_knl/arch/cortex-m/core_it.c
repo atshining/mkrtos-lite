@@ -11,8 +11,8 @@
  */
 void NMI_Handler(void)
 {
-    printk("\n=== NMI ===\n");
-    printk("  Task: %s\n", task_get_current_name());
+    mk_printk("\n=== NMI ===\n");
+    mk_printk("  Task: %s\n", mk_task_get_current_name());
     while (1)
         ;
 }
@@ -34,33 +34,33 @@ void MemManage_Handler(void)
      */
     SCB->CFSR |= (cfsr & 0xFF);
 
-    printk("\n=== MPU MemManage Fault ===\n");
-    printk("  MMFAR (fault addr): 0x%lx\n", (unsigned long)mmfar);
-    printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
+    mk_printk("\n=== MPU MemManage Fault ===\n");
+    mk_printk("  MMFAR (fault addr): 0x%lx\n", (unsigned long)mmfar);
+    mk_printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
 
     if (cfsr & (1 << 0))
     {
-        printk("  IACCVIOL: instruction access violation\n");
+        mk_printk("  IACCVIOL: instruction access violation\n");
     }
     if (cfsr & (1 << 1))
     {
-        printk("  DACCVIOL: data access violation\n");
+        mk_printk("  DACCVIOL: data access violation\n");
     }
     if (cfsr & (1 << 3))
     {
-        printk("  MUNSTKERR: unstack error\n");
+        mk_printk("  MUNSTKERR: unstack error\n");
     }
     if (cfsr & (1 << 4))
     {
-        printk("  MSTKERR: stack error\n");
+        mk_printk("  MSTKERR: stack error\n");
     }
     if (cfsr & (1 << 7))
     {
-        printk("  MMARVALID: MMFAR valid\n");
+        mk_printk("  MMARVALID: MMFAR valid\n");
     }
 
-    printk("  Task: %s\n", task_get_current_name());
-    printk("===============================\n");
+    mk_printk("  Task: %s\n", mk_task_get_current_name());
+    mk_printk("===============================\n");
 
     /* Full CmBacktrace dump: registers, call stack, fault diagnosis */
     mkrtos_panic(lr_val);
@@ -76,37 +76,37 @@ void BusFault_Handler(void)
     uint32_t lr_val = cmb_get_lr();
     uint32_t cfsr = SCB->CFSR;
 
-    printk("\n=== BusFault ===\n");
-    printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
+    mk_printk("\n=== BusFault ===\n");
+    mk_printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
 
     if (cfsr & (1 << 8))
     {
-        printk("  IBUSERR: instruction bus error\n");
+        mk_printk("  IBUSERR: instruction bus error\n");
     }
     if (cfsr & (1 << 9))
     {
-        printk("  PRECISERR: precise data bus error, BFAR: 0x%lx\n",
+        mk_printk("  PRECISERR: precise data bus error, BFAR: 0x%lx\n",
                (unsigned long)SCB->BFAR);
     }
     if (cfsr & (1 << 10))
     {
-        printk("  IMPREISERR: imprecise data bus error\n");
+        mk_printk("  IMPREISERR: imprecise data bus error\n");
     }
     if (cfsr & (1 << 11))
     {
-        printk("  UNSTKERR: unstack error\n");
+        mk_printk("  UNSTKERR: unstack error\n");
     }
     if (cfsr & (1 << 12))
     {
-        printk("  STKERR: stack error\n");
+        mk_printk("  STKERR: stack error\n");
     }
     if (cfsr & (1 << 15))
     {
-        printk("  BFARVALID: BFAR valid\n");
+        mk_printk("  BFARVALID: BFAR valid\n");
     }
 
-    printk("  Task: %s\n", task_get_current_name());
-    printk("===============================\n");
+    mk_printk("  Task: %s\n", mk_task_get_current_name());
+    mk_printk("===============================\n");
 
     /* Clear BusFault flags (bits [15:8]) — write 1 to clear */
     SCB->CFSR |= (cfsr & 0xFF00);
@@ -124,36 +124,36 @@ void UsageFault_Handler(void)
     uint32_t lr_val = cmb_get_lr();
     uint32_t cfsr = SCB->CFSR;
 
-    printk("\n=== UsageFault ===\n");
-    printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
+    mk_printk("\n=== UsageFault ===\n");
+    mk_printk("  CFSR: 0x%lx\n", (unsigned long)cfsr);
 
     if (cfsr & (1 << 16))
     {
-        printk("  UNDEFINSTR: undefined instruction\n");
+        mk_printk("  UNDEFINSTR: undefined instruction\n");
     }
     if (cfsr & (1 << 17))
     {
-        printk("  INVSTATE: invalid state\n");
+        mk_printk("  INVSTATE: invalid state\n");
     }
     if (cfsr & (1 << 18))
     {
-        printk("  INVPC: invalid PC load\n");
+        mk_printk("  INVPC: invalid PC load\n");
     }
     if (cfsr & (1 << 19))
     {
-        printk("  NOCP: no coprocessor\n");
+        mk_printk("  NOCP: no coprocessor\n");
     }
     if (cfsr & (1 << 24))
     {
-        printk("  UNALIGNED: unaligned access\n");
+        mk_printk("  UNALIGNED: unaligned access\n");
     }
     if (cfsr & (1 << 25))
     {
-        printk("  DIVBYZERO: divide by zero\n");
+        mk_printk("  DIVBYZERO: divide by zero\n");
     }
 
-    printk("  Task: %s\n", task_get_current_name());
-    printk("===============================\n");
+    mk_printk("  Task: %s\n", mk_task_get_current_name());
+    mk_printk("===============================\n");
 
     /* Clear UsageFault flags (bits [25:16]) — write 1 to clear */
     SCB->CFSR |= (cfsr & 0xFFFF0000);
@@ -170,8 +170,8 @@ void DebugMon_Handler(void)
 {
     uint32_t lr_val = cmb_get_lr();
 
-    printk("\n=== DebugMon ===\n");
-    printk("  Task: %s\n", task_get_current_name());
+    mk_printk("\n=== DebugMon ===\n");
+    mk_printk("  Task: %s\n", mk_task_get_current_name());
 
     mkrtos_panic(lr_val);
 }

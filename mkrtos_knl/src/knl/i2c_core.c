@@ -20,12 +20,12 @@
 /**
  * @brief 全局 I2C 总线链表（由 i2c_bus_list_lock 保护）
  */
-static slist_head_t i2c_bus_list = SLIST_HEAD_INIT(i2c_bus_list);
+static mk_slist_head_t i2c_bus_list = SLIST_HEAD_INIT(i2c_bus_list);
 
 /**
  * @brief 全局 I2C 总线链表互斥锁
  */
-static mutex_t i2c_bus_list_lock;
+static mk_mutex_t i2c_bus_list_lock;
 
 /* ================================================================
  * Chardev 操作前向声明（定义见文件末尾）
@@ -43,7 +43,7 @@ static int  i2c_chardev_poll(void *priv, int events);
 /**
  * @brief I2C chardev 操作接口表（所有 I2C 总线共享）
  */
-static const chardev_ops_t i2c_chardev_ops = {
+static const mk_chardev_ops_t i2c_chardev_ops = {
     .open  = i2c_chardev_open,
     .close = i2c_chardev_close,
     .write = i2c_chardev_write,
@@ -56,9 +56,9 @@ static const chardev_ops_t i2c_chardev_ops = {
  * 总线注册与查找
  * ================================================================ */
 
-int i2c_bus_register(i2c_bus_t *bus)
+int mk_i2c_bus_register(mk_i2c_bus_t *bus)
 {
-    i2c_bus_t *exist;
+    mk_i2c_bus_t *exist;
     int ret = 0;
 
     if (!bus || !bus->name || !bus->ops)
@@ -66,10 +66,10 @@ int i2c_bus_register(i2c_bus_t *bus)
         return -EINVAL;
     }
 
-    mutex_lock(&i2c_bus_list_lock);
+    mk_mutex_lock(&i2c_bus_list_lock);
 
     /* 检查重复 bus_id */
-    slist_foreach(exist, &i2c_bus_list, node)
+    mk_slist_foreach(exist, &i2c_bus_list, node)
     {
         if (exist->bus_id == bus->bus_id)
         {
@@ -79,7 +79,7 @@ int i2c_bus_register(i2c_bus_t *bus)
     }
 
     /* 检查重复名称 */
-    slist_foreach(exist, &i2c_bus_list, node)
+    mk_slist_foreach(exist, &i2c_bus_list, node)
     {
         if (exist->name && bus->name &&
             strcmp(exist->name, bus->name) == 0)
@@ -90,13 +90,13 @@ int i2c_bus_register(i2c_bus_t *bus)
     }
 
     /* 初始化 mutex */
-    mutex_init(&bus->lock);
-    ref_counter_init(&bus->ref);
+    mk_mutex_init(&bus->lock);
+    mk_ref_counter_init(&bus->ref);
     bus->in_progress = FALSE;
     bus->irq_mode = 0; /* 默认轮询模式 */
 
 #if IS_ENABLED(CONFIG_I2C_INTERRUPT)
-    sem_init(&bus->transfer_done, 0, 1);
+    mk_sem_init(&bus->transfer_done, 0, 1);
 #endif
 
     /* 设置并注册内嵌 chardev */
@@ -104,7 +104,7 @@ int i2c_bus_register(i2c_bus_t *bus)
     bus->dev.priv = bus;
     bus->dev.ops = &i2c_chardev_ops;
     bus->dev.flags = 0;
-    ret = chardev_register(&bus->dev);
+    ret = mk_chardev_register(&bus->dev);
     if (ret < 0)
     {
         goto out;
@@ -112,63 +112,63 @@ int i2c_bus_register(i2c_bus_t *bus)
 
     /* 加入全局列表 */
     INIT_SLIST_HEAD(&bus->node);
-    slist_add_append(&i2c_bus_list, &bus->node);
+    mk_slist_add_append(&i2c_bus_list, &bus->node);
 
 out:
-    mutex_unlock(&i2c_bus_list_lock);
+    mk_mutex_unlock(&i2c_bus_list_lock);
     return ret;
 }
 
-i2c_bus_t *i2c_bus_find(int bus_id)
+mk_i2c_bus_t *mk_i2c_bus_find(int bus_id)
 {
-    i2c_bus_t *bus;
-    i2c_bus_t *found = NULL;
+    mk_i2c_bus_t *bus;
+    mk_i2c_bus_t *found = NULL;
 
-    mutex_lock(&i2c_bus_list_lock);
+    mk_mutex_lock(&i2c_bus_list_lock);
 
-    slist_foreach(bus, &i2c_bus_list, node)
+    mk_slist_foreach(bus, &i2c_bus_list, node)
     {
         if (bus->bus_id == bus_id)
         {
             found = bus;
-            ref_counter_inc(&found->ref);
+            mk_ref_counter_inc(&found->ref);
             break;
         }
     }
 
-    mutex_unlock(&i2c_bus_list_lock);
+    mk_mutex_unlock(&i2c_bus_list_lock);
     return found;
 }
 
-i2c_bus_t *i2c_bus_find_by_name(const char *name)
+mk_i2c_bus_t *i2c_bus_find_by_name(const char *name)
 {
-    i2c_bus_t *bus;
-    i2c_bus_t *found = NULL;
+    mk_i2c_bus_t *bus;
+    mk_i2c_bus_t *found = NULL;
 
     if (!name)
     {
         return NULL;
     }
 
-    mutex_lock(&i2c_bus_list_lock);
+    mk_mutex_lock(&i2c_bus_list_lock);
 
-    slist_foreach(bus, &i2c_bus_list, node)
+    mk_slist_foreach(bus, &i2c_bus_list, node)
     {
         if (bus->name && strcmp(bus->name, name) == 0)
         {
             found = bus;
-            ref_counter_inc(&found->ref);
+            mk_ref_counter_inc(&found->ref);
             break;
         }
     }
 
-    mutex_unlock(&i2c_bus_list_lock);
+    mk_mutex_unlock(&i2c_bus_list_lock);
     return found;
 }
 
-int i2c_bus_unregister(i2c_bus_t *bus)
+int mk_i2c_bus_unregister(mk_i2c_bus_t *bus)
 {
-    i2c_bus_t *iter;
+    mk_i2c_bus_t *iter;
     bool_t found = FALSE;
 
     if (!bus)
@@ -176,10 +176,10 @@ int i2c_bus_unregister(i2c_bus_t *bus)
         return -EINVAL;
     }
 
-    mutex_lock(&i2c_bus_list_lock);
+    mk_mutex_lock(&i2c_bus_list_lock);
 
     /* 验证总线确实在全局链表中 */
-    slist_foreach(iter, &i2c_bus_list, node)
+    mk_slist_foreach(iter, &i2c_bus_list, node)
     {
         if (iter == bus)
         {
@@ -190,27 +190,27 @@ int i2c_bus_unregister(i2c_bus_t *bus)
 
     if (!found)
     {
-        mutex_unlock(&i2c_bus_list_lock);
+        mk_mutex_unlock(&i2c_bus_list_lock);
         return -ENOENT;
     }
 
     /* 从全局链表移除 */
-    slist_del(&bus->node);
+    mk_slist_del(&bus->node);
 
-    mutex_unlock(&i2c_bus_list_lock);
+    mk_mutex_unlock(&i2c_bus_list_lock);
 
     /* 注销内嵌 chardev */
-    return chardev_unregister(&bus->dev);
+    return mk_chardev_unregister(&bus->dev);
 }
 
-void i2c_bus_put(i2c_bus_t *bus)
+void mk_i2c_bus_put(mk_i2c_bus_t *bus)
 {
     if (!bus)
     {
         return;
     }
 
-    ref_counter_dec(&bus->ref);
+    mk_ref_counter_dec(&bus->ref);
 }
 
 /* ================================================================
@@ -222,7 +222,7 @@ void i2c_bus_put(i2c_bus_t *bus)
  *
  * 检查消息数组的有效性、地址范围、缓冲区完整性和 NOSTOP 标志使用。
  */
-static int i2c_transfer_validate(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
+static int i2c_transfer_validate(mk_i2c_bus_t *bus, mk_i2c_msg_t *msgs, int num)
 {
     int i;
 
@@ -238,7 +238,7 @@ static int i2c_transfer_validate(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
 
     for (i = 0; i < num; i++)
     {
-        i2c_msg_t *m = &msgs[i];
+        mk_i2c_msg_t *m = &msgs[i];
 
         /* 地址范围检查 */
         if (m->flags & I2C_M_TEN)
@@ -281,12 +281,12 @@ static int i2c_transfer_validate(i2c_bus_t *bus, i2c_msg_t *msgs, int num)
 /* ================================================================
  * 传输逻辑
  *
- * 使用 mutex_trylock 进行传输互斥：
- * - mutex_trylock 非阻塞，已被占用时返回 -EBUSY。
- * - 中断路径：sem_wait 阻塞时自行恢复中断 → ISR 可达。
+ * 使用 mk_mutex_trylock 进行传输互斥：
+ * - mk_mutex_trylock 非阻塞，已被占用时返回 -EBUSY。
+ * - 中断路径：mk_sem_wait 阻塞时自行恢复中断 → ISR 可达。
  * ================================================================ */
 
-int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
+int mk_i2c_transfer(mk_i2c_bus_t *bus, mk_i2c_msg_t *msgs, int num, int flags)
 {
     int ret;
 
@@ -299,12 +299,12 @@ int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
     /* 获取传输锁：阻塞模式等待，非阻塞模式 trylock */
     if (flags & O_NONBLOCK)
     {
-        if (mutex_trylock(&bus->lock))
+        if (mk_mutex_trylock(&bus->lock))
             return -EAGAIN;
     }
     else
     {
-        mutex_lock(&bus->lock);
+        mk_mutex_lock(&bus->lock);
     }
 
     bus->in_progress = TRUE;
@@ -323,27 +323,27 @@ int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
         if (ret < 0)
         {
             bus->in_progress = FALSE;
-            mutex_unlock(&bus->lock);
+            mk_mutex_unlock(&bus->lock);
             return ret;
         }
 
         if (flags & O_NONBLOCK)
         {
             bus->in_progress = FALSE;
-            mutex_unlock(&bus->lock);
+            mk_mutex_unlock(&bus->lock);
             return -EAGAIN;
         }
 
         /*
          * 阻塞等待传输完成。
-         * sem_wait 在线程阻塞时会自行恢复中断 → ISR 可达，
+         * mk_sem_wait 在线程阻塞时会自行恢复中断 → ISR 可达，
          * 无需手动操作 cpulock。
          */
-        ret = sem_wait(&bus->transfer_done);
+        ret = mk_sem_wait(&bus->transfer_done);
         if (ret < 0)
         {
             bus->in_progress = FALSE;
-            mutex_unlock(&bus->lock);
+            mk_mutex_unlock(&bus->lock);
             return ret;
         }
 
@@ -359,7 +359,7 @@ int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
         }
 
         bus->in_progress = FALSE;
-        mutex_unlock(&bus->lock);
+        mk_mutex_unlock(&bus->lock);
 
         return ret;
     }
@@ -370,7 +370,7 @@ int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
     ret = bus->ops->master_xfer_poll(bus, msgs, num);
 
     bus->in_progress = FALSE;
-    mutex_unlock(&bus->lock);
+    mk_mutex_unlock(&bus->lock);
 
     return ret;
 }
@@ -381,13 +381,13 @@ int i2c_transfer(i2c_bus_t *bus, i2c_msg_t *msgs, int num, int flags)
 
 #if IS_ENABLED(CONFIG_I2C_INTERRUPT)
 
-bool_t i2c_core_isr_needs_addr(i2c_bus_t *bus)
+bool_t i2c_core_isr_needs_addr(mk_i2c_bus_t *bus)
 {
     /* 10 位地址需要两个字节，phase < 2 表示地址尚未完全发送 */
     return (bus->cur_addr_phase < 2);
 }
 
-bool_t i2c_core_isr_is_read(i2c_bus_t *bus)
+bool_t i2c_core_isr_is_read(mk_i2c_bus_t *bus)
 {
     if (bus->cur_msg_idx >= bus->cur_num)
     {
@@ -409,9 +409,9 @@ bool_t i2c_core_isr_is_read(i2c_bus_t *bus)
  * @note 10bit 读取的 REPEATED START+读标头由驱动 ISR 在地址发送完成后生成，
  *       不经过此函数。
  */
-uint8_t i2c_core_isr_get_tx_byte(i2c_bus_t *bus)
+uint8_t mk_i2c_core_isr_get_tx_byte(mk_i2c_bus_t *bus)
 {
-    i2c_msg_t *msg;
+    mk_i2c_msg_t *msg;
 
     if (bus->cur_msg_idx >= bus->cur_num)
     {
@@ -485,9 +485,9 @@ uint8_t i2c_core_isr_get_tx_byte(i2c_bus_t *bus)
     }
 }
 
-void i2c_core_isr_put_rx_byte(i2c_bus_t *bus, uint8_t byte)
+void i2c_core_isr_put_rx_byte(mk_i2c_bus_t *bus, uint8_t byte)
 {
-    i2c_msg_t *msg;
+    mk_i2c_msg_t *msg;
 
     if (bus->cur_msg_idx >= bus->cur_num)
     {
@@ -503,9 +503,9 @@ void i2c_core_isr_put_rx_byte(i2c_bus_t *bus, uint8_t byte)
     }
 }
 
-bool_t i2c_core_isr_is_last_byte(i2c_bus_t *bus)
+bool_t i2c_core_isr_is_last_byte(mk_i2c_bus_t *bus)
 {
-    i2c_msg_t *msg;
+    mk_i2c_msg_t *msg;
 
     if (bus->cur_msg_idx >= bus->cur_num)
     {
@@ -516,30 +516,30 @@ bool_t i2c_core_isr_is_last_byte(i2c_bus_t *bus)
     return (bus->cur_pos >= msg->len) ? TRUE : FALSE;
 }
 
-bool_t i2c_core_isr_is_msg_done(i2c_bus_t *bus)
+bool_t i2c_core_isr_is_msg_done(mk_i2c_bus_t *bus)
 {
     return (bus->cur_msg_idx >= bus->cur_num) ? TRUE : FALSE;
 }
 
-void i2c_core_isr_advance_msg(i2c_bus_t *bus)
+void i2c_core_isr_advance_msg(mk_i2c_bus_t *bus)
 {
     bus->cur_msg_idx++;
     bus->cur_pos = 0;
     bus->cur_addr_phase = 0;
 }
 
-void i2c_core_isr_transfer_done(i2c_bus_t *bus)
+void i2c_core_isr_transfer_done(mk_i2c_bus_t *bus)
 {
     bus->in_progress = FALSE;
-    sem_post_from_isr(&bus->transfer_done);
-    thread_schedule_defer();
+    mk_sem_post_from_isr(&bus->transfer_done);
+    mk_thread_schedule_defer();
 }
 
-void i2c_core_isr_transfer_error(i2c_bus_t *bus)
+void i2c_core_isr_transfer_error(mk_i2c_bus_t *bus)
 {
     bus->in_progress = FALSE;
-    sem_post_from_isr(&bus->transfer_done);
-    thread_schedule_defer();
+    mk_sem_post_from_isr(&bus->transfer_done);
+    mk_thread_schedule_defer();
 }
 
 #endif /* CONFIG_I2C_INTERRUPT */
@@ -555,7 +555,7 @@ void i2c_core_isr_transfer_error(i2c_bus_t *bus)
  */
 static int i2c_chardev_open(void *priv, int flags)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)priv;
     int ret;
 
     if (!bus || !bus->ops || !bus->ops->init)
@@ -588,7 +588,7 @@ static int i2c_chardev_open(void *priv, int flags)
  */
 static int i2c_chardev_close(void *priv)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)priv;
 
     if (!bus || !bus->ops || !bus->ops->deinit)
     {
@@ -603,7 +603,7 @@ static int i2c_chardev_close(void *priv)
  * @brief I2C chardev 写操作 — 不支持
  *
  * I2C 传输需要指定从机地址，不能通过单纯的 write/read 完成。
- * 所有 I2C 通信必须使用 I2C_IOC_TRANSFER ioctl。
+ * 所有 I2C 通信必须使用 MK_I2C_IOC_TRANSFER ioctl。
  * 此设计与 Linux i2c-dev 一致。
  */
 static int i2c_chardev_write(void *priv, const uint8_t *buf,
@@ -634,12 +634,12 @@ static int i2c_chardev_read(void *priv, uint8_t *buf, size_t len,
 /**
  * @brief I2C chardev ioctl 操作
  *
- * 配置修改（SET_CONFIG/SET_MODE）通过 mutex_trylock 防止与传输并发。
- * 传输（TRANSFER）由 i2c_transfer 内部管理互斥。
+ * 配置修改（SET_CONFIG/SET_MODE）通过 mk_mutex_trylock 防止与传输并发。
+ * 传输（TRANSFER）由 mk_i2c_transfer 内部管理互斥。
  */
 static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)priv;
 
     if (!bus)
     {
@@ -649,12 +649,12 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     switch (cmd)
     {
     /* ---- 配置 ---- */
-    case I2C_IOC_SET_CONFIG:
+    case MK_I2C_IOC_SET_CONFIG:
     {
-        const i2c_config_t *cfg;
+        const mk_i2c_config_t *cfg;
 
         if (!arg) return -EINVAL;
-        cfg = (const i2c_config_t *)arg;
+        cfg = (const mk_i2c_config_t *)arg;
 
         if (cfg->speed != I2C_SPEED_STANDARD &&
             cfg->speed != I2C_SPEED_FAST)
@@ -664,44 +664,44 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
             return -EINVAL;
 
         /* 尝试获取锁 — 传输中时返回 -EBUSY */
-        if (mutex_trylock(&bus->lock))
+        if (mk_mutex_trylock(&bus->lock))
             return -EBUSY;
 
         if (bus->ops && bus->ops->configure)
         {
             int ret = bus->ops->configure(bus, cfg);
-            if (ret < 0) { mutex_unlock(&bus->lock); return ret; }
+            if (ret < 0) { mk_mutex_unlock(&bus->lock); return ret; }
         }
 
         bus->config = *cfg;
-        mutex_unlock(&bus->lock);
+        mk_mutex_unlock(&bus->lock);
         return 0;
     }
 
-    case I2C_IOC_GET_CONFIG:
+    case MK_I2C_IOC_GET_CONFIG:
         if (!arg) return -EINVAL;
-        *(i2c_config_t *)arg = bus->config;
+        *(mk_i2c_config_t *)arg = bus->config;
         return 0;
 
     /* ---- 消息传输 ---- */
-    case I2C_IOC_TRANSFER:
+    case MK_I2C_IOC_TRANSFER:
     {
-        i2c_transfer_t *xfer;
+        mk_i2c_transfer_t *xfer;
         int i;
 
         if (!arg) return -EINVAL;
-        xfer = (i2c_transfer_t *)arg;
+        xfer = (mk_i2c_transfer_t *)arg;
         if (!xfer->msgs || xfer->num <= 0) return -EINVAL;
 
         for (i = 0; i < xfer->num; i++)
             if (!xfer->msgs[i].buf || xfer->msgs[i].len == 0)
                 return -EINVAL;
 
-        return i2c_transfer(bus, xfer->msgs, xfer->num, bus->dev.flags);
+        return mk_i2c_transfer(bus, xfer->msgs, xfer->num, bus->dev.flags);
     }
 
     /* ---- 中断/轮询模式 ---- */
-    case I2C_IOC_SET_MODE:
+    case MK_I2C_IOC_SET_MODE:
     {
         int mode;
 
@@ -710,17 +710,17 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
         if (mode != 0 && mode != 1) return -EINVAL;
 
 #if IS_ENABLED(CONFIG_I2C_INTERRUPT)
-        if (mutex_trylock(&bus->lock))
+        if (mk_mutex_trylock(&bus->lock))
             return -EBUSY;
 
         if (bus->ops && bus->ops->set_mode)
         {
             int ret = bus->ops->set_mode(bus, mode);
-            if (ret < 0) { mutex_unlock(&bus->lock); return ret; }
+            if (ret < 0) { mk_mutex_unlock(&bus->lock); return ret; }
         }
 
         bus->irq_mode = mode;
-        mutex_unlock(&bus->lock);
+        mk_mutex_unlock(&bus->lock);
         return 0;
 #else
         (void)mode;
@@ -728,17 +728,17 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
 #endif
     }
 
-    case I2C_IOC_GET_MODE:
+    case MK_I2C_IOC_GET_MODE:
         if (!arg) return -EINVAL;
         *(int *)arg = bus->irq_mode;
         return 0;
 
     /* ---- 总线状态 ---- */
-    case I2C_IOC_GET_BUS_INFO:
+    case MK_I2C_IOC_GET_BUS_INFO:
     {
-        i2c_bus_info_t *info;
+        mk_i2c_bus_info_t *info;
         if (!arg) return -EINVAL;
-        info = (i2c_bus_info_t *)arg;
+        info = (mk_i2c_bus_info_t *)arg;
         info->is_busy = bus->in_progress;
         info->irq_enabled = bus->irq_mode;
         return 0;
@@ -758,7 +758,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
  */
 static int i2c_chardev_poll(void *priv, int events)
 {
-    i2c_bus_t *bus = (i2c_bus_t *)priv;
+    mk_i2c_bus_t *bus = (mk_i2c_bus_t *)priv;
     int revents = 0;
 
     if (!bus)
@@ -794,12 +794,12 @@ static int i2c_chardev_poll(void *priv, int events)
  * @brief I2C 核心层初始化
  *
  * 初始化 i2c_bus_list_lock mutex。
- * 使用 INIT_LOW_HARD(102) 确保在驱动 INIT_HIGH_HAD(103) 调用
- * i2c_bus_register 之前完成初始化。
+ * 使用 MK_INIT_LOW_HARD(102) 确保在驱动 MK_INIT_HIGH_HAD(103) 调用
+ * mk_i2c_bus_register 之前完成初始化。
  */
 static void i2c_core_init(void)
 {
-    mutex_init(&i2c_bus_list_lock);
+    mk_mutex_init(&i2c_bus_list_lock);
 }
 
-INIT_LOW_HARD(i2c_core_init);
+MK_INIT_LOW_HARD(i2c_core_init);

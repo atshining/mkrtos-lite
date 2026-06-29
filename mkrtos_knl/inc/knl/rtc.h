@@ -34,7 +34,7 @@ struct timespec
  *  - tm_mon:  1-12 (注意: 与 struct tm 的 0-11 不同)
  *  - tm_wday: 0=Sun .. 6=Sat
  */
-typedef struct rtc_time
+typedef struct mk_rtc_time
 {
     uint8_t tm_sec;   /**< 秒 (0-59)     */
     uint8_t tm_min;   /**< 分 (0-59)     */
@@ -43,26 +43,26 @@ typedef struct rtc_time
     uint8_t tm_mon;   /**< 月 (1-12)     */
     uint8_t tm_year;  /**< 年 - 1900     */
     uint8_t tm_wday;  /**< 星期 (0=Sun)  */
-} rtc_time_t;
+} mk_rtc_time_t;
 
 /* ================================================================
  * ioctl 命令
  * ================================================================ */
 
-/** 读取当前时间 (rtc_time_t *) */
-#define RTC_IOC_RD_TIME    0x01
+/** 读取当前时间 (mk_rtc_time_t *) */
+#define MK_RTC_IOC_RD_TIME    0x01
 
-/** 设置时间 (const rtc_time_t *) */
-#define RTC_IOC_SET_TIME   0x02
+/** 设置时间 (const mk_rtc_time_t *) */
+#define MK_RTC_IOC_SET_TIME   0x02
 
-/** 读取闹钟 A (rtc_time_t *) */
-#define RTC_IOC_RD_ALARM   0x03
+/** 读取闹钟 A (mk_rtc_time_t *) */
+#define MK_RTC_IOC_RD_ALARM   0x03
 
-/** 设置闹钟 A (const rtc_time_t *) */
-#define RTC_IOC_SET_ALARM  0x04
+/** 设置闹钟 A (const mk_rtc_time_t *) */
+#define MK_RTC_IOC_SET_ALARM  0x04
 
 /** 清除闹钟 A 中断标志 */
-#define RTC_IOC_ALARM_ACK  0x05
+#define MK_RTC_IOC_ALARM_ACK  0x05
 
 /* ================================================================
  * 内核全局 API — 供 syscall 层直接调用
@@ -74,7 +74,7 @@ typedef struct rtc_time
  * @param t  输出: 时间结构体
  * @return 0 成功，负值为错误码
  */
-int rtc_read_time(rtc_time_t *t);
+int rtc_read_time(mk_rtc_time_t *t);
 
 /**
  * @brief 将时间写入 RTC 硬件
@@ -82,10 +82,10 @@ int rtc_read_time(rtc_time_t *t);
  * @param t  要设置的时间
  * @return 0 成功，负值为错误码
  */
-int rtc_write_time(const rtc_time_t *t);
+int rtc_write_time(const mk_rtc_time_t *t);
 
 /**
- * @brief rtc_time_t → Unix epoch 秒数转换
+ * @brief mk_rtc_time_t → Unix epoch 秒数转换
  *
  * 移植自 musl libc 1.2.6 — __year_to_secs + __month_to_secs。
  * 返回从 1970-01-01 00:00:00 UTC 起的秒数。
@@ -93,19 +93,19 @@ int rtc_write_time(const rtc_time_t *t);
  * @param rt RTC 时间（tm_mon 为 1-12）
  * @return epoch 秒数
  */
-long long rtc_to_epoch(const rtc_time_t *rt);
+long long rtc_to_epoch(const mk_rtc_time_t *rt);
 
 /**
- * @brief Unix epoch 秒数 → rtc_time_t 转换
+ * @brief Unix epoch 秒数 → mk_rtc_time_t 转换
  *
  * 移植自 musl libc 1.2.6 — __secs_to_tm.c。
- * 注意：rtc_time_t 的 tm_mon 是 1-12，而 musl struct tm 的 tm_mon 是 0-11。
+ * 注意：mk_rtc_time_t 的 tm_mon 是 1-12，而 musl struct tm 的 tm_mon 是 0-11。
  *
  * @param t  epoch 秒数
  * @param rt 输出 RTC 时间
  * @return 0 成功
  */
-int epoch_to_rtc(long long t, rtc_time_t *rt);
+int epoch_to_rtc(long long t, mk_rtc_time_t *rt);
 
 /* ================================================================
  * POSIX Clock IDs

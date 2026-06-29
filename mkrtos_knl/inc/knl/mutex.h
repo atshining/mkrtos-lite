@@ -16,51 +16,51 @@
 #include <thread.h>
 
 /* mutex 类型 */
-#define MUTEX_NORMAL      0
-#define MUTEX_RECURSIVE   1
-#define MUTEX_ERRORCHECK  2
+#define MK_MUTEX_NORMAL      0
+#define MK_MUTEX_RECURSIVE   1
+#define MK_MUTEX_ERRORCHECK  2
 
 /**
  * @brief 互斥锁结构体
  *
  * 支持三种类型：
- * - MUTEX_NORMAL:     非递归，重入 → -EDEADLK
- * - MUTEX_RECURSIVE:  递归锁，同一线程可多次加锁
- * - MUTEX_ERRORCHECK: 错误检查，重入 → -EDEADLK，非持有者解锁 → -EPERM
+ * - MK_MUTEX_NORMAL:     非递归，重入 → -EDEADLK
+ * - MK_MUTEX_RECURSIVE:  递归锁，同一线程可多次加锁
+ * - MK_MUTEX_ERRORCHECK: 错误检查，重入 → -EDEADLK，非持有者解锁 → -EPERM
  *
  * 所有类型均支持优先级继承和超时等待。
  */
-typedef struct mutex
+typedef struct mk_mutex
 {
-    kobject_t kobj;          //!< 内核对象
-    thread_t *holder;        //!< 当前持有者 (NULL = 空闲)
-    slist_head_t wait_list;  //!< 等待队列 (按优先级降序排列)
+    mk_kobject_t kobj;          //!< 内核对象
+    mk_thread_t *holder;        //!< 当前持有者 (NULL = 空闲)
+    mk_slist_head_t wait_list;  //!< 等待队列 (按优先级降序排列)
     int saved_prio;          //!< 持有者加锁时的优先级
     int lock_count;          //!< 递归锁计数 (0=unlocked, >=1=已加锁次数)
-    int type;                //!< 锁类型: MUTEX_NORMAL / MUTEX_RECURSIVE / MUTEX_ERRORCHECK
-} mutex_t;
+    int type;                //!< 锁类型: MK_MUTEX_NORMAL / MK_MUTEX_RECURSIVE / MK_MUTEX_ERRORCHECK
+} mk_mutex_t;
 
 /**
  * @brief 初始化静态分配的互斥锁（默认 NORMAL 类型）
  */
-void mutex_init(mutex_t *mutex);
+void mk_mutex_init(mk_mutex_t *mutex);
 
 /**
  * @brief 初始化静态分配的指定类型互斥锁
  */
-void mutex_init_typed(mutex_t *mutex, int type);
+void mk_mutex_init_typed(mk_mutex_t *mutex, int type);
 
 /**
  * @brief 动态创建互斥锁（默认 NORMAL 类型）
  */
-mutex_t *mutex_create(void);
+mk_mutex_t *mk_mutex_create(void);
 
 /**
  * @brief 动态创建指定类型的互斥锁
  *
- * @param type MUTEX_NORMAL / MUTEX_RECURSIVE / MUTEX_ERRORCHECK
+ * @param type MK_MUTEX_NORMAL / MK_MUTEX_RECURSIVE / MK_MUTEX_ERRORCHECK
  */
-mutex_t *mutex_create_typed(int type);
+mk_mutex_t *mk_mutex_create_typed(int type);
 
 /**
  * @brief 创建/打开命名互斥锁（跨进程共享）
@@ -72,49 +72,49 @@ mutex_t *mutex_create_typed(int type);
  * @param existed 输出：TRUE=对象已存在（打开），FALSE=新创建（可用于失败清理判断）
  * @return 成功返回互斥锁指针，失败返回 NULL
  */
-mutex_t *mutex_create_named(const char *name, bool_t *existed);
+mk_mutex_t *mk_mutex_create_named(const char *name, bool_t *existed);
 
 /**
  * @brief 锁定互斥锁 (无超时，永久等待)
  *
  * @return 0 成功，-EDEADLK 死锁
  */
-int mutex_lock(mutex_t *mutex);
+int mk_mutex_lock(mk_mutex_t *mutex);
 
 /**
  * @brief 带超时的锁定互斥锁（毫秒）
  *
- * @param timeout_ms 超时时间 (毫秒)。0=不等待，WAIT_FOREVER=永久等待
+ * @param timeout_ms 超时时间 (毫秒)。0=不等待，MK_WAIT_FOREVER=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
-int mutex_lock_timeout(mutex_t *mutex, umword_t timeout_ms);
+int mk_mutex_lock_timeout(mk_mutex_t *mutex, umword_t timeout_ms);
 
 /**
  * @brief 带超时的锁定互斥锁（纳秒）
  *
- * @param timeout_ns 超时时间 (纳秒)。0=不等待，WAIT_FOREVER_NS=永久等待
+ * @param timeout_ns 超时时间 (纳秒)。0=不等待，MK_WAIT_FOREVER_NS=永久等待
  * @return 0 成功，-ETIMEDOUT 超时，-EDEADLK 死锁
  */
-int mutex_lock_timeout_ns(mutex_t *mutex, uint64_t timeout_ns);
+int mk_mutex_lock_timeout_ns(mk_mutex_t *mutex, uint64_t timeout_ns);
 
 /**
  * @brief 尝试锁定互斥锁 (非阻塞)
  *
  * @return 0 成功，-EBUSY 已被持有
  */
-int mutex_trylock(mutex_t *mutex);
+int mk_mutex_trylock(mk_mutex_t *mutex);
 
 /**
  * @brief 解锁互斥锁
  *
  * @return 0 成功，-EPERM 不是持有者
  */
-int mutex_unlock(mutex_t *mutex);
+int mk_mutex_unlock(mk_mutex_t *mutex);
 
 /**
  * @brief 销毁动态创建的互斥锁
  */
-void mutex_destroy(mutex_t *mutex);
+void mk_mutex_destroy(mk_mutex_t *mutex);
 
 /**
  * @brief 释放线程在 task 中持有的所有互斥锁
@@ -123,4 +123,4 @@ void mutex_destroy(mutex_t *mutex);
  * 唤醒所有等待者并将 holder 置 NULL。
  * 由 thread_release 在 zombie 回收时调用。
  */
-bool_t mutex_cleanup_for_thread(struct task *tk, struct thread *th);
+bool_t mk_mutex_cleanup_for_thread(struct mk_task *tk, struct mk_thread *th);

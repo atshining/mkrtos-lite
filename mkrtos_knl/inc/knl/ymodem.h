@@ -3,7 +3,7 @@
  * @brief Ymodem 文件传输协议 — 状态机轮转式实现
  *
  * 基于 chxaitz/Ymodem-rotate-state-machine 移植，
- * 采用非死循环的状态机轮转设计，通过 ymodem_rx_put/ymodem_tx_put 驱动。
+ * 采用非死循环的状态机轮转设计，通过 mk_ymodem_rx_put/mk_ymodem_tx_put 驱动。
  * 底层 I/O 通过 console_raw API 实现，文件操作通过 VFS 回调实现。
  *
  * @version 0.1
@@ -93,7 +93,7 @@ typedef enum ymodem_rx_state
     YMODEM_RX_EOT  = 2,  /**< 等待结束确认 */
     YMODEM_RX_ERR  = 3,  /**< 错误 */
     YMODEM_RX_EXIT = 4,  /**< 退出 */
-} ymodem_rx_state_t;
+} mk_ymodem_rx_state_t;
 
 /** @brief 发送状态 */
 typedef enum ymodem_tx_state
@@ -105,7 +105,7 @@ typedef enum ymodem_tx_state
     YMODEM_TX_EOT      = 4,  /**< 等待 EOT 确认 */
     YMODEM_TX_ERR      = 5,  /**< 错误 */
     YMODEM_TX_EXIT     = 6,  /**< 退出 */
-} ymodem_tx_state_t;
+} mk_ymodem_tx_state_t;
 
 /* ================================================================
  * 用户回调类型
@@ -188,7 +188,7 @@ typedef int (*ymodem_tx_finish_fn)(int status);
  * @param pac    数据块回调
  * @param finish 完成回调
  */
-void ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
+void mk_ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
                               ymodem_rx_pac_get_fn pac,
                               ymodem_rx_finish_fn finish);
 
@@ -199,7 +199,7 @@ void ymodem_set_rx_callbacks(ymodem_rx_header_fn header,
  * @param pac    数据块回调
  * @param finish 完成回调
  */
-void ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
+void mk_ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
                               ymodem_tx_pac_get_fn pac,
                               ymodem_tx_finish_fn finish);
 
@@ -209,14 +209,14 @@ void ymodem_set_tx_callbacks(ymodem_tx_header_fn header,
  * @param fil_nm 文件名
  * @return YMODEM_OK 成功
  */
-int ymodem_tx_set_file(const char *fil_nm);
+int mk_ymodem_tx_set_file(const char *fil_nm);
 
 /**
  * @brief 设置接收文件存放路径（接收前由用户调用）
  *
  * @param path 目录路径
  */
-void ymodem_set_rx_path(const char *path);
+void mk_ymodem_set_rx_path(const char *path);
 
 /* ================================================================
  * 状态机驱动 API
@@ -230,7 +230,7 @@ void ymodem_set_rx_path(const char *path);
  * @param buf   包数据缓冲区
  * @param rx_sz 包大小，0 表示超时
  */
-void ymodem_rx_put(char *buf, size_t rx_sz);
+void mk_ymodem_rx_put(char *buf, size_t rx_sz);
 
 /**
  * @brief Ymodem 发送状态机入口
@@ -240,22 +240,22 @@ void ymodem_rx_put(char *buf, size_t rx_sz);
  * @param buf   包数据缓冲区
  * @param rx_sz 包大小，0 表示超时
  */
-void ymodem_tx_put(char *buf, size_t rx_sz);
+void mk_ymodem_tx_put(char *buf, size_t rx_sz);
 
 /**
  * @brief 获取当前接收状态
  */
-ymodem_rx_state_t ymodem_rx_get_state(void);
+mk_ymodem_rx_state_t mk_ymodem_rx_get_state(void);
 
 /**
  * @brief 获取当前发送状态
  */
-ymodem_tx_state_t ymodem_tx_get_state(void);
+mk_ymodem_tx_state_t mk_ymodem_tx_get_state(void);
 
 /**
  * @brief 重置状态机到 IDLE
  */
-void ymodem_reset(void);
+void mk_ymodem_reset(void);
 
 /* ================================================================
  * 传输循环 API（高层封装）
@@ -275,7 +275,7 @@ void ymodem_reset(void);
  * @param timeout_ms 首字节超时 (ms)，0=永久等待
  * @return int 实际读取字节数，0=超时，负值=错误
  */
-int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms);
+int mk_ymodem_read_packet(mk_chardev_t *uart, char *buf, size_t size, int timeout_ms);
 
 /**
  * @brief 执行 Ymodem 接收流程
@@ -286,19 +286,19 @@ int ymodem_read_packet(chardev_t *uart, char *buf, size_t size, int timeout_ms);
  * @param uart 字符设备
  * @return YMODEM_OK 成功，YMODEM_ERR 失败
  */
-int ymodem_run_rx(chardev_t *uart);
+int mk_ymodem_run_rx(mk_chardev_t *uart);
 
 /**
  * @brief 执行 Ymodem 发送流程
  *
  * 完整的发送协议循环: 等待接收方请求并发送所有数据包。
  * 使用注册的 tx callbacks 进行文件操作。
- * 调用前需要先通过 ymodem_tx_set_file() 设置要发送的文件。
+ * 调用前需要先通过 mk_ymodem_tx_set_file() 设置要发送的文件。
  *
  * @param uart 字符设备
  * @return YMODEM_OK 成功，YMODEM_ERR 失败
  */
-int ymodem_run_tx(chardev_t *uart);
+int mk_ymodem_run_tx(mk_chardev_t *uart);
 
 /* ================================================================
  * 测试钩子（仅 CONFIG_KNL_TEST 时可用）
@@ -309,7 +309,7 @@ int ymodem_run_tx(chardev_t *uart);
 /**
  * @brief 设置测试模式的输出捕获回调
  *
- * 替换 __putchar/__putbuf 的默认行为（console_putc_raw），
+ * 替换 __putchar/__putbuf 的默认行为（mk_console_putc_raw），
  * 改为调用测试提供的回调函数，便于验证状态机输出。
  *
  * @param putc_fn  单字符输出回调（NULL 恢复默认）
@@ -329,7 +329,7 @@ void ymodem_test_get_capture(char *buf, size_t *len);
 /**
  * @brief 清空测试捕获缓冲区
  */
-void ymodem_test_clear_capture(void);
+void mk_ymodem_test_clear_capture(void);
 
 /**
  * @brief 公开内部 CRC16 计算函数供测试

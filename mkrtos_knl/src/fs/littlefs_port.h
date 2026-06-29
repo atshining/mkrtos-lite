@@ -9,8 +9,8 @@
  *
  * 通过 LFS_DEFINES 宏引入，在 lfs_util.h 的默认定义之前生效。
  * - LFS_MALLOC/LFS_FREE : 使用内核 kmem
- * - assert              : 使用项目自带的 assert（内联 printk + dumpstack）
- * - LFS_DEBUG/WARN/ERROR: 重定向到内核 printk
+ * - assert              : 使用项目自带的 assert（内联 mk_printk + dumpstack）
+ * - LFS_DEBUG/WARN/ERROR: 重定向到内核 mk_printk
  * - LFS_THREADSAFE      : 由 Kconfig (VFS_LITTLEFS_THREADSAFE) 控制
  */
 #pragma once
@@ -55,11 +55,11 @@ static inline size_t strcspn(const char *s, const char *reject)
 /* ================================================================
  * 内存分配 — 使用内核 kmem
  * ================================================================ */
-#define LFS_MALLOC(sz)  kmem_alloc(sz)
-#define LFS_FREE(p)     kmem_free(p)
+#define LFS_MALLOC(sz)  mk_kmem_alloc(sz)
+#define LFS_FREE(p)     mk_kmem_free(p)
 
 /* ================================================================
- * 断言 — 使用项目自带 assert.h（printk + dumpstack + 死循环）
+ * 断言 — 使用项目自带 assert.h（mk_printk + dumpstack + 死循环）
  * ================================================================ */
 /* LFS_NO_ASSERT 不定义，启用断言 */
 
@@ -79,14 +79,14 @@ static inline size_t strcspn(const char *s, const char *reject)
 #endif
 
 /* ================================================================
- * 调试日志 — 重定向到内核 printk
+ * 调试日志 — 重定向到内核 mk_printk
  *
- * printk 不自动追加换行，格式末尾显式添加 \n。
+ * mk_printk 不自动追加换行，格式末尾显式添加 \n。
  * 尾部的 "" 参数用于吸收空参数列表，确保 fmt 始终有效。
  * ================================================================ */
 #ifndef LFS_DEBUG
 #define LFS_DEBUG_(fmt, ...) \
-    printk("%s:%d:debug: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
+    mk_printk("%s:%d:debug: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
 #define LFS_DEBUG(...) LFS_DEBUG_(__VA_ARGS__, "")
 #endif
 
@@ -95,7 +95,7 @@ static inline size_t strcspn(const char *s, const char *reject)
  * ================================================================ */
 #ifndef LFS_WARN
 #define LFS_WARN_(fmt, ...) \
-    printk("%s:%d:warn: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
+    mk_printk("%s:%d:warn: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
 #define LFS_WARN(...) LFS_WARN_(__VA_ARGS__, "")
 #endif
 
@@ -104,7 +104,7 @@ static inline size_t strcspn(const char *s, const char *reject)
  * ================================================================ */
 #ifndef LFS_ERROR
 #define LFS_ERROR_(fmt, ...) \
-    printk("%s:%d:error: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
+    mk_printk("%s:%d:error: " fmt "%s\n", __FILE__, __LINE__, __VA_ARGS__)
 #define LFS_ERROR(...) LFS_ERROR_(__VA_ARGS__, "")
 #endif
 

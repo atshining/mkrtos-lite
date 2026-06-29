@@ -8,10 +8,10 @@
  * @copyright Copyright (c) 2024
  *
  * 约束:
- *  - idle 线程 (prio = THREAD_KNL_PRIO = 2) 绝不能调用
- *    schedule_timeout / wait_event_timeout 等会将其移出就绪队列的函数
- *  - 辅助线程优先级必须 > THREAD_KNL_PRIO 以确保立即调度
- *  - 测试中的延迟使用 timer_t 回调，适配 full-tickless 模式
+ *  - idle 线程 (prio = MK_THREAD_KNL_PRIO = 2) 绝不能调用
+ *    mk_schedule_timeout / MK_WAIT_EVENT_TIMEOUT 等会将其移出就绪队列的函数
+ *  - 辅助线程优先级必须 > MK_THREAD_KNL_PRIO 以确保立即调度
+ *  - 测试中的延迟使用 mk_timer_t 回调，适配 full-tickless 模式
  */
 #include <test.h>
 #include <wait.h>
@@ -22,10 +22,10 @@
 #include <kmem.h>
 #include <asm/thread_arch.h>
 
-#define TEST_PRIO (THREAD_KNL_PRIO + 1)
+#define TEST_PRIO (MK_THREAD_KNL_PRIO + 1)
 
 /* ================================================================
- * 测试 1: schedule_timeout 基本超时
+ * 测试 1: mk_schedule_timeout 基本超时
  * ================================================================ */
 
 static volatile umword_t g_st_basic_elapsed;
@@ -34,33 +34,33 @@ static volatile int g_st_basic_done;
 static void st_basic_entry(void *arg)
 {
     (void)arg;
-    umword_t start = sys_tick_cnt_get();
-    mword_t ret = schedule_timeout(50);
-    g_st_basic_elapsed = sys_tick_cnt_get() - start;
+    umword_t start = mk_sys_tick_cnt_get();
+    mword_t ret = mk_schedule_timeout(50);
+    g_st_basic_elapsed = mk_sys_tick_cnt_get() - start;
     g_st_basic_done = (ret == 0) ? 1 : -1;
 }
 
 static int test_schedule_timeout_basic(void)
 {
-    thread_t *helper;
+    mk_thread_t *helper;
 
-    /* 重同步时钟：timer 测试套件中的 time_advance_to()
+    /* 重同步时钟：timer 测试套件中的 mk_time_advance_to()
      * 会大幅推进 g_time_ns，导致时间基准偏离硬件 */
-    time_reset_ns();
+    mk_time_reset_ns();
 
     g_st_basic_elapsed = 0;
     g_st_basic_done = 0;
 
-    helper = thread_create_run(1024, TEST_PRIO, st_basic_entry, NULL);
+    helper = mk_thread_create_run(1024, TEST_PRIO, st_basic_entry, NULL);
     TEST_ASSERT(helper != NULL, "helper thread creation");
 
     while (g_st_basic_done == 0)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_st_basic_done == 1 || g_st_basic_elapsed >= 30,
-                "schedule_timeout should return 0 or elapsed close to 50");
+                "mk_schedule_timeout should return 0 or elapsed close to 50");
     TEST_ASSERT(g_st_basic_elapsed >= 30, "should sleep at least ~30 ticks");
     TEST_ASSERT(g_st_basic_elapsed <= 100, "should not sleep > ~100 ticks");
 
@@ -68,50 +68,50 @@ static int test_schedule_timeout_basic(void)
 }
 
 /* ================================================================
- * 测试 2: schedule_timeout(WAIT_FOREVER) 永久等待 + wake_up 唤醒
+ * 测试 2: mk_schedule_timeout(MK_WAIT_FOREVER) 永久等待 + mk_wake_up 唤醒
  * ================================================================ */
 
-static wait_queue_t g_wq_forever;
+static mk_wait_queue_t g_wq_forever;
 static volatile int g_forever_woken;
 static volatile mword_t g_forever_ret;
 
 static void forever_waiter_entry(void *arg)
 {
     (void)arg;
-    g_forever_ret = __wait_event_sleep(&g_wq_forever, WAIT_FOREVER);
+    g_forever_ret = __mk_wait_event_sleep(&g_wq_forever, MK_WAIT_FOREVER);
     g_forever_woken = 1;
 }
 
 /* 延迟后唤醒永久等待者 */
-static timer_t g_forever_wake_timer;
+static mk_timer_t g_forever_wake_timer;
 
-static bool_t forever_wake_cb(timer_t *tmr, void *arg)
+static bool_t forever_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
-    return wake_up(&g_wq_forever);
+    return mk_wake_up(&g_wq_forever);
 }
 
 static int test_schedule_timeout_infinite_wake(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_forever);
+    mk_wait_queue_init(&g_wq_forever);
     g_forever_woken = 0;
     g_forever_ret = 0;
 
     /* 启动延迟定时器 — 30 ticks 后唤醒 */
-    timer_init(&g_forever_wake_timer, forever_wake_cb, NULL);
-    timer_start(&g_forever_wake_timer,
+    mk_timer_init(&g_forever_wake_timer, forever_wake_cb, NULL);
+    mk_timer_start(&g_forever_wake_timer,
                 (uint64_t)30 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
     /* 创建 waiter — 永久阻塞 */
-    waiter = thread_create_run(1024, TEST_PRIO, forever_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, forever_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_forever_woken)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_forever_woken == 1, "waiter should have been woken");
@@ -121,10 +121,10 @@ static int test_schedule_timeout_infinite_wake(void)
 }
 
 /* ================================================================
- * 测试 3: schedule_timeout 被提前唤醒返回剩余 tick
+ * 测试 3: mk_schedule_timeout 被提前唤醒返回剩余 tick
  * ================================================================ */
 
-static wait_queue_t g_wq_remaining;
+static mk_wait_queue_t g_wq_remaining;
 static volatile mword_t g_remaining_ret;
 static volatile umword_t g_remaining_elapsed;
 static volatile int g_remaining_done;
@@ -132,40 +132,40 @@ static volatile int g_remaining_done;
 static void remaining_waiter_entry(void *arg)
 {
     (void)arg;
-    umword_t start = sys_tick_cnt_get();
-    g_remaining_ret = __wait_event_sleep(&g_wq_remaining, 200);
-    g_remaining_elapsed = sys_tick_cnt_get() - start;
+    umword_t start = mk_sys_tick_cnt_get();
+    g_remaining_ret = __mk_wait_event_sleep(&g_wq_remaining, 200);
+    g_remaining_elapsed = mk_sys_tick_cnt_get() - start;
     g_remaining_done = 1;
 }
 
-static timer_t g_remaining_wake_timer;
+static mk_timer_t g_remaining_wake_timer;
 
-static bool_t remaining_wake_cb(timer_t *tmr, void *arg)
+static bool_t remaining_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
-    return wake_up(&g_wq_remaining);
+    return mk_wake_up(&g_wq_remaining);
 }
 
 static int test_schedule_timeout_early_wake(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_remaining);
+    mk_wait_queue_init(&g_wq_remaining);
     g_remaining_done = 0;
 
     /* 启动提前唤醒定时器 — 50 ticks 后唤醒 */
-    timer_init(&g_remaining_wake_timer, remaining_wake_cb, NULL);
-    timer_start(&g_remaining_wake_timer,
+    mk_timer_init(&g_remaining_wake_timer, remaining_wake_cb, NULL);
+    mk_timer_start(&g_remaining_wake_timer,
                 (uint64_t)50 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
     /* 创建 waiter — 将阻塞 200 ticks，但会被提前唤醒 */
-    waiter = thread_create_run(1024, TEST_PRIO, remaining_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, remaining_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_remaining_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_remaining_ret > 0,
@@ -177,49 +177,49 @@ static int test_schedule_timeout_early_wake(void)
 }
 
 /* ================================================================
- * 测试 4: wake_up 唤醒单个等待者
+ * 测试 4: mk_wake_up 唤醒单个等待者
  * ================================================================ */
 
-static wait_queue_t g_wq_single;
+static mk_wait_queue_t g_wq_single;
 static volatile int g_single_flag;
 static volatile int g_single_resumed;
 
 static void single_waiter_entry(void *arg)
 {
     (void)arg;
-    wait_event(&g_wq_single, g_single_flag != 0);
+    MK_WAIT_EVENT(&g_wq_single, g_single_flag != 0);
     g_single_resumed = 1;
 }
 
-static timer_t g_single_wake_timer;
+static mk_timer_t g_single_wake_timer;
 
-static bool_t single_wake_cb(timer_t *tmr, void *arg)
+static bool_t single_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
     g_single_flag = 1;
-    return wake_up(&g_wq_single);
+    return mk_wake_up(&g_wq_single);
 }
 
 static int test_wake_up_single(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_single);
+    mk_wait_queue_init(&g_wq_single);
     g_single_flag = 0;
     g_single_resumed = 0;
 
     /* 延迟定时器 — 20 ticks 后设置条件并唤醒 */
-    timer_init(&g_single_wake_timer, single_wake_cb, NULL);
-    timer_start(&g_single_wake_timer,
+    mk_timer_init(&g_single_wake_timer, single_wake_cb, NULL);
+    mk_timer_start(&g_single_wake_timer,
                 (uint64_t)20 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
-    waiter = thread_create_run(1024, TEST_PRIO, single_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, single_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_single_resumed)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_single_resumed == 1, "waiter should have resumed");
@@ -228,54 +228,54 @@ static int test_wake_up_single(void)
 }
 
 /* ================================================================
- * 测试 5: wake_up_all 唤醒所有等待者
+ * 测试 5: mk_wake_up_all 唤醒所有等待者
  * ================================================================ */
 
-static wait_queue_t g_wq_all;
+static mk_wait_queue_t g_wq_all;
 static volatile int g_all_flag;
 static volatile int g_all_resumed_count;
 
 static void all_waiter_entry(void *arg)
 {
     (void)arg;
-    wait_event(&g_wq_all, g_all_flag != 0);
+    MK_WAIT_EVENT(&g_wq_all, g_all_flag != 0);
     g_all_resumed_count++;
 }
 
-static timer_t g_all_wake_timer;
+static mk_timer_t g_all_wake_timer;
 
-static bool_t all_wake_cb(timer_t *tmr, void *arg)
+static bool_t all_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
     g_all_flag = 1;
-    return wake_up_all(&g_wq_all);
+    return mk_wake_up_all(&g_wq_all);
 }
 
 static int test_wake_up_all(void)
 {
-    thread_t *w1, *w2, *w3;
+    mk_thread_t *w1, *w2, *w3;
 
-    wait_queue_init(&g_wq_all);
+    mk_wait_queue_init(&g_wq_all);
     g_all_flag = 0;
     g_all_resumed_count = 0;
 
-    /* 创建 3 个等待者 — 全部阻塞在 wait_event */
-    w1 = thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
+    /* 创建 3 个等待者 — 全部阻塞在 MK_WAIT_EVENT */
+    w1 = mk_thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
     TEST_ASSERT(w1 != NULL, "waiter 1 creation");
-    w2 = thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
+    w2 = mk_thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
     TEST_ASSERT(w2 != NULL, "waiter 2 creation");
-    w3 = thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
+    w3 = mk_thread_create_run(1024, TEST_PRIO, all_waiter_entry, NULL);
     TEST_ASSERT(w3 != NULL, "waiter 3 creation");
 
     /* 延迟后一次性唤醒所有等待者 */
-    timer_init(&g_all_wake_timer, all_wake_cb, NULL);
-    timer_start(&g_all_wake_timer,
+    mk_timer_init(&g_all_wake_timer, all_wake_cb, NULL);
+    mk_timer_start(&g_all_wake_timer,
                 (uint64_t)20 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
     while (g_all_resumed_count < 3)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_all_resumed_count == 3, "all 3 waiters should have resumed");
@@ -284,22 +284,22 @@ static int test_wake_up_all(void)
 }
 
 /* ================================================================
- * 测试 6: wake_up 对空队列安全
+ * 测试 6: mk_wake_up 对空队列安全
  * ================================================================ */
 
 static int test_wake_up_empty(void)
 {
-    wait_queue_t wq;
-    wait_queue_init(&wq);
+    mk_wait_queue_t wq;
+    mk_wait_queue_init(&wq);
 
-    wake_up(&wq);
-    wake_up_all(&wq);
+    mk_wake_up(&wq);
+    mk_wake_up_all(&wq);
 
     return 0;
 }
 
 /* ================================================================
- * 测试 7: wait_event_timeout 条件立即为真
+ * 测试 7: MK_WAIT_EVENT_TIMEOUT 条件立即为真
  * ================================================================ */
 
 static volatile umword_t g_imm_elapsed;
@@ -307,28 +307,28 @@ static volatile int g_imm_ret_positive;
 
 static void immediate_waiter_entry(void *arg)
 {
-    wait_queue_t *wq = (wait_queue_t *)arg;
-    umword_t start = sys_tick_cnt_get();
-    mword_t ret = wait_event_timeout(wq, 1, 100);
-    g_imm_elapsed = sys_tick_cnt_get() - start;
+    mk_wait_queue_t *wq = (mk_wait_queue_t *)arg;
+    umword_t start = mk_sys_tick_cnt_get();
+    mword_t ret = MK_WAIT_EVENT_TIMEOUT(wq, 1, 100);
+    g_imm_elapsed = mk_sys_tick_cnt_get() - start;
     g_imm_ret_positive = (ret > 0) ? 1 : 0;
 }
 
 static int test_wait_event_timeout_immediate(void)
 {
-    wait_queue_t wq;
-    thread_t *waiter;
+    mk_wait_queue_t wq;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&wq);
+    mk_wait_queue_init(&wq);
     g_imm_elapsed = 0;
     g_imm_ret_positive = -1;
 
-    waiter = thread_create_run(1024, TEST_PRIO, immediate_waiter_entry, &wq);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, immediate_waiter_entry, &wq);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (g_imm_ret_positive == -1)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_imm_ret_positive == 1,
@@ -340,10 +340,10 @@ static int test_wait_event_timeout_immediate(void)
 }
 
 /* ================================================================
- * 测试 8: wait_event_timeout 超时到期
+ * 测试 8: MK_WAIT_EVENT_TIMEOUT 超时到期
  * ================================================================ */
 
-static wait_queue_t g_wq_expire;
+static mk_wait_queue_t g_wq_expire;
 static volatile int g_expire_flag;
 static volatile umword_t g_expire_elapsed;
 static volatile int g_expire_ret_zero;
@@ -352,28 +352,28 @@ static volatile int g_expire_done;
 static void expire_waiter_entry(void *arg)
 {
     (void)arg;
-    umword_t start = sys_tick_cnt_get();
-    mword_t ret = wait_event_timeout(&g_wq_expire,
+    umword_t start = mk_sys_tick_cnt_get();
+    mword_t ret = MK_WAIT_EVENT_TIMEOUT(&g_wq_expire,
                                      g_expire_flag != 0, 50);
-    g_expire_elapsed = sys_tick_cnt_get() - start;
+    g_expire_elapsed = mk_sys_tick_cnt_get() - start;
     g_expire_ret_zero = (ret == 0) ? 1 : 0;
     g_expire_done = 1;
 }
 
 static int test_wait_event_timeout_expires(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_expire);
+    mk_wait_queue_init(&g_wq_expire);
     g_expire_flag = 0;
     g_expire_done = 0;
 
-    waiter = thread_create_run(1024, TEST_PRIO, expire_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, expire_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_expire_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_expire_ret_zero == 1 || g_expire_elapsed >= 45,
@@ -385,10 +385,10 @@ static int test_wait_event_timeout_expires(void)
 }
 
 /* ================================================================
- * 测试 9: wait_event_timeout 条件在超时前被满足
+ * 测试 9: MK_WAIT_EVENT_TIMEOUT 条件在超时前被满足
  * ================================================================ */
 
-static wait_queue_t g_wq_woken;
+static mk_wait_queue_t g_wq_woken;
 static volatile int g_woken_flag;
 static volatile int g_woken_ret_positive;
 static volatile umword_t g_woken_elapsed;
@@ -397,48 +397,48 @@ static volatile int g_woken_done;
 static void woken_waiter_entry(void *arg)
 {
     (void)arg;
-    umword_t start = sys_tick_cnt_get();
-    mword_t ret = wait_event_timeout(&g_wq_woken,
+    umword_t start = mk_sys_tick_cnt_get();
+    mword_t ret = MK_WAIT_EVENT_TIMEOUT(&g_wq_woken,
                                      g_woken_flag != 0, 200);
-    g_woken_elapsed = sys_tick_cnt_get() - start;
+    g_woken_elapsed = mk_sys_tick_cnt_get() - start;
     g_woken_ret_positive = (ret > 0) ? 1 : 0;
     g_woken_done = 1;
 }
 
-static timer_t g_woken_wake_timer;
+static mk_timer_t g_woken_wake_timer;
 
-static bool_t woken_wake_cb(timer_t *tmr, void *arg)
+static bool_t woken_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
     g_woken_flag = 1;
-    return wake_up(&g_wq_woken);
+    return mk_wake_up(&g_wq_woken);
 }
 
 static int test_wait_event_timeout_woken(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_woken);
+    mk_wait_queue_init(&g_wq_woken);
     g_woken_flag = 0;
     g_woken_ret_positive = -1;
     g_woken_done = 0;
 
     /* 提前唤醒定时器 — 50 ticks 后唤醒 */
-    timer_init(&g_woken_wake_timer, woken_wake_cb, NULL);
-    timer_start(&g_woken_wake_timer,
+    mk_timer_init(&g_woken_wake_timer, woken_wake_cb, NULL);
+    mk_timer_start(&g_woken_wake_timer,
                 (uint64_t)50 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
-    waiter = thread_create_run(1024, TEST_PRIO, woken_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, woken_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_woken_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_woken_ret_positive == 1,
-                "wait_event_timeout should return >0 when woken before timeout");
+                "MK_WAIT_EVENT_TIMEOUT should return >0 when woken before timeout");
     TEST_ASSERT(g_woken_elapsed < 150,
                 "should not have slept the full timeout");
 
@@ -446,49 +446,49 @@ static int test_wait_event_timeout_woken(void)
 }
 
 /* ================================================================
- * 测试 10: wait_event 无限等待
+ * 测试 10: MK_WAIT_EVENT 无限等待
  * ================================================================ */
 
-static wait_queue_t g_wq_infinite;
+static mk_wait_queue_t g_wq_infinite;
 static volatile int g_infinite_flag;
 static volatile int g_infinite_resumed;
 
 static void infinite_waiter_entry(void *arg)
 {
     (void)arg;
-    wait_event(&g_wq_infinite, g_infinite_flag != 0);
+    MK_WAIT_EVENT(&g_wq_infinite, g_infinite_flag != 0);
     g_infinite_resumed = 1;
 }
 
-static timer_t g_infinite_wake_timer;
+static mk_timer_t g_infinite_wake_timer;
 
-static bool_t infinite_wake_cb(timer_t *tmr, void *arg)
+static bool_t infinite_wake_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
     g_infinite_flag = 1;
-    return wake_up(&g_wq_infinite);
+    return mk_wake_up(&g_wq_infinite);
 }
 
 static int test_wait_event_infinite(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_infinite);
+    mk_wait_queue_init(&g_wq_infinite);
     g_infinite_flag = 0;
     g_infinite_resumed = 0;
 
     /* 延迟定时器 — 30 ticks 后唤醒 */
-    timer_init(&g_infinite_wake_timer, infinite_wake_cb, NULL);
-    timer_start(&g_infinite_wake_timer,
+    mk_timer_init(&g_infinite_wake_timer, infinite_wake_cb, NULL);
+    mk_timer_start(&g_infinite_wake_timer,
                 (uint64_t)30 * (1000000000ULL / CONFIG_SYS_SCHE_HZ));
 
-    waiter = thread_create_run(1024, TEST_PRIO, infinite_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, infinite_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_infinite_resumed)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_infinite_resumed == 1,
@@ -498,7 +498,7 @@ static int test_wait_event_infinite(void)
 }
 
 /* ================================================================
- * 测试 11: 多个线程独立调用 schedule_timeout
+ * 测试 11: 多个线程独立调用 mk_schedule_timeout
  * ================================================================ */
 
 static volatile umword_t g_multi_elapsed[3];
@@ -523,29 +523,29 @@ static void multi_sleeper_entry(void *arg)
         break;
     }
 
-    umword_t start = sys_tick_cnt_get();
-    mword_t ret = schedule_timeout(delay);
-    g_multi_elapsed[idx] = sys_tick_cnt_get() - start;
+    umword_t start = mk_sys_tick_cnt_get();
+    mword_t ret = mk_schedule_timeout(delay);
+    g_multi_elapsed[idx] = mk_sys_tick_cnt_get() - start;
     g_multi_ret_zero[idx] = (ret == 0) ? 1 : 0;
     g_multi_done_count++;
 }
 
 static int test_schedule_timeout_multiple(void)
 {
-    thread_t *t0, *t1, *t2;
+    mk_thread_t *t0, *t1, *t2;
 
     g_multi_done_count = 0;
 
-    t0 = thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)0);
+    t0 = mk_thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)0);
     TEST_ASSERT(t0 != NULL, "sleeper 0 creation");
-    t1 = thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)1);
+    t1 = mk_thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)1);
     TEST_ASSERT(t1 != NULL, "sleeper 1 creation");
-    t2 = thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)2);
+    t2 = mk_thread_create_run(1024, TEST_PRIO, multi_sleeper_entry, (void *)2);
     TEST_ASSERT(t2 != NULL, "sleeper 2 creation");
 
     while (g_multi_done_count < 3)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_multi_ret_zero[0] == 1 || g_multi_elapsed[0] >= 10,
@@ -569,7 +569,7 @@ static int test_schedule_timeout_multiple(void)
  * 测试 12: 超时后等待队列清理
  * ================================================================ */
 
-static wait_queue_t g_wq_cleanup;
+static mk_wait_queue_t g_wq_cleanup;
 static volatile int g_cleanup_flag;
 static volatile int g_cleanup_bwq_null;
 static volatile int g_cleanup_done;
@@ -578,40 +578,40 @@ static void cleanup_waiter_entry(void *arg)
 {
     (void)arg;
 
-    wait_event_timeout(&g_wq_cleanup, g_cleanup_flag != 0, 50);
+    MK_WAIT_EVENT_TIMEOUT(&g_wq_cleanup, g_cleanup_flag != 0, 50);
 
-    thread_t *cur = thread_get_current();
+    mk_thread_t *cur = mk_thread_get_current();
     g_cleanup_bwq_null = (cur->blocking_wq == NULL) ? 1 : 0;
     g_cleanup_done = 1;
 }
 
 static int test_timeout_wq_cleanup(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_cleanup);
+    mk_wait_queue_init(&g_wq_cleanup);
     g_cleanup_flag = 0;
     g_cleanup_bwq_null = 0;
     g_cleanup_done = 0;
 
-    waiter = thread_create_run(1024, TEST_PRIO, cleanup_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, cleanup_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "waiter thread creation");
 
     while (!g_cleanup_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_cleanup_bwq_null == 1,
                 "blocking_wq should be NULL after timeout");
-    TEST_ASSERT(slist_is_empty(&g_wq_cleanup.wait_list),
+    TEST_ASSERT(mk_slist_is_empty(&g_wq_cleanup.wait_list),
                 "wait queue should be empty after timeout");
 
     return 0;
 }
 
 /* ================================================================
- * 测试 13: thread_signal_wakeup — 信号唤醒
+ * 测试 13: mk_thread_signal_wakeup — 信号唤醒
  * ================================================================ */
 
 static volatile mword_t g_signal_test_ret;
@@ -620,34 +620,34 @@ static volatile int g_signal_test_done;
 static void signal_waiter_entry(void *arg)
 {
     (void)arg;
-    g_signal_test_ret = schedule_timeout(100);
+    g_signal_test_ret = mk_schedule_timeout(100);
     g_signal_test_done = 1;
 }
 
 static int test_signal_wakeup_basic(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    time_reset_ns();
+    mk_time_reset_ns();
 
     g_signal_test_ret = 0;
     g_signal_test_done = 0;
 
-    waiter = thread_create_run(1024, TEST_PRIO, signal_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, signal_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "signal waiter thread creation");
 
     /* 等待 waiter 进入 sleep */
-    while (thread_get_status(waiter) != (THREAD_SUSPEND))
+    while (mk_thread_get_status(waiter) != (MK_THREAD_SUSPEND))
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     /* 发送信号 */
-    thread_signal_wakeup(waiter);
+    mk_thread_signal_wakeup(waiter);
 
     while (!g_signal_test_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_signal_test_ret == -EINTR,
@@ -657,7 +657,7 @@ static int test_signal_wakeup_basic(void)
 }
 
 /* ================================================================
- * 测试 14: thread_force_wakeup — 强制唤醒
+ * 测试 14: mk_thread_force_wakeup — 强制唤醒
  * ================================================================ */
 
 static volatile mword_t g_force_test_ret;
@@ -666,30 +666,30 @@ static volatile int g_force_test_done;
 static void force_waiter_entry(void *arg)
 {
     (void)arg;
-    g_force_test_ret = schedule_timeout(WAIT_FOREVER);
+    g_force_test_ret = mk_schedule_timeout(MK_WAIT_FOREVER);
     g_force_test_done = 1;
 }
 
 static int test_force_wakeup_basic(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
     g_force_test_ret = 0;
     g_force_test_done = 0;
 
-    waiter = thread_create_run(1024, TEST_PRIO, force_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, force_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "force waiter thread creation");
 
-    while (thread_get_status(waiter) != (THREAD_SUSPEND))
+    while (mk_thread_get_status(waiter) != (MK_THREAD_SUSPEND))
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
-    thread_force_wakeup(waiter);
+    mk_thread_force_wakeup(waiter);
 
     while (!g_force_test_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_force_test_ret == -ECANCELED,
@@ -699,10 +699,10 @@ static int test_force_wakeup_basic(void)
 }
 
 /* ================================================================
- * 测试 15: wait_event_timeout 被信号唤醒
+ * 测试 15: MK_WAIT_EVENT_TIMEOUT 被信号唤醒
  * ================================================================ */
 
-static wait_queue_t g_wq_intr;
+static mk_wait_queue_t g_wq_intr;
 static volatile int g_intr_flag;
 static volatile mword_t g_intr_ret;
 static volatile int g_intr_done;
@@ -710,42 +710,42 @@ static volatile int g_intr_done;
 static void intr_waiter_entry(void *arg)
 {
     (void)arg;
-    g_intr_ret = wait_event_timeout(&g_wq_intr, g_intr_flag != 0, 200);
+    g_intr_ret = MK_WAIT_EVENT_TIMEOUT(&g_wq_intr, g_intr_flag != 0, 200);
     g_intr_done = 1;
 }
 
 static int test_wait_event_timeout_interrupt(void)
 {
-    thread_t *waiter;
+    mk_thread_t *waiter;
 
-    wait_queue_init(&g_wq_intr);
+    mk_wait_queue_init(&g_wq_intr);
     g_intr_flag = 0;
     g_intr_ret = 0;
     g_intr_done = 0;
 
-    waiter = thread_create_run(1024, TEST_PRIO, intr_waiter_entry, NULL);
+    waiter = mk_thread_create_run(1024, TEST_PRIO, intr_waiter_entry, NULL);
     TEST_ASSERT(waiter != NULL, "interrupt waiter thread creation");
 
-    while (thread_get_status(waiter) != (THREAD_SUSPEND))
+    while (mk_thread_get_status(waiter) != (MK_THREAD_SUSPEND))
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
-    thread_signal_wakeup(waiter);
+    mk_thread_signal_wakeup(waiter);
 
     while (!g_intr_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_intr_ret == -EINTR,
-                "interrupted wait_event_timeout should return -EINTR");
+                "interrupted MK_WAIT_EVENT_TIMEOUT should return -EINTR");
 
     return 0;
 }
 
 /* ================================================================
- * 测试 16: schedule_timeout_ns 基本超时（纳秒精度）
+ * 测试 16: mk_schedule_timeout_ns 基本超时（纳秒精度）
  * ================================================================ */
 
 static volatile int g_ns_done;
@@ -754,29 +754,29 @@ static volatile int64_t g_ns_ret;
 static void ns_waiter_entry(void *arg)
 {
     (void)arg;
-    g_ns_ret = schedule_timeout_ns(5000000); /* 5ms */
+    g_ns_ret = mk_schedule_timeout_ns(5000000); /* 5ms */
     g_ns_done = 1;
 }
 
 static int test_schedule_timeout_ns_basic(void)
 {
-    thread_t *helper;
+    mk_thread_t *helper;
 
-    time_reset_ns();
+    mk_time_reset_ns();
 
     g_ns_done = 0;
     g_ns_ret = 0;
 
-    helper = thread_create_run(1024, TEST_PRIO, ns_waiter_entry, NULL);
+    helper = mk_thread_create_run(1024, TEST_PRIO, ns_waiter_entry, NULL);
     TEST_ASSERT(helper != NULL, "ns waiter thread creation");
 
     while (!g_ns_done)
     {
-        thread_schedule();
+        mk_thread_schedule();
     }
 
     TEST_ASSERT(g_ns_ret == 0,
-                "schedule_timeout_ns should return 0 on timeout");
+                "mk_schedule_timeout_ns should return 0 on timeout");
 
     return 0;
 }
@@ -790,7 +790,7 @@ static test_case_t wait_tests[] = {
     {"schedule_timeout_infinite_wake", test_schedule_timeout_infinite_wake},
     {"schedule_timeout_early_wake", test_schedule_timeout_early_wake},
     {"wake_up_single", test_wake_up_single},
-    {"wake_up_all", test_wake_up_all},
+    {"mk_wake_up_all", test_wake_up_all},
     {"wake_up_empty", test_wake_up_empty},
     {"wait_event_timeout_immediate", test_wait_event_timeout_immediate},
     {"wait_event_timeout_expires", test_wait_event_timeout_expires},

@@ -8,11 +8,11 @@
 @ =====================================================================
 @ PendSV_Handler — ISR 路径的上下文切换
 @
-@ 由 thread_schedule() 在 Handler 模式（ISR）中通过写 ICSR 触发。
+@ 由 mk_thread_schedule() 在 Handler 模式（ISR）中通过写 ICSR 触发。
 @ 利用硬件异常机制自动管理异常帧，BX LR 正确清除 IRQ Active。
 @
 @ sp_info_t 布局（8 字节对齐）：user_sp[0] knl_sp[4] ctrl_reg[8] primask[12]
-@ scheduler_t 布局：next_sche[0] cur_sche[4] ...
+@ mk_scheduler_t 布局：next_sche[0] cur_sche[4] ...
 @ =====================================================================
 PendSV_Handler:
 		CPSID   I
@@ -108,7 +108,7 @@ PendSV_Handler:
  */
 deferred_callback_entry:
 		PUSH    {R1, R4-R11, LR}       @ 保存原始 PC (R1) + 被调用者寄存器
-		BL      thread_get_current
-		BL      deferred_callback_dispatch  @ R0 = thread_t*
+		BL      mk_thread_get_current
+		BL      deferred_callback_dispatch  @ R0 = mk_thread_t*
 		POP     {R1, R4-R11, LR}       @ 恢复上下文
 		BX      R1                      @ 跳转至原始 PC（或被回调修改的地址）

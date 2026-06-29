@@ -9,9 +9,9 @@
  * - 回调中停止/重启动定时器
  * - 多个并发定时器
  * - 边界条件（零超时、短超时、空链表）
- * - timer_next_expiry_ns()
- * - time_now_ns() 单调性
- * - timer_is_active() 状态查询
+ * - mk_timer_next_expiry_ns()
+ * - mk_time_now_ns() 单调性
+ * - mk_timer_is_active() 状态查询
  */
 
 #include <test.h>
@@ -25,13 +25,13 @@
 
 /** 回调计数和最后触发的定时器（供测试回调使用） */
 static int g_cb_count;
-static timer_t *g_cb_last_timer;
+static mk_timer_t *g_cb_last_timer;
 static int g_cb_custom_flag; /**< 供特定测试用例设置/读取 */
 
 /**
  * @brief 标准测试回调 — 递增计数并记录触发的定时器
  */
-static bool_t test_cb_count(timer_t *tmr, void *arg)
+static bool_t test_cb_count(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
     g_cb_last_timer = tmr;
@@ -42,7 +42,7 @@ static bool_t test_cb_count(timer_t *tmr, void *arg)
 /**
  * @brief 带自定义标志的回调
  */
-static bool_t test_cb_flag(timer_t *tmr, void *arg)
+static bool_t test_cb_flag(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (arg)
@@ -56,10 +56,10 @@ static bool_t test_cb_flag(timer_t *tmr, void *arg)
 /**
  * @brief 自停止回调 — 在回调中停止自己
  */
-static bool_t test_cb_self_stop(timer_t *tmr, void *arg)
+static bool_t test_cb_self_stop(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
-    timer_stop(tmr);
+    mk_timer_stop(tmr);
     (void)arg;
     return FALSE;
 }
@@ -67,7 +67,7 @@ static bool_t test_cb_self_stop(timer_t *tmr, void *arg)
 /**
  * @brief 自重启动回调 — 仅首次触发时重新启动自己为单次定时器
  */
-static bool_t test_cb_self_restart(timer_t *tmr, void *arg)
+static bool_t test_cb_self_restart(mk_timer_t *tmr, void *arg)
 {
     /*
      * 仅第一次触发时重启（g_cb_count 由 test_reset_counters 归零后，
@@ -77,7 +77,7 @@ static bool_t test_cb_self_restart(timer_t *tmr, void *arg)
     g_cb_count++;
     if (g_cb_count == 1)
     {
-        timer_start(tmr, 1000000ULL); /* 1 ms */
+        mk_timer_start(tmr, 1000000ULL); /* 1 ms */
     }
     (void)arg;
     return FALSE;
@@ -96,44 +96,44 @@ static void test_reset_counters(void)
 /**
  * @brief 模拟时间流逝并处理到期定时器（关中断环境模拟 ISR）
  *
- * 将真实时间 time_now_ns() 推进到 now_ns，模仿 SysTick ISR 先
- * 更新时间再调用 timer_process_expired 的行为。这样回调中调用
- * timer_start → time_now_ns() 会返回模拟时间，避免到期时间
+ * 将真实时间 mk_time_now_ns() 推进到 now_ns，模仿 SysTick ISR 先
+ * 更新时间再调用 mk_timer_process_expired 的行为。这样回调中调用
+ * mk_timer_start → mk_time_now_ns() 会返回模拟时间，避免到期时间
  * 与模拟时间脱节导致的死循环。
  *
- * 回调中 timer_start 可能通过 systick_reprogram → systick_arm
- * 重新使能硬件 SysTick。第二次 time_advance_to 确保在 cpulock_set
+ * 回调中 mk_timer_start 可能通过 mk_systick_reprogram → systick_arm
+ * 重新使能硬件 SysTick。第二次 mk_time_advance_to 确保在 mk_cpulock_set
  * 恢复中断前再次禁用 SysTick，防止硬件 ISR 在两次模拟到期之间
  * 意外触发，干扰 g_time_ns 和定时器状态的确定性。
  *
- * @note 使用 time_now_ns() 而非原始 now_ns 参数传递给
- * timer_process_expired，确保与 g_time_ns 一致。
- * time_advance_to() 仅当 now_ns > g_time_ns 时才推进时间 —
- * 若在 test 的 for 循环中 timer_start → systick_arm 已启用了
+ * @note 使用 mk_time_now_ns() 而非原始 now_ns 参数传递给
+ * mk_timer_process_expired，确保与 g_time_ns 一致。
+ * mk_time_advance_to() 仅当 now_ns > g_time_ns 时才推进时间 —
+ * 若在 test 的 for 循环中 mk_timer_start → systick_arm 已启用了
  * 硬件 SysTick，ISR 可能在两次调用之间触发并推进 g_time_ns，
  * 导致 now_ns 参数已经小于真实的 g_time_ns。
  * 此行为与实际 SysTick ISR 保持一致，后者始终传入 g_time_ns。
  */
 static void timer_simulate_expiry(uint64_t now_ns)
 {
-    mword_t status = cpulock_lock();
-    time_advance_to(now_ns);
+    mword_t status = mk_cpulock_lock();
+    mk_time_advance_to(now_ns);
     /*
-     * 使用 g_time_ns（time_now_ns 的返回值）作为当前时间，
-     * 而非原始 now_ns 参数。这样即使 time_advance_to 因
+     * 使用 g_time_ns（mk_time_now_ns 的返回值）作为当前时间，
+     * 而非原始 now_ns 参数。这样即使 mk_time_advance_to 因
      * now_ns <= g_time_ns 而未推进时间，也能确保
-     * timer_process_expired 使用正确的时间基准。
+     * mk_timer_process_expired 使用正确的时间基准。
      * 这与 SysTick ISR 的行为一致：始终传入 g_time_ns。
      */
-    timer_process_expired(time_now_ns());
+    mk_timer_process_expired(mk_time_now_ns());
     /*
      * 仅禁用被回调重新使能的 SysTick，不推进时间。
-     * 不能再用 time_advance_to(time_now_ns()) — 当 CYCCNT
-     * 正常工作时 time_now_ns() 始终 > g_time_ns，
+     * 不能再用 mk_time_advance_to(mk_time_now_ns()) — 当 CYCCNT
+     * 正常工作时 mk_time_now_ns() 始终 > g_time_ns，
      * 会导致 g_time_ns 被意外推进，破坏测试的时间控制精度。
      */
-    time_reset_ns();
-    cpulock_set(status);
+    mk_time_reset_ns();
+    mk_cpulock_set(status);
 }
 
 /* ================================================================
@@ -141,19 +141,19 @@ static void timer_simulate_expiry(uint64_t now_ns)
  * ================================================================ */
 
 /**
- * @brief 测试 timer_init 初始化状态
+ * @brief 测试 mk_timer_init 初始化状态
  */
 static int test_timer_init(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    TEST_ASSERT(tmr.state == TIMER_STOPPED, "init state should be STOPPED");
+    TEST_ASSERT(tmr.state == MK_TIMER_STOPPED, "init state should be STOPPED");
     TEST_ASSERT(tmr.expiry_ns == 0, "init expiry should be 0");
     TEST_ASSERT(tmr.period_ns == 0, "init period should be 0");
     TEST_ASSERT(tmr.callback == test_cb_count, "callback should match");
-    TEST_ASSERT(!timer_is_active(&tmr), "should not be active after init");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should not be active after init");
 
     return 0;
 }
@@ -163,16 +163,16 @@ static int test_timer_init(void)
  */
 static int test_timer_one_shot(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     uint64_t later;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 启动 100ms 单次定时器 */
-    timer_start(&tmr, 100000000ULL); /* 100 ms */
+    mk_timer_start(&tmr, 100000000ULL); /* 100 ms */
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active after start");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active after start");
     TEST_ASSERT(tmr.period_ns == 0, "one-shot period should be 0");
     TEST_ASSERT(g_cb_count == 0, "callback should not fire before expiry");
 
@@ -185,8 +185,8 @@ static int test_timer_one_shot(void)
 
     TEST_ASSERT(g_cb_count == 1, "callback should fire exactly once");
     TEST_ASSERT(g_cb_last_timer == &tmr, "last timer should match");
-    TEST_ASSERT(!timer_is_active(&tmr), "should not be active after one-shot fires");
-    TEST_ASSERT(tmr.state == TIMER_STOPPED, "state should be STOPPED");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should not be active after one-shot fires");
+    TEST_ASSERT(tmr.state == MK_TIMER_STOPPED, "state should be STOPPED");
 
     /* 再次模拟 — 不应再触发 */
     timer_simulate_expiry(later + 100000000ULL);
@@ -200,16 +200,16 @@ static int test_timer_one_shot(void)
  */
 static int test_timer_periodic(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     uint64_t base;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 启动周期 50ms */
-    timer_start_periodic(&tmr, 50000000ULL); /* 50 ms */
+    mk_timer_start_periodic(&tmr, 50000000ULL); /* 50 ms */
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
     TEST_ASSERT(tmr.period_ns == 50000000ULL, "period should match");
 
     base = tmr.expiry_ns;
@@ -217,7 +217,7 @@ static int test_timer_periodic(void)
     /* 第一周期 */
     timer_simulate_expiry(base);
     TEST_ASSERT(g_cb_count == 1, "1st period: callback count should be 1");
-    TEST_ASSERT(timer_is_active(&tmr), "should remain active (periodic)");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should remain active (periodic)");
 
     /* 第二周期 */
     timer_simulate_expiry(base + 50000000ULL);
@@ -228,8 +228,8 @@ static int test_timer_periodic(void)
     TEST_ASSERT(g_cb_count == 3, "3rd period: callback count should be 3");
 
     /* 停止 */
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "should be inactive after stop");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be inactive after stop");
 
     /* 不再触发 */
     timer_simulate_expiry(base + 150000000ULL);
@@ -243,20 +243,20 @@ static int test_timer_periodic(void)
  */
 static int test_timer_stop_before_expiry(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start(&tmr, 100000000ULL); /* 100 ms */
+    mk_timer_start(&tmr, 100000000ULL); /* 100 ms */
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
     /* 在到期前停止 */
-    timer_stop(&tmr);
+    mk_timer_stop(&tmr);
 
-    TEST_ASSERT(!timer_is_active(&tmr), "should be inactive after stop");
-    TEST_ASSERT(tmr.state == TIMER_STOPPED, "state should be STOPPED");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be inactive after stop");
+    TEST_ASSERT(tmr.state == MK_TIMER_STOPPED, "state should be STOPPED");
 
     /* 时间过去 — 不应触发 */
     timer_simulate_expiry(tmr.expiry_ns);
@@ -270,17 +270,17 @@ static int test_timer_stop_before_expiry(void)
  */
 static int test_timer_stop_twice(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start(&tmr, 100000000ULL);
-    timer_stop(&tmr);
+    mk_timer_start(&tmr, 100000000ULL);
+    mk_timer_stop(&tmr);
 
     /* 第二次 stop 应为 no-op，不崩溃 */
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "should still be inactive");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should still be inactive");
 
     return 0;
 }
@@ -290,18 +290,18 @@ static int test_timer_stop_twice(void)
  */
 static int test_timer_stop_in_callback(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_self_stop, NULL);
+    mk_timer_init(&tmr, test_cb_self_stop, NULL);
 
-    timer_start(&tmr, 100000000ULL); /* 100 ms */
+    mk_timer_start(&tmr, 100000000ULL); /* 100 ms */
 
     /* 触发到期 */
     timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "callback should fire once");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped after self-stop");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped after self-stop");
 
     /* 不应再次触发 */
     timer_simulate_expiry(tmr.expiry_ns + 100000000ULL);
@@ -315,13 +315,13 @@ static int test_timer_stop_in_callback(void)
  */
 static int test_timer_restart_in_callback(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_self_restart, NULL);
+    mk_timer_init(&tmr, test_cb_self_restart, NULL);
 
     /* 第一次启动 */
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_start(&tmr, 100000000ULL);
 
     uint64_t first_expiry = tmr.expiry_ns;
 
@@ -329,7 +329,7 @@ static int test_timer_restart_in_callback(void)
     timer_simulate_expiry(first_expiry);
 
     TEST_ASSERT(g_cb_count == 1, "1st callback should fire");
-    TEST_ASSERT(timer_is_active(&tmr), "should be active after restart");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active after restart");
     TEST_ASSERT(tmr.expiry_ns > first_expiry,
                 "new expiry should be later than first");
     TEST_ASSERT(tmr.period_ns == 0, "should still be one-shot");
@@ -338,7 +338,7 @@ static int test_timer_restart_in_callback(void)
     timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 2, "2nd callback should fire");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped after 2nd fire");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped after 2nd fire");
 
     return 0;
 }
@@ -348,41 +348,41 @@ static int test_timer_restart_in_callback(void)
  */
 static int test_timer_multiple_ordered(void)
 {
-    timer_t tmr_a, tmr_b, tmr_c;
+    mk_timer_t tmr_a, tmr_b, tmr_c;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_count, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
-    timer_init(&tmr_c, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_count, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_c, test_cb_count, NULL);
 
     /* 按 "C→B→A" 顺序到期（故意乱序添加，测试排序插入） */
-    timer_start(&tmr_b, 200000000ULL); /* B: 200ms */
-    timer_start(&tmr_c, 100000000ULL); /* C: 100ms — 最早 */
-    timer_start(&tmr_a, 300000000ULL); /* A: 300ms — 最晚 */
+    mk_timer_start(&tmr_b, 200000000ULL); /* B: 200ms */
+    mk_timer_start(&tmr_c, 100000000ULL); /* C: 100ms — 最早 */
+    mk_timer_start(&tmr_a, 300000000ULL); /* A: 300ms — 最晚 */
 
     /* 只到 C 的到期时间 */
     timer_simulate_expiry(tmr_c.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "only C should fire");
     TEST_ASSERT(g_cb_last_timer == &tmr_c, "C should be last");
-    TEST_ASSERT(!timer_is_active(&tmr_c), "C should be done");
-    TEST_ASSERT(timer_is_active(&tmr_b), "B should still be active");
-    TEST_ASSERT(timer_is_active(&tmr_a), "A should still be active");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_c), "C should be done");
+    TEST_ASSERT(mk_timer_is_active(&tmr_b), "B should still be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A should still be active");
 
     /* 到 B 的到期时间 */
     timer_simulate_expiry(tmr_b.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 2, "B should fire (total=2)");
     TEST_ASSERT(g_cb_last_timer == &tmr_b, "B should be last");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B should be done");
-    TEST_ASSERT(timer_is_active(&tmr_a), "A should still be active");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B should be done");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A should still be active");
 
     /* 到 A 的到期时间 */
     timer_simulate_expiry(tmr_a.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 3, "A should fire (total=3)");
     TEST_ASSERT(g_cb_last_timer == &tmr_a, "A should be last");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A should be done");
 
     return 0;
 }
@@ -390,102 +390,102 @@ static int test_timer_multiple_ordered(void)
 /**
  * @brief 测试零超时 — 定时器在下一次 process 时立即触发
  *
- * timer_start(0) 后 SysTick 可能在任何时刻触发到期处理，
- * 因此 timer_is_active 检查必须在关中断下进行以防止竞态。
+ * mk_timer_start(0) 后 SysTick 可能在任何时刻触发到期处理，
+ * 因此 mk_timer_is_active 检查必须在关中断下进行以防止竞态。
  */
 static int test_timer_zero_timeout(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 关中断保护：防止 zero-timeout 定时器在检查前被异步触发 */
     {
-        mword_t st = cpulock_lock();
-        timer_start(&tmr, 0);
-        TEST_ASSERT(timer_is_active(&tmr), "should be active");
-        cpulock_set(st);
+        mword_t st = mk_cpulock_lock();
+        mk_timer_start(&tmr, 0);
+        TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
+        mk_cpulock_set(st);
     }
 
     /* 立即处理（到期时间 <= 当前时间） */
-    uint64_t now = time_now_ns();
+    uint64_t now = mk_time_now_ns();
     timer_simulate_expiry(now);
 
     TEST_ASSERT(g_cb_count == 1, "zero-timeout timer should fire immediately");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     return 0;
 }
 
 /**
- * @brief 测试 timer_next_expiry_ns
+ * @brief 测试 mk_timer_next_expiry_ns
  */
 static int test_timer_next_expiry(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
     uint64_t next;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_count, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_count, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     /* 空链表 → 0 */
-    TEST_ASSERT(timer_next_expiry_ns() == 0,
+    TEST_ASSERT(mk_timer_next_expiry_ns() == 0,
                 "empty list should return 0");
 
     /* 添加一个定时器 */
-    timer_start(&tmr_a, 500000000ULL); /* 500ms */
-    next = timer_next_expiry_ns();
+    mk_timer_start(&tmr_a, 500000000ULL); /* 500ms */
+    next = mk_timer_next_expiry_ns();
     TEST_ASSERT(next == tmr_a.expiry_ns,
                 "next expiry should match tmr_a");
 
     /* 添加一个更早的定时器 */
-    timer_start(&tmr_b, 100000000ULL); /* 100ms */
-    next = timer_next_expiry_ns();
+    mk_timer_start(&tmr_b, 100000000ULL); /* 100ms */
+    next = mk_timer_next_expiry_ns();
     TEST_ASSERT(next == tmr_b.expiry_ns,
                 "next expiry should be the earliest (tmr_b)");
 
     /* 处理掉 b */
     timer_simulate_expiry(tmr_b.expiry_ns);
-    next = timer_next_expiry_ns();
+    next = mk_timer_next_expiry_ns();
     TEST_ASSERT(next == tmr_a.expiry_ns,
                 "after b fires, next should be tmr_a");
 
     /* 处理掉 a */
     timer_simulate_expiry(tmr_a.expiry_ns);
-    TEST_ASSERT(timer_next_expiry_ns() == 0,
+    TEST_ASSERT(mk_timer_next_expiry_ns() == 0,
                 "empty after all fire");
 
     return 0;
 }
 
 /**
- * @brief 测试 timer_is_active 状态查询
+ * @brief 测试 mk_timer_is_active 状态查询
  */
 static int test_timer_is_active(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    TEST_ASSERT(!timer_is_active(&tmr), "init: should not be active");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "init: should not be active");
 
-    timer_start(&tmr, 100000000ULL);
-    TEST_ASSERT(timer_is_active(&tmr), "start: should be active");
+    mk_timer_start(&tmr, 100000000ULL);
+    TEST_ASSERT(mk_timer_is_active(&tmr), "start: should be active");
 
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "stop: should not be active");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "stop: should not be active");
 
-    timer_start_periodic(&tmr, 100000000ULL);
-    TEST_ASSERT(timer_is_active(&tmr), "periodic start: should be active");
+    mk_timer_start_periodic(&tmr, 100000000ULL);
+    TEST_ASSERT(mk_timer_is_active(&tmr), "periodic start: should be active");
 
     /* 触发一次 — 周期定时器应保持 active */
     timer_simulate_expiry(tmr.expiry_ns);
-    TEST_ASSERT(timer_is_active(&tmr), "periodic after fire: should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "periodic after fire: should be active");
 
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "periodic stop: should not be active");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "periodic stop: should not be active");
 
     return 0;
 }
@@ -495,18 +495,18 @@ static int test_timer_is_active(void)
  */
 static int test_timer_restart_running(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_start(&tmr, 100000000ULL);
     uint64_t first_expiry = tmr.expiry_ns;
 
-    /* 再次调用 timer_start — 应取消旧的，启动新的 */
-    timer_start(&tmr, 200000000ULL);
+    /* 再次调用 mk_timer_start — 应取消旧的，启动新的 */
+    mk_timer_start(&tmr, 200000000ULL);
 
-    TEST_ASSERT(timer_is_active(&tmr), "should still be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should still be active");
     TEST_ASSERT(tmr.expiry_ns != first_expiry,
                 "expiry should be updated");
     TEST_ASSERT(tmr.expiry_ns > first_expiry,
@@ -530,13 +530,13 @@ static int test_timer_restart_running(void)
  */
 static int test_timer_periodic_no_drift(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     uint64_t first_expiry;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
+    mk_timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
     first_expiry = tmr.expiry_ns;
 
     /* 第一次触发 */
@@ -549,7 +549,7 @@ static int test_timer_periodic_no_drift(void)
                 "expiry should be first + period (no drift)");
 
     /* 清理：停止周期定时器，防止残留节点污染后续测试 */
-    timer_stop(&tmr);
+    mk_timer_stop(&tmr);
 
     return 0;
 }
@@ -559,13 +559,13 @@ static int test_timer_periodic_no_drift(void)
  */
 static int test_timer_callback_arg(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     int flag = 0;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_flag, &flag);
+    mk_timer_init(&tmr, test_cb_flag, &flag);
 
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_start(&tmr, 100000000ULL);
     timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "callback should fire");
@@ -575,15 +575,15 @@ static int test_timer_callback_arg(void)
 }
 
 /**
- * @brief 测试 time_now_ns 单调递增
+ * @brief 测试 mk_time_now_ns 单调递增
  */
 static int test_time_now_ns_monotonic(void)
 {
     uint64_t t1, t2, t3;
 
-    t1 = time_now_ns();
-    t2 = time_now_ns();
-    t3 = time_now_ns();
+    t1 = mk_time_now_ns();
+    t2 = mk_time_now_ns();
+    t3 = mk_time_now_ns();
 
     TEST_ASSERT(t2 >= t1, "time should be non-decreasing (t1→t2)");
     TEST_ASSERT(t3 >= t2, "time should be non-decreasing (t2→t3)");
@@ -597,20 +597,20 @@ static int test_time_now_ns_monotonic(void)
 static int test_timer_many_same_expiry(void)
 {
 #define TEST_BATCH_SIZE 5
-    timer_t tmrs[TEST_BATCH_SIZE];
+    mk_timer_t tmrs[TEST_BATCH_SIZE];
 
     test_reset_counters();
 
     for (int i = 0; i < TEST_BATCH_SIZE; i++)
     {
-        timer_init(&tmrs[i], test_cb_count, NULL);
+        mk_timer_init(&tmrs[i], test_cb_count, NULL);
         /* 所有定时器到期时间近似相同（50ms 后） */
-        timer_start(&tmrs[i], 50000000ULL); /* 50ms */
+        mk_timer_start(&tmrs[i], 50000000ULL); /* 50ms */
     }
 
     /*
      * 使用最后一个定时器的到期时间（最晚），确保所有定时器
-     * 都已到期。由于 time_now_ns() 在多次调用间存在 μs 级差异，
+     * 都已到期。由于 mk_time_now_ns() 在多次调用间存在 μs 级差异，
      * 第一个定时器的到期时间可能比最后一个早几 μs。
      */
     uint64_t expiry = tmrs[TEST_BATCH_SIZE - 1].expiry_ns;
@@ -620,7 +620,7 @@ static int test_timer_many_same_expiry(void)
                 "all timers with same expiry should fire");
     for (int i = 0; i < TEST_BATCH_SIZE; i++)
     {
-        TEST_ASSERT(!timer_is_active(&tmrs[i]),
+        TEST_ASSERT(!mk_timer_is_active(&tmrs[i]),
                     "each timer should be stopped");
     }
 
@@ -633,20 +633,20 @@ static int test_timer_many_same_expiry(void)
  */
 static int test_timer_stop_after_fire(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_start(&tmr, 100000000ULL);
     timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "should fire");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     /* 对已停止的定时器 stop — no-op */
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "should remain inactive");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should remain inactive");
 
     return 0;
 }
@@ -656,17 +656,17 @@ static int test_timer_stop_after_fire(void)
  * ================================================================ */
 
 /** 指向外部定时器的指针（cross-callback 测试用） */
-static timer_t *g_cross_target;
+static mk_timer_t *g_cross_target;
 
 /**
  * @brief 跨定时器回调 — 触发时启动另一个定时器
  */
-static bool_t test_cb_cross_start(timer_t *tmr, void *arg)
+static bool_t test_cb_cross_start(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (g_cross_target)
     {
-        timer_start(g_cross_target, (umword_t)arg);
+        mk_timer_start(g_cross_target, (umword_t)arg);
     }
     (void)tmr;
     return FALSE;
@@ -675,12 +675,12 @@ static bool_t test_cb_cross_start(timer_t *tmr, void *arg)
 /**
  * @brief 跨定时器停止回调 — 触发时停止另一个定时器
  */
-static bool_t test_cb_cross_stop(timer_t *tmr, void *arg)
+static bool_t test_cb_cross_stop(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
     if (g_cross_target)
     {
-        timer_stop(g_cross_target);
+        mk_timer_stop(g_cross_target);
     }
     (void)tmr;
     (void)arg;
@@ -690,7 +690,7 @@ static bool_t test_cb_cross_stop(timer_t *tmr, void *arg)
 /**
  * @brief 切换类型回调 — 将周期定时器改为单次定时器
  */
-static bool_t test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
+static bool_t test_cb_switch_to_oneshot(mk_timer_t *tmr, void *arg)
 {
     g_cb_count++;
     (void)arg;
@@ -700,8 +700,8 @@ static bool_t test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
      */
     if (g_cb_count == 3)
     {
-        timer_stop(tmr);
-        timer_start(tmr, 50000000ULL); /* 50ms one-shot */
+        mk_timer_stop(tmr);
+        mk_timer_start(tmr, 50000000ULL); /* 50ms one-shot */
     }
     return FALSE;
 }
@@ -709,14 +709,14 @@ static bool_t test_cb_switch_to_oneshot(timer_t *tmr, void *arg)
 /**
  * @brief 立即重装回调 — 启动零超时定时器触发递归 process
  */
-static bool_t test_cb_start_zero(timer_t *tmr, void *arg)
+static bool_t test_cb_start_zero(mk_timer_t *tmr, void *arg)
 {
-    timer_t *other = (timer_t *)arg;
+    mk_timer_t *other = (mk_timer_t *)arg;
     g_cb_count++;
     if (other)
     {
         /* 启动一个零超时定时器 — 会在同一次 process 中立即触发 */
-        timer_start(other, 0);
+        mk_timer_start(other, 0);
     }
     (void)tmr;
     return FALSE;
@@ -725,14 +725,14 @@ static bool_t test_cb_start_zero(timer_t *tmr, void *arg)
 /**
  * @brief 多次重启回调 — 在回调中多次 restart
  */
-static bool_t test_cb_multi_restart(timer_t *tmr, void *arg)
+static bool_t test_cb_multi_restart(mk_timer_t *tmr, void *arg)
 {
     int *restart_count = (int *)arg;
     g_cb_count++;
     if (g_cb_count < 3)
     {
         /* 前两次触发时重启，第三次停止 */
-        timer_start(tmr, 1000000ULL); /* 1ms */
+        mk_timer_start(tmr, 1000000ULL); /* 1ms */
         if (restart_count)
             (*restart_count)++;
     }
@@ -748,18 +748,18 @@ static bool_t test_cb_multi_restart(timer_t *tmr, void *arg)
  */
 static int test_timer_mixed_types(void)
 {
-    timer_t tmr_one, tmr_per;
+    mk_timer_t tmr_one, tmr_per;
 
     test_reset_counters();
-    timer_init(&tmr_one, test_cb_count, NULL);
-    timer_init(&tmr_per, test_cb_count, NULL);
+    mk_timer_init(&tmr_one, test_cb_count, NULL);
+    mk_timer_init(&tmr_per, test_cb_count, NULL);
 
     /* 单次：100ms，周期：50ms */
-    timer_start(&tmr_one, 100000000ULL);
-    timer_start_periodic(&tmr_per, 50000000ULL);
+    mk_timer_start(&tmr_one, 100000000ULL);
+    mk_timer_start_periodic(&tmr_per, 50000000ULL);
 
-    TEST_ASSERT(timer_is_active(&tmr_one), "one-shot should be active");
-    TEST_ASSERT(timer_is_active(&tmr_per), "periodic should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_one), "one-shot should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_per), "periodic should be active");
     TEST_ASSERT(tmr_per.period_ns == 50000000ULL, "period should match");
 
     /* 第一个周期到期 */
@@ -767,12 +767,12 @@ static int test_timer_mixed_types(void)
     timer_simulate_expiry(per_expiry);
 
     TEST_ASSERT(g_cb_count == 1, "periodic should fire first");
-    TEST_ASSERT(timer_is_active(&tmr_per), "periodic should stay active");
-    TEST_ASSERT(timer_is_active(&tmr_one), "one-shot should still be pending");
+    TEST_ASSERT(mk_timer_is_active(&tmr_per), "periodic should stay active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_one), "one-shot should still be pending");
 
     /*
      * 推进到两个定时器中较晚的到期时间。
-     * 由于 timer_start 调用间存在微小时间差，one-shot 和 periodic
+     * 由于 mk_timer_start 调用间存在微小时间差，one-shot 和 periodic
      * 的第二次到期都约在 "now + 100ms" 附近但并非精确相等。
      * 取两者中较晚者确保全部触发。
      */
@@ -784,11 +784,11 @@ static int test_timer_mixed_types(void)
     }
 
     TEST_ASSERT(g_cb_count >= 3, "both should fire by the later expiry");
-    TEST_ASSERT(!timer_is_active(&tmr_one), "one-shot should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_one), "one-shot should be done");
 
     /* 清理周期定时器 */
-    timer_stop(&tmr_per);
-    TEST_ASSERT(!timer_is_active(&tmr_per), "periodic should be stopped");
+    mk_timer_stop(&tmr_per);
+    TEST_ASSERT(!mk_timer_is_active(&tmr_per), "periodic should be stopped");
 
     return 0;
 }
@@ -798,20 +798,20 @@ static int test_timer_mixed_types(void)
  */
 static int test_timer_process_no_expired(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 启动一个很晚到期的定时器，但只推进到很早期的时间 */
-    timer_start(&tmr, 1000000000ULL);         /* 1 second */
+    mk_timer_start(&tmr, 1000000000ULL);         /* 1 second */
     timer_simulate_expiry(tmr.expiry_ns / 2); /* only 500ms */
 
     TEST_ASSERT(g_cb_count == 0, "should not fire before expiry");
-    TEST_ASSERT(timer_is_active(&tmr), "should still be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should still be active");
 
     /* 清理 */
-    timer_stop(&tmr);
+    mk_timer_stop(&tmr);
     return 0;
 }
 
@@ -820,12 +820,12 @@ static int test_timer_process_no_expired(void)
  */
 static int test_timer_periodic_catchup(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
+    mk_timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
 
     /* 跳 3 个周期到未来（模拟长时间未处理） */
     uint64_t far_future = tmr.expiry_ns + 350000000ULL; /* +350ms */
@@ -836,9 +836,9 @@ static int test_timer_periodic_catchup(void)
      * now_ns + period_ns），不会补偿性地触发 3 次。
      */
     TEST_ASSERT(g_cb_count == 1, "fires once on catch-up");
-    TEST_ASSERT(timer_is_active(&tmr), "still active after catch-up");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "still active after catch-up");
 
-    timer_stop(&tmr);
+    mk_timer_stop(&tmr);
     return 0;
 }
 
@@ -847,24 +847,24 @@ static int test_timer_periodic_catchup(void)
  */
 static int test_timer_reinit_after_stop(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_start(&tmr, 100000000ULL);
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
     /* 先停止，再重新 init 以复用对象 */
-    timer_stop(&tmr);
-    timer_init(&tmr, test_cb_flag, NULL);
+    mk_timer_stop(&tmr);
+    mk_timer_init(&tmr, test_cb_flag, NULL);
 
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped after re-init");
-    TEST_ASSERT(tmr.state == TIMER_STOPPED, "state should be STOPPED");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped after re-init");
+    TEST_ASSERT(tmr.state == MK_TIMER_STOPPED, "state should be STOPPED");
     TEST_ASSERT(tmr.callback == test_cb_flag, "callback should be updated");
 
     /* 旧到期时间不应触发 */
-    timer_simulate_expiry(time_now_ns() + 200000000ULL);
+    timer_simulate_expiry(mk_time_now_ns() + 200000000ULL);
     TEST_ASSERT(g_cb_count == 0, "old timer should not fire");
 
     return 0;
@@ -875,30 +875,30 @@ static int test_timer_reinit_after_stop(void)
  */
 static int test_timer_cross_callback(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
     umword_t b_timeout = 10000000UL; /* 10ms */
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_cross_start, (void *)b_timeout);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_cross_start, (void *)b_timeout);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     g_cross_target = &tmr_b;
 
     /* 启动 A，A 到期时会启动 B */
-    timer_start(&tmr_a, 50000000ULL); /* 50ms */
+    mk_timer_start(&tmr_a, 50000000ULL); /* 50ms */
 
     /* 推进到 A 到期 */
     timer_simulate_expiry(tmr_a.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "A should fire once");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A should be done");
-    TEST_ASSERT(timer_is_active(&tmr_b), "B should be started by A");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A should be done");
+    TEST_ASSERT(mk_timer_is_active(&tmr_b), "B should be started by A");
 
     /* 推进到 B 到期 */
     timer_simulate_expiry(tmr_b.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 2, "B should fire (total=2)");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B should be done");
 
     g_cross_target = NULL;
     return 0;
@@ -910,22 +910,22 @@ static int test_timer_cross_callback(void)
 static int test_timer_rapid_start_stop(void)
 {
 #define RAPID_LOOPS 10
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     for (int i = 0; i < RAPID_LOOPS; i++)
     {
-        timer_start(&tmr, 100000000ULL);
-        TEST_ASSERT(timer_is_active(&tmr), "should be active after start");
+        mk_timer_start(&tmr, 100000000ULL);
+        TEST_ASSERT(mk_timer_is_active(&tmr), "should be active after start");
 
-        timer_stop(&tmr);
-        TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+        mk_timer_stop(&tmr);
+        TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
     }
 
     /* 最终确认不会意外触发 */
-    timer_simulate_expiry(time_now_ns() + 200000000ULL);
+    timer_simulate_expiry(mk_time_now_ns() + 200000000ULL);
     TEST_ASSERT(g_cb_count == 0, "no callbacks should fire");
 
 #undef RAPID_LOOPS
@@ -940,9 +940,9 @@ static int test_timer_process_empty_list(void)
     test_reset_counters();
 
     /* 空链表 process 应为安全 no-op */
-    timer_simulate_expiry(time_now_ns() + 1000000000ULL);
+    timer_simulate_expiry(mk_time_now_ns() + 1000000000ULL);
     TEST_ASSERT(g_cb_count == 0, "empty list should not fire");
-    TEST_ASSERT(timer_next_expiry_ns() == 0, "next expiry should be 0");
+    TEST_ASSERT(mk_timer_next_expiry_ns() == 0, "next expiry should be 0");
 
     return 0;
 }
@@ -954,12 +954,12 @@ static int test_timer_process_empty_list(void)
  */
 static int test_timer_periodic_monotonic_expiry(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     uint64_t prev_expiry;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
-    timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
+    mk_timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_start_periodic(&tmr, 100000000ULL); /* 100ms */
 
     prev_expiry = tmr.expiry_ns;
 
@@ -972,7 +972,7 @@ static int test_timer_periodic_monotonic_expiry(void)
         prev_expiry = tmr.expiry_ns;
     }
 
-    timer_stop(&tmr);
+    mk_timer_stop(&tmr);
     return 0;
 }
 
@@ -981,24 +981,24 @@ static int test_timer_periodic_monotonic_expiry(void)
  */
 static int test_timer_very_short_timeout(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
-    timer_start(&tmr, 1); /* 1 ns — 立即到期 */
+    mk_timer_start(&tmr, 1); /* 1 ns — 立即到期 */
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
     /*
-     * 推进到到期时刻。不直接用 time_now_ns()，因为
-     * tickless 下 SysTick 关闭后 time_now_ns() 精确等于
+     * 推进到到期时刻。不直接用 mk_time_now_ns()，因为
+     * tickless 下 SysTick 关闭后 mk_time_now_ns() 精确等于
      * g_time_ns，可能小于 expiry（g_time_ns + 1）。
      */
     timer_simulate_expiry(tmr.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "1ns timer should fire immediately");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     return 0;
 }
@@ -1008,25 +1008,25 @@ static int test_timer_very_short_timeout(void)
  */
 static int test_timer_very_long_timeout(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 1 小时 = 3.6e12 ns，仍在 64-bit 范围内 */
-    timer_start(&tmr, 3600000000000ULL);
+    mk_timer_start(&tmr, 3600000000000ULL);
 
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
-    TEST_ASSERT(tmr.expiry_ns > time_now_ns(), "expiry should be far future");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(tmr.expiry_ns > mk_time_now_ns(), "expiry should be far future");
 
     /* 不应立即触发 */
-    timer_simulate_expiry(time_now_ns());
+    timer_simulate_expiry(mk_time_now_ns());
     TEST_ASSERT(g_cb_count == 0, "should not fire yet");
 
     /* 推进到到期时刻 */
     timer_simulate_expiry(tmr.expiry_ns);
     TEST_ASSERT(g_cb_count == 1, "should fire at expiry");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     return 0;
 }
@@ -1036,27 +1036,27 @@ static int test_timer_very_long_timeout(void)
  */
 static int test_timer_start_from_locked(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     /* 模拟在 ISR / cpulock 环境中启动定时器 */
     {
-        mword_t status = cpulock_lock();
-        timer_start(&tmr, 50000000ULL); /* 50ms */
-        TEST_ASSERT(timer_is_active(&tmr), "should be active (locked)");
-        cpulock_set(status);
+        mword_t status = mk_cpulock_lock();
+        mk_timer_start(&tmr, 50000000ULL); /* 50ms */
+        TEST_ASSERT(mk_timer_is_active(&tmr), "should be active (locked)");
+        mk_cpulock_set(status);
     }
 
     /* 到期前不应触发 */
-    timer_simulate_expiry(time_now_ns());
+    timer_simulate_expiry(mk_time_now_ns());
     TEST_ASSERT(g_cb_count == 0, "should not fire before expiry");
 
     /* 到期触发 */
     timer_simulate_expiry(tmr.expiry_ns);
     TEST_ASSERT(g_cb_count == 1, "should fire at expiry");
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     return 0;
 }
@@ -1067,7 +1067,7 @@ static int test_timer_start_from_locked(void)
 static int test_timer_multiple_periodic(void)
 {
 #define PER_NUM 3
-    timer_t tmrs[PER_NUM];
+    mk_timer_t tmrs[PER_NUM];
     uint64_t periods[PER_NUM] = {30000000ULL, 50000000ULL, 70000000ULL}; /* 30/50/70ms */
     uint64_t max_expiry = 0;
 
@@ -1076,8 +1076,8 @@ static int test_timer_multiple_periodic(void)
 
     for (int i = 0; i < PER_NUM; i++)
     {
-        timer_init(&tmrs[i], test_cb_count, NULL);
-        timer_start_periodic(&tmrs[i], periods[i]);
+        mk_timer_init(&tmrs[i], test_cb_count, NULL);
+        mk_timer_start_periodic(&tmrs[i], periods[i]);
 
         if (tmrs[i].expiry_ns > max_expiry)
         {
@@ -1101,14 +1101,14 @@ static int test_timer_multiple_periodic(void)
     /* 周期 70ms 的不应变快 */
     for (int i = 0; i < PER_NUM; i++)
     {
-        TEST_ASSERT(timer_is_active(&tmrs[i]),
+        TEST_ASSERT(mk_timer_is_active(&tmrs[i]),
                     "all periodics should still be active");
     }
 
     /* 清理 */
     for (int i = 0; i < PER_NUM; i++)
     {
-        timer_stop(&tmrs[i]);
+        mk_timer_stop(&tmrs[i]);
     }
 
 #undef PER_NUM
@@ -1120,27 +1120,27 @@ static int test_timer_multiple_periodic(void)
  */
 static int test_timer_stop_cross_callback(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_cross_stop, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_cross_stop, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     g_cross_target = &tmr_b;
 
     /* A: 50ms 后触发；B: 200ms 后触发 */
-    timer_start(&tmr_a, 50000000ULL);
-    timer_start(&tmr_b, 200000000ULL);
+    mk_timer_start(&tmr_a, 50000000ULL);
+    mk_timer_start(&tmr_b, 200000000ULL);
 
-    TEST_ASSERT(timer_is_active(&tmr_a), "A should be active");
-    TEST_ASSERT(timer_is_active(&tmr_b), "B should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_b), "B should be active");
 
     /* 推进到 A 到期 — A 的回调会停止 B */
     timer_simulate_expiry(tmr_a.expiry_ns);
 
     TEST_ASSERT(g_cb_count == 1, "A should fire");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A should be done");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B should be stopped by A");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B should be stopped by A");
 
     /* B 不应再触发 */
     timer_simulate_expiry(tmr_b.expiry_ns);
@@ -1158,12 +1158,12 @@ static int test_timer_stop_cross_callback(void)
  */
 static int test_timer_switch_to_oneshot(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_switch_to_oneshot, NULL);
+    mk_timer_init(&tmr, test_cb_switch_to_oneshot, NULL);
 
-    timer_start_periodic(&tmr, 30000000ULL); /* 30ms period */
+    mk_timer_start_periodic(&tmr, 30000000ULL); /* 30ms period */
 
     /* 前 2 次周期触发 — 回调中不做切换 */
     timer_simulate_expiry(tmr.expiry_ns); /* fire 1 */
@@ -1181,12 +1181,12 @@ static int test_timer_switch_to_oneshot(void)
     timer_simulate_expiry(tmr.expiry_ns); /* fire 3 → switch */
     TEST_ASSERT(g_cb_count == 3, "fire 3");
     TEST_ASSERT(tmr.period_ns == 0, "should be one-shot after switch");
-    TEST_ASSERT(timer_is_active(&tmr), "should remain active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should remain active");
 
     /* 第 4 次 — 单次触发后停止 */
     timer_simulate_expiry(tmr.expiry_ns); /* fire 4 */
     TEST_ASSERT(g_cb_count == 4, "fire 4");
-    TEST_ASSERT(!timer_is_active(&tmr), "should stop after one-shot fires");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should stop after one-shot fires");
 
     return 0;
 }
@@ -1195,18 +1195,18 @@ static int test_timer_switch_to_oneshot(void)
  * @brief 测试在 process 过程中批量到期定时器全部触发
  *
  * 逐个推进到各定时器的到期时刻并处理，避免单次 process 中
- * 系统级定时器（如 schedule_timeout）干扰回调计数。
+ * 系统级定时器（如 mk_schedule_timeout）干扰回调计数。
  */
 static int test_timer_all_fire_at_once(void)
 {
 #define BATCH 4
-    timer_t tmrs[BATCH];
+    mk_timer_t tmrs[BATCH];
 
     test_reset_counters();
     for (int i = 0; i < BATCH; i++)
     {
-        timer_init(&tmrs[i], test_cb_count, NULL);
-        timer_start(&tmrs[i], 10000000ULL); /* 10ms */
+        mk_timer_init(&tmrs[i], test_cb_count, NULL);
+        mk_timer_start(&tmrs[i], 10000000ULL); /* 10ms */
     }
 
     /* 逐一定时器推进到期并处理，确保每个都被触发 */
@@ -1218,7 +1218,7 @@ static int test_timer_all_fire_at_once(void)
     TEST_ASSERT(g_cb_count == BATCH, "all should fire");
     for (int i = 0; i < BATCH; i++)
     {
-        TEST_ASSERT(!timer_is_active(&tmrs[i]),
+        TEST_ASSERT(!mk_timer_is_active(&tmrs[i]),
                     "each should be stopped");
     }
 
@@ -1227,17 +1227,17 @@ static int test_timer_all_fire_at_once(void)
 }
 
 /**
- * @brief 测试 timer_next_expiry_ns 在周期定时器重装后正确更新
+ * @brief 测试 mk_timer_next_expiry_ns 在周期定时器重装后正确更新
  */
 static int test_timer_next_expiry_after_periodic_rearm(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
-    timer_start_periodic(&tmr, 50000000ULL); /* 50ms */
+    mk_timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_start_periodic(&tmr, 50000000ULL); /* 50ms */
 
-    uint64_t first = timer_next_expiry_ns();
+    uint64_t first = mk_timer_next_expiry_ns();
     TEST_ASSERT(first > 0, "should have an expiry");
     TEST_ASSERT(first == tmr.expiry_ns, "should match timer expiry");
 
@@ -1245,12 +1245,12 @@ static int test_timer_next_expiry_after_periodic_rearm(void)
     timer_simulate_expiry(first);
     TEST_ASSERT(g_cb_count == 1, "should fire once");
 
-    uint64_t second = timer_next_expiry_ns();
+    uint64_t second = mk_timer_next_expiry_ns();
     TEST_ASSERT(second > first, "re-armed expiry should be later");
     TEST_ASSERT(second == tmr.expiry_ns, "should match re-armed expiry");
 
-    timer_stop(&tmr);
-    TEST_ASSERT(timer_next_expiry_ns() == 0, "empty after stop");
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(mk_timer_next_expiry_ns() == 0, "empty after stop");
 
     return 0;
 }
@@ -1260,17 +1260,17 @@ static int test_timer_next_expiry_after_periodic_rearm(void)
  */
 static int test_timer_null_callback(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, NULL, NULL);
+    mk_timer_init(&tmr, NULL, NULL);
 
-    timer_start(&tmr, 100000000ULL);
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    mk_timer_start(&tmr, 100000000ULL);
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
     /* 到期 — 不应崩溃 */
     timer_simulate_expiry(tmr.expiry_ns);
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
     TEST_ASSERT(g_cb_count == 0, "no callback should fire");
 
     return 0;
@@ -1281,30 +1281,30 @@ static int test_timer_null_callback(void)
  */
 static int test_timer_multi_restart_in_callback(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
     int restarts = 0;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_multi_restart, &restarts);
+    mk_timer_init(&tmr, test_cb_multi_restart, &restarts);
 
-    timer_start(&tmr, 100000000ULL);
+    mk_timer_start(&tmr, 100000000ULL);
 
     /* 第一次到期 → 回调重启 */
     timer_simulate_expiry(tmr.expiry_ns);
     TEST_ASSERT(g_cb_count == 1, "fire 1");
     TEST_ASSERT(restarts == 1, "should have restarted once");
-    TEST_ASSERT(timer_is_active(&tmr), "should be active after restart");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active after restart");
 
     /* 第二次到期 → 再次重启 */
     timer_simulate_expiry(tmr.expiry_ns);
     TEST_ASSERT(g_cb_count == 2, "fire 2");
     TEST_ASSERT(restarts == 2, "should have restarted twice");
-    TEST_ASSERT(timer_is_active(&tmr), "should be active");
+    TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
     /* 第三次到期 → 不再重启，停止 */
     timer_simulate_expiry(tmr.expiry_ns);
     TEST_ASSERT(g_cb_count == 3, "fire 3");
-    TEST_ASSERT(!timer_is_active(&tmr), "should stop after 3rd fire");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should stop after 3rd fire");
 
     return 0;
 }
@@ -1316,15 +1316,15 @@ static int test_timer_multi_restart_in_callback(void)
  */
 static int test_timer_periodic_stop_restart_cycle(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_init(&tmr, test_cb_count, NULL);
 
     for (int cycle = 0; cycle < 5; cycle++)
     {
-        timer_start_periodic(&tmr, 50000000ULL); /* 50ms */
-        TEST_ASSERT(timer_is_active(&tmr), "should be active");
+        mk_timer_start_periodic(&tmr, 50000000ULL); /* 50ms */
+        TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
 
         /* 触发一次 */
         timer_simulate_expiry(tmr.expiry_ns);
@@ -1335,8 +1335,8 @@ static int test_timer_periodic_stop_restart_cycle(void)
         TEST_ASSERT(g_cb_count == cycle * 2 + 2, "should fire again");
 
         /* 停止，准备下一轮 */
-        timer_stop(&tmr);
-        TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+        mk_timer_stop(&tmr);
+        TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
     }
 
     return 0;
@@ -1346,24 +1346,24 @@ static int test_timer_periodic_stop_restart_cycle(void)
  * @brief 压力测试 — 20 个并发定时器在同一 process 中全部触发
  *
  * 与 test_timer_all_fire_at_once 不同，本测试一次性推进到最晚到期时刻，
- * 验证 timer_process_expired 能在单次调用中正确处理大量并发到期定时器。
+ * 验证 mk_timer_process_expired 能在单次调用中正确处理大量并发到期定时器。
  *
  * 使用 1us 时间余量确保所有定时器明确到期：
- * 在 timer_start 的 for 循环中，各定时器的到期时间基于不同时刻的
- * time_now_ns()（因 systick_arm 会更新 g_time_ns），使用最后一个
+ * 在 mk_timer_start 的 for 循环中，各定时器的到期时间基于不同时刻的
+ * mk_time_now_ns()（因 systick_arm 会更新 g_time_ns），使用最后一个
  * 定时器的 expiry_ns + 1us 作为模拟时间，消除累积漂移的影响。
  */
 static int test_timer_many_concurrent(void)
 {
 #define MANY 20
-    timer_t tmrs[MANY];
+    mk_timer_t tmrs[MANY];
 
     test_reset_counters();
     for (int i = 0; i < MANY; i++)
     {
-        timer_init(&tmrs[i], test_cb_count, NULL);
+        mk_timer_init(&tmrs[i], test_cb_count, NULL);
         /* 到期时间交叠：50ms + i*1ms */
-        timer_start(&tmrs[i], 50000000ULL + (uint64_t)i * 1000000ULL);
+        mk_timer_start(&tmrs[i], 50000000ULL + (uint64_t)i * 1000000ULL);
     }
 
     /*
@@ -1376,7 +1376,7 @@ static int test_timer_many_concurrent(void)
     TEST_ASSERT(g_cb_count == MANY, "all 20 should fire");
     for (int i = 0; i < MANY; i++)
     {
-        TEST_ASSERT(!timer_is_active(&tmrs[i]),
+        TEST_ASSERT(!mk_timer_is_active(&tmrs[i]),
                     "each should be stopped");
     }
 
@@ -1389,19 +1389,19 @@ static int test_timer_many_concurrent(void)
  */
 static int test_timer_stop_stopped_periodic(void)
 {
-    timer_t tmr;
+    mk_timer_t tmr;
 
     test_reset_counters();
-    timer_init(&tmr, test_cb_count, NULL);
-    timer_start_periodic(&tmr, 100000000ULL);
-    timer_stop(&tmr);
+    mk_timer_init(&tmr, test_cb_count, NULL);
+    mk_timer_start_periodic(&tmr, 100000000ULL);
+    mk_timer_stop(&tmr);
 
-    TEST_ASSERT(!timer_is_active(&tmr), "should be stopped");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should be stopped");
 
     /* 再次 stop — no-op，不应崩溃 */
-    timer_stop(&tmr);
-    timer_stop(&tmr);
-    TEST_ASSERT(!timer_is_active(&tmr), "should remain stopped");
+    mk_timer_stop(&tmr);
+    mk_timer_stop(&tmr);
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should remain stopped");
 
     return 0;
 }
@@ -1411,24 +1411,24 @@ static int test_timer_stop_stopped_periodic(void)
  */
 static int test_timer_all_far_future(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_count, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_count, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     /* 两个都在很远的未来 */
-    timer_start(&tmr_a, 10000000000ULL); /* 10 seconds */
-    timer_start(&tmr_b, 20000000000ULL); /* 20 seconds */
+    mk_timer_start(&tmr_a, 10000000000ULL); /* 10 seconds */
+    mk_timer_start(&tmr_b, 20000000000ULL); /* 20 seconds */
 
     /* Process 当前时间 — 无一到期 */
-    timer_simulate_expiry(time_now_ns());
+    timer_simulate_expiry(mk_time_now_ns());
     TEST_ASSERT(g_cb_count == 0, "none should fire");
-    TEST_ASSERT(timer_is_active(&tmr_a), "A still active");
-    TEST_ASSERT(timer_is_active(&tmr_b), "B still active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A still active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_b), "B still active");
 
-    timer_stop(&tmr_a);
-    timer_stop(&tmr_b);
+    mk_timer_stop(&tmr_a);
+    mk_timer_stop(&tmr_b);
     return 0;
 }
 
@@ -1437,25 +1437,25 @@ static int test_timer_all_far_future(void)
  */
 static int test_timer_zero_timeout_from_callback(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_start_zero, &tmr_b);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_start_zero, &tmr_b);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     /* A 到期时启动零超时 B */
-    timer_start(&tmr_a, 100000000ULL);
+    mk_timer_start(&tmr_a, 100000000ULL);
 
     /* 推进到 A 到期 — A 触发，在回调中 start(B, 0) */
     timer_simulate_expiry(tmr_a.expiry_ns);
 
     /*
-     * A 的回调启动了 B(0)，B 在同一次 timer_process_expired 中
+     * A 的回调启动了 B(0)，B 在同一次 mk_timer_process_expired 中
      * 被立即处理（expiry ≤ now_ns）。
      */
     TEST_ASSERT(g_cb_count >= 2, "both A and B should fire");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A should be done");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A should be done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B should be done");
 
     return 0;
 }
@@ -1465,27 +1465,27 @@ static int test_timer_zero_timeout_from_callback(void)
  */
 static int test_timer_list_order_after_reinsert(void)
 {
-    timer_t tmr_a, tmr_b, tmr_c;
+    mk_timer_t tmr_a, tmr_b, tmr_c;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_count, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
-    timer_init(&tmr_c, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_count, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_c, test_cb_count, NULL);
 
     /* 按到期顺序：C(100ms) < A(300ms) < B(500ms) */
-    timer_start(&tmr_a, 300000000ULL);
-    timer_start(&tmr_b, 500000000ULL);
-    timer_start(&tmr_c, 100000000ULL);
+    mk_timer_start(&tmr_a, 300000000ULL);
+    mk_timer_start(&tmr_b, 500000000ULL);
+    mk_timer_start(&tmr_c, 100000000ULL);
 
     /*
      * 停止 A 和 B，以新超时重新插入。
      * A: 200ms (在 C 之后，B 原始之前)
      * B: 50ms  (最早)
      */
-    timer_stop(&tmr_a);
-    timer_stop(&tmr_b);
-    timer_start(&tmr_a, 200000000ULL);
-    timer_start(&tmr_b, 50000000ULL);
+    mk_timer_stop(&tmr_a);
+    mk_timer_stop(&tmr_b);
+    mk_timer_start(&tmr_a, 200000000ULL);
+    mk_timer_start(&tmr_b, 50000000ULL);
 
     /* 新的到期顺序：B(50ms) < C(100ms) < A(200ms) */
 
@@ -1493,19 +1493,19 @@ static int test_timer_list_order_after_reinsert(void)
     timer_simulate_expiry(tmr_b.expiry_ns);
     TEST_ASSERT(g_cb_count == 1, "B should fire first");
     TEST_ASSERT(g_cb_last_timer == &tmr_b, "should be B");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B done");
 
     /* C 其次 */
     timer_simulate_expiry(tmr_c.expiry_ns);
     TEST_ASSERT(g_cb_count == 2, "C should fire second");
     TEST_ASSERT(g_cb_last_timer == &tmr_c, "should be C");
-    TEST_ASSERT(!timer_is_active(&tmr_c), "C done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_c), "C done");
 
     /* A 最后 */
     timer_simulate_expiry(tmr_a.expiry_ns);
     TEST_ASSERT(g_cb_count == 3, "A should fire third");
     TEST_ASSERT(g_cb_last_timer == &tmr_a, "should be A");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A done");
 
     return 0;
 }
@@ -1515,7 +1515,7 @@ static int test_timer_list_order_after_reinsert(void)
  *
  * 以下测试验证 CONFIG_NO_HZ_IDLE 下 SysTick 始终 one-shot、
  * 按需唤醒的核心语义：
- *   - systick_reprogram 在新定时器加入时能提前唤醒
+ *   - mk_systick_reprogram 在新定时器加入时能提前唤醒
  *   - 无事件时 SysTick 关闭，sys_tick_cnt 不增长
  *   - 回调链中多个 one-shot 依次触发，无需周期 tick
  * ================================================================ */
@@ -1524,13 +1524,13 @@ static int test_timer_list_order_after_reinsert(void)
 static int g_chain_count;
 
 /** 链式回调：启动下一个定时器 */
-static bool_t test_cb_chain_next(timer_t *tmr, void *arg)
+static bool_t test_cb_chain_next(mk_timer_t *tmr, void *arg)
 {
-    timer_t *next = (timer_t *)arg;
+    mk_timer_t *next = (mk_timer_t *)arg;
     g_chain_count++;
     if (next)
     {
-        timer_start(next, 1000000ULL); /* 1ms */
+        mk_timer_start(next, 1000000ULL); /* 1ms */
     }
     (void)tmr;
     return FALSE;
@@ -1544,17 +1544,17 @@ static bool_t test_cb_chain_next(timer_t *tmr, void *arg)
  */
 static int test_tickless_timer_chaining(void)
 {
-    timer_t tmr_a, tmr_b, tmr_c;
+    mk_timer_t tmr_a, tmr_b, tmr_c;
 
     g_chain_count = 0;
-    timer_init(&tmr_a, test_cb_chain_next, &tmr_b);
-    timer_init(&tmr_b, test_cb_chain_next, &tmr_c);
-    timer_init(&tmr_c, test_cb_chain_next, NULL);
+    mk_timer_init(&tmr_a, test_cb_chain_next, &tmr_b);
+    mk_timer_init(&tmr_b, test_cb_chain_next, &tmr_c);
+    mk_timer_init(&tmr_c, test_cb_chain_next, NULL);
 
     /* 启动第一个，链式触发 */
-    timer_start(&tmr_a, 10000000ULL); /* 10ms */
+    mk_timer_start(&tmr_a, 10000000ULL); /* 10ms */
 
-    TEST_ASSERT(timer_is_active(&tmr_a), "A active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A active");
 
     timer_simulate_expiry(tmr_a.expiry_ns);
     TEST_ASSERT(g_chain_count == 1, "A fired");
@@ -1567,9 +1567,9 @@ static int test_tickless_timer_chaining(void)
     timer_simulate_expiry(tmr_c.expiry_ns);
     TEST_ASSERT(g_chain_count == 3, "C fired");
 
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A done");
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B done");
-    TEST_ASSERT(!timer_is_active(&tmr_c), "C done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_c), "C done");
 
     return 0;
 }
@@ -1582,32 +1582,32 @@ static int test_tickless_timer_chaining(void)
  */
 static int test_tickless_earlier_reprogram(void)
 {
-    timer_t tmr_a, tmr_b;
+    mk_timer_t tmr_a, tmr_b;
 
     test_reset_counters();
-    timer_init(&tmr_a, test_cb_count, NULL);
-    timer_init(&tmr_b, test_cb_count, NULL);
+    mk_timer_init(&tmr_a, test_cb_count, NULL);
+    mk_timer_init(&tmr_b, test_cb_count, NULL);
 
     /* 先启动晚到期的 */
-    timer_start(&tmr_a, 200000000ULL); /* 200ms */
-    /* 后启动早到期的 — 应触发 systick_reprogram 提前 */
-    timer_start(&tmr_b, 50000000ULL); /* 50ms */
+    mk_timer_start(&tmr_a, 200000000ULL); /* 200ms */
+    /* 后启动早到期的 — 应触发 mk_systick_reprogram 提前 */
+    mk_timer_start(&tmr_b, 50000000ULL); /* 50ms */
 
-    TEST_ASSERT(timer_is_active(&tmr_a), "A active");
-    TEST_ASSERT(timer_is_active(&tmr_b), "B active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A active");
+    TEST_ASSERT(mk_timer_is_active(&tmr_b), "B active");
 
     /* 推到 B 的时刻：B 应触发，A 不应触发 */
     timer_simulate_expiry(tmr_b.expiry_ns);
     TEST_ASSERT(g_cb_count == 1, "only B should fire at 50ms");
 
     /* B 已停，A 还在 */
-    TEST_ASSERT(!timer_is_active(&tmr_b), "B done");
-    TEST_ASSERT(timer_is_active(&tmr_a), "A still pending");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_b), "B done");
+    TEST_ASSERT(mk_timer_is_active(&tmr_a), "A still pending");
 
     /* 推到 A 的时刻 */
     timer_simulate_expiry(tmr_a.expiry_ns);
     TEST_ASSERT(g_cb_count == 2, "A should fire at 200ms");
-    TEST_ASSERT(!timer_is_active(&tmr_a), "A done");
+    TEST_ASSERT(!mk_timer_is_active(&tmr_a), "A done");
 
     return 0;
 }
@@ -1616,7 +1616,7 @@ static int test_tickless_earlier_reprogram(void)
  * @brief Tickless 无事件时 SysTick 关闭验证
  *
  * 系统空闲期间（无定时器、无超时线程），sys_tick_cnt 不应增长。
- * 通过 time_advance_to 跳过大段时间，验证无 spurious tick。
+ * 通过 mk_time_advance_to 跳过大段时间，验证无 spurious tick。
  */
 static int test_tickless_no_spurious_tick(void)
 {
@@ -1625,16 +1625,16 @@ static int test_tickless_no_spurious_tick(void)
     /* 确保无任何定时器 */
     test_reset_counters();
 
-    start_tick = sys_tick_cnt_get();
+    start_tick = mk_sys_tick_cnt_get();
 
     /* 模拟推进 500ms — 但没有定时器，不应产生 tick */
-    timer_simulate_expiry(time_now_ns() + 500000000ULL);
+    timer_simulate_expiry(mk_time_now_ns() + 500000000ULL);
 
-    end_tick = sys_tick_cnt_get();
+    end_tick = mk_sys_tick_cnt_get();
 
     /*
      * sys_tick_cnt 不应增长：无定时器事件时，
-     * time_advance_to 不经过 SysTick ISR，仅推进 g_time_ns。
+     * mk_time_advance_to 不经过 SysTick ISR，仅推进 g_time_ns。
      */
     TEST_ASSERT(end_tick == start_tick,
                 "no tick should occur without pending events");
@@ -1645,14 +1645,14 @@ static int test_tickless_no_spurious_tick(void)
 /**
  * @brief 模拟周期性定时器的回调打洞（不触发额外回调）
  */
-static bool_t test_cb_long_chain(timer_t *tmr, void *arg)
+static bool_t test_cb_long_chain(mk_timer_t *tmr, void *arg)
 {
     int *remaining = (int *)arg;
     g_chain_count++;
     if (*remaining > 1)
     {
         (*remaining)--;
-        timer_start(tmr, 5000000ULL); /* 5ms */
+        mk_timer_start(tmr, 5000000ULL); /* 5ms */
     }
     return FALSE;
 }
@@ -1666,23 +1666,23 @@ static bool_t test_cb_long_chain(timer_t *tmr, void *arg)
 static int test_tickless_long_self_chain(void)
 {
 #define CHAIN_LEN 50
-    timer_t tmr;
+    mk_timer_t tmr;
     int remaining = CHAIN_LEN;
     int i;
 
     g_chain_count = 0;
-    timer_init(&tmr, test_cb_long_chain, &remaining);
-    timer_start(&tmr, 10000000ULL); /* 10ms */
+    mk_timer_init(&tmr, test_cb_long_chain, &remaining);
+    mk_timer_start(&tmr, 10000000ULL); /* 10ms */
 
     for (i = 0; i < CHAIN_LEN; i++)
     {
-        TEST_ASSERT(timer_is_active(&tmr), "should be active");
+        TEST_ASSERT(mk_timer_is_active(&tmr), "should be active");
         timer_simulate_expiry(tmr.expiry_ns);
     }
 
     TEST_ASSERT(g_chain_count == CHAIN_LEN,
                 "all chained callbacks should fire");
-    TEST_ASSERT(!timer_is_active(&tmr), "should stop after chain");
+    TEST_ASSERT(!mk_timer_is_active(&tmr), "should stop after chain");
 #undef CHAIN_LEN
     return 0;
 }
@@ -1696,19 +1696,19 @@ static int test_tickless_long_self_chain(void)
 static int test_tickless_multi_staggered(void)
 {
 #define STAG_NUM 10
-    timer_t tmrs[STAG_NUM];
+    mk_timer_t tmrs[STAG_NUM];
     uint64_t base, expected_expiry[STAG_NUM];
     int i;
 
     test_reset_counters();
-    base = time_now_ns();
+    base = mk_time_now_ns();
 
     for (i = 0; i < STAG_NUM; i++)
     {
-        timer_init(&tmrs[i], test_cb_count, NULL);
-        timer_start(&tmrs[i], (uint64_t)(i + 1) * 10000000ULL); /* (i+1)*10ms */
+        mk_timer_init(&tmrs[i], test_cb_count, NULL);
+        mk_timer_start(&tmrs[i], (uint64_t)(i + 1) * 10000000ULL); /* (i+1)*10ms */
         expected_expiry[i] = tmrs[i].expiry_ns;
-        TEST_ASSERT(timer_is_active(&tmrs[i]), "timer active");
+        TEST_ASSERT(mk_timer_is_active(&tmrs[i]), "timer active");
     }
 
     /* 按顺序逐一触发 */
@@ -1720,28 +1720,28 @@ static int test_tickless_multi_staggered(void)
 
     for (i = 0; i < STAG_NUM; i++)
     {
-        TEST_ASSERT(!timer_is_active(&tmrs[i]), "timer should be done");
+        TEST_ASSERT(!mk_timer_is_active(&tmrs[i]), "timer should be done");
     }
 #undef STAG_NUM
     return 0;
 }
 
 /* ================================================================
- * time_now_ns() 统一 CYCCNT 路径专项测试
+ * mk_time_now_ns() 统一 CYCCNT 路径专项测试
  *
- * 验证在 CONFIG_NO_HZ_IDLE 下 time_now_ns() 无论 SysTick
+ * 验证在 CONFIG_NO_HZ_IDLE 下 mk_time_now_ns() 无论 SysTick
  * 是否使能都通过 64-bit CYCCNT 累加器返回单调递增的时间。
  * ================================================================ */
 
-/** @brief 密集调用 time_now_ns() 验证严格单调 */
+/** @brief 密集调用 mk_time_now_ns() 验证严格单调 */
 static int test_time_now_ns_strict_monotonic(void)
 {
-    uint64_t prev = time_now_ns();
+    uint64_t prev = mk_time_now_ns();
     int same_count = 0;
 
     for (int i = 0; i < 500; i++)
     {
-        uint64_t cur = time_now_ns();
+        uint64_t cur = mk_time_now_ns();
         TEST_ASSERT(cur >= prev, "time must be non-decreasing");
         if (cur == prev)
         {
@@ -1749,7 +1749,7 @@ static int test_time_now_ns_strict_monotonic(void)
             /* 连续相同超过 5 次说明 time 可能冻结 */
             if (same_count > 5)
             {
-                printk("  WARN: time_now_ns() unchanged %d times\n", same_count);
+                mk_printk("  WARN: mk_time_now_ns() unchanged %d times\n", same_count);
             }
         }
         else
@@ -1763,28 +1763,28 @@ static int test_time_now_ns_strict_monotonic(void)
     return 0;
 }
 
-/** @brief SysTick 禁用时 time_now_ns() 仍通过 CYCCNT 推进 */
+/** @brief SysTick 禁用时 mk_time_now_ns() 仍通过 CYCCNT 推进 */
 static int test_time_now_ns_advance_with_stk_off(void)
 {
     /*
      * 强制禁用 SysTick 模拟 full tickless idle。
-     * time_advance_to() 内部持有 cpulock，无需外层加锁。
+     * mk_time_advance_to() 内部持有 cpulock，无需外层加锁。
      */
-    time_advance_to(time_now_ns());
+    mk_time_advance_to(mk_time_now_ns());
 
     /* 此时 SysTick 应已禁用 (无待处理定时器时) */
-    uint64_t t1 = time_now_ns();
+    uint64_t t1 = mk_time_now_ns();
 
     /*
      * 忙等较长时间以确保 CYCCNT 差值可测量。
-     * 使用 "memory" clobber 防止编译器跨越 time_now_ns 重排。
+     * 使用 "memory" clobber 防止编译器跨越 mk_time_now_ns 重排。
      */
     for (volatile int i = 0; i < 200000; i++)
     {
         __asm__ __volatile__("" ::: "memory");
     }
 
-    uint64_t t2 = time_now_ns();
+    uint64_t t2 = mk_time_now_ns();
     uint64_t delta = t2 - t1;
 
     /* t1 和 t2 可能相等（如果两次调用之间周期差太小
@@ -1792,14 +1792,14 @@ static int test_time_now_ns_advance_with_stk_off(void)
      * 应有明显推进。允许 t2==t1，但要求多次读取中至少推进一次。 */
     if (delta == 0)
     {
-        printk("  WARN: t2==t1=%lx_%lx, re-testing with longer delay\n",
+        mk_printk("  WARN: t2==t1=%lx_%lx, re-testing with longer delay\n",
                (uint32_t)(t1 >> 32), (uint32_t)t1);
         /* 更长的等待 */
         for (volatile int i = 0; i < 500000; i++)
         {
             __asm__ __volatile__("" ::: "memory");
         }
-        t2 = time_now_ns();
+        t2 = mk_time_now_ns();
         delta = t2 - t1;
     }
 
@@ -1815,18 +1815,18 @@ static int test_time_now_ns_advance_with_stk_off(void)
 static int test_time_now_ns_state_transition(void)
 {
     /* 阶段 1: 确保 SysTick 禁用 */
-    time_advance_to(time_now_ns());
+    mk_time_advance_to(mk_time_now_ns());
 
-    uint64_t t_off1 = time_now_ns();
+    uint64_t t_off1 = mk_time_now_ns();
 
-    /* 阶段 2: 启动定时器 → systick_reprogram → systick_arm 使能 SysTick */
-    timer_t tmr;
-    timer_init(&tmr, NULL, NULL);
-    timer_start(&tmr, 5000000ULL); /* 5ms */
+    /* 阶段 2: 启动定时器 → mk_systick_reprogram → systick_arm 使能 SysTick */
+    mk_timer_t tmr;
+    mk_timer_init(&tmr, NULL, NULL);
+    mk_timer_start(&tmr, 5000000ULL); /* 5ms */
 
-    TEST_ASSERT(systick_is_armed(), "SysTick should be armed after timer_start");
+    TEST_ASSERT(mk_systick_is_armed(), "SysTick should be armed after mk_timer_start");
 
-    uint64_t t_on = time_now_ns();
+    uint64_t t_on = mk_time_now_ns();
 
     TEST_ASSERT(t_on >= t_off1,
                 "time monotonic across off→on transition");
@@ -1834,7 +1834,7 @@ static int test_time_now_ns_state_transition(void)
     /* 阶段 3: 模拟定时器到期 → SysTick 再次禁用 (若无后续事件) */
     timer_simulate_expiry(tmr.expiry_ns);
 
-    uint64_t t_off2 = time_now_ns();
+    uint64_t t_off2 = mk_time_now_ns();
 
     TEST_ASSERT(t_off2 >= t_on,
                 "time monotonic across on→off transition");
@@ -1844,21 +1844,21 @@ static int test_time_now_ns_state_transition(void)
     return 0;
 }
 
-/** @brief 验证 time_now_ns() 与定时器超时量级一致 */
+/** @brief 验证 mk_time_now_ns() 与定时器超时量级一致 */
 static int test_time_now_ns_timer_consistency(void)
 {
-    time_advance_to(time_now_ns());
+    mk_time_advance_to(mk_time_now_ns());
 
-    uint64_t t1 = time_now_ns();
+    uint64_t t1 = mk_time_now_ns();
 
     /* 启动 10ms 单次定时器并模拟到期 */
-    timer_t tmr;
-    timer_init(&tmr, NULL, NULL);
-    timer_start(&tmr, 10000000ULL); /* 10ms */
+    mk_timer_t tmr;
+    mk_timer_init(&tmr, NULL, NULL);
+    mk_timer_start(&tmr, 10000000ULL); /* 10ms */
 
     timer_simulate_expiry(tmr.expiry_ns);
 
-    uint64_t t2 = time_now_ns();
+    uint64_t t2 = mk_time_now_ns();
     uint64_t delta = t2 - t1;
 
     /* delta 应接近 10ms，允许 ±20% 误差（模拟路径中的整数截断） */
@@ -1875,7 +1875,7 @@ static int test_time_now_ns_timer_consistency(void)
  * ================================================================ */
 
 static test_case_t timer_tests[] = {
-    {"timer_init", test_timer_init},
+    {"mk_timer_init", test_timer_init},
     {"timer_one_shot", test_timer_one_shot},
     {"timer_periodic", test_timer_periodic},
     {"timer_stop_before_expiry", test_timer_stop_before_expiry},
@@ -1885,7 +1885,7 @@ static test_case_t timer_tests[] = {
     {"timer_multiple_ordered", test_timer_multiple_ordered},
     {"timer_zero_timeout", test_timer_zero_timeout},
     {"timer_next_expiry", test_timer_next_expiry},
-    {"timer_is_active", test_timer_is_active},
+    {"mk_timer_is_active", test_timer_is_active},
     {"timer_restart_running", test_timer_restart_running},
     {"timer_periodic_no_drift", test_timer_periodic_no_drift},
     {"timer_callback_arg", test_timer_callback_arg},
@@ -1922,7 +1922,7 @@ static test_case_t timer_tests[] = {
     {"tickless_no_spurious_tick", test_tickless_no_spurious_tick},
     {"tickless_long_self_chain", test_tickless_long_self_chain},
     {"tickless_multi_staggered", test_tickless_multi_staggered},
-    /* time_now_ns() 统一 CYCCNT 路径专项 */
+    /* mk_time_now_ns() 统一 CYCCNT 路径专项 */
     {"time_now_ns_strict_monotonic", test_time_now_ns_strict_monotonic},
     {"time_now_ns_advance_stk_off", test_time_now_ns_advance_with_stk_off},
     {"time_now_ns_state_transition", test_time_now_ns_state_transition},

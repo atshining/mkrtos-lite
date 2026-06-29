@@ -74,7 +74,7 @@ static uint8_t stm32_gpio_port_sources[STM32_GPIO_MAX_CHIPS] = {
 static uint16_t stm32_gpio_intr_enabled[STM32_GPIO_MAX_CHIPS];
 
 /** EXTI 线到芯片的映射（每个 EXTI 线 0-15 被哪个芯片占用） */
-static gpio_chip_t *stm32_exti_chips[16];
+static mk_gpio_chip_t *stm32_exti_chips[16];
 
 /** EXTI IRQ 分配状态 */
 static bool_t stm32_exti_irq_single[5];     /* EXTI0-4 各有一个独立 IRQ */
@@ -117,16 +117,16 @@ static EXTITrigger_TypeDef stm32_exti_trigger(uint8_t trigger)
 }
 
 /* ISR 函数前向声明 */
-typedef void (*exti_isr_fn_t)(irq_entry_t *);
-static void stm32_exti0_isr(irq_entry_t *irq);
-static void stm32_exti1_isr(irq_entry_t *irq);
-static void stm32_exti2_isr(irq_entry_t *irq);
-static void stm32_exti3_isr(irq_entry_t *irq);
-static void stm32_exti4_isr(irq_entry_t *irq);
-static void stm32_exti9_5_isr(irq_entry_t *irq);
-static void stm32_exti15_10_isr(irq_entry_t *irq);
+typedef void (*exti_isr_fn_t)(mk_irq_entry_t *);
+static void stm32_exti0_isr(mk_irq_entry_t *irq);
+static void stm32_exti1_isr(mk_irq_entry_t *irq);
+static void stm32_exti2_isr(mk_irq_entry_t *irq);
+static void stm32_exti3_isr(mk_irq_entry_t *irq);
+static void stm32_exti4_isr(mk_irq_entry_t *irq);
+static void stm32_exti9_5_isr(mk_irq_entry_t *irq);
+static void stm32_exti15_10_isr(mk_irq_entry_t *irq);
 
-/* ISR 处理函数表（按 EXTI 线索引，用于 irq_alloc 注册） */
+/* ISR 处理函数表（按 EXTI 线索引，用于 mk_irq_alloc 注册） */
 static const exti_isr_fn_t stm32_exti_isr_table[16] = {
     [0]  = stm32_exti0_isr,
     [1]  = stm32_exti1_isr,
@@ -155,7 +155,7 @@ static const exti_isr_fn_t stm32_exti_isr_table[16] = {
 static int stm32_exti_ensure_irq(uint8_t exti_line)
 {    int irq_inx = stm32_exti_get_irq_inx(exti_line);
     bool_t *alloc_flag;
-    void (*handler)(irq_entry_t *);
+    void (*handler)(mk_irq_entry_t *);
 
     if (exti_line <= 4)
     {
@@ -179,12 +179,12 @@ static int stm32_exti_ensure_irq(uint8_t exti_line)
     }
 
     /* 注册 ISR: priv 传 NULL, handler 通过全局 stm32_exti_chips[] 查找 */
-    if (!irq_alloc(irq_inx, NULL, handler))
+    if (!mk_irq_alloc(irq_inx, NULL, handler))
     {
         return -EBUSY;
     }
 
-    irq_enable(irq_inx);
+    mk_irq_enable(irq_inx);
     *alloc_flag = TRUE;
 
     return 0;
@@ -234,8 +234,8 @@ static void stm32_exti_release_irq(uint8_t exti_line)
 
     if (!any_active && *alloc_flag)
     {
-        irq_disable(irq_inx);
-        irq_free(irq_inx);
+        mk_irq_disable(irq_inx);
+        mk_irq_free(irq_inx);
         *alloc_flag = FALSE;
     }
 }
@@ -247,9 +247,9 @@ static void stm32_exti_release_irq(uint8_t exti_line)
 /**
  * @brief EXTI0 ISR
  */
-static void stm32_exti0_isr(irq_entry_t *irq)
+static void stm32_exti0_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     (void)irq;
 
     if (EXTI_GetITStatus(EXTI_Line0) != RESET)
@@ -258,17 +258,17 @@ static void stm32_exti0_isr(irq_entry_t *irq)
         chip = stm32_exti_chips[0];
         if (chip)
         {
-            if (gpio_chip_intr_notify(chip, 0))
+            if (mk_gpio_chip_intr_notify(chip, 0))
             {
-                thread_schedule_defer();
+                mk_thread_schedule_defer();
             }
         }
     }
 }
 
-static void stm32_exti1_isr(irq_entry_t *irq)
+static void stm32_exti1_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     (void)irq;
 
     if (EXTI_GetITStatus(EXTI_Line1) != RESET)
@@ -277,17 +277,17 @@ static void stm32_exti1_isr(irq_entry_t *irq)
         chip = stm32_exti_chips[1];
         if (chip)
         {
-            if (gpio_chip_intr_notify(chip, 1))
+            if (mk_gpio_chip_intr_notify(chip, 1))
             {
-                thread_schedule_defer();
+                mk_thread_schedule_defer();
             }
         }
     }
 }
 
-static void stm32_exti2_isr(irq_entry_t *irq)
+static void stm32_exti2_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     (void)irq;
 
     if (EXTI_GetITStatus(EXTI_Line2) != RESET)
@@ -296,17 +296,17 @@ static void stm32_exti2_isr(irq_entry_t *irq)
         chip = stm32_exti_chips[2];
         if (chip)
         {
-            if (gpio_chip_intr_notify(chip, 2))
+            if (mk_gpio_chip_intr_notify(chip, 2))
             {
-                thread_schedule_defer();
+                mk_thread_schedule_defer();
             }
         }
     }
 }
 
-static void stm32_exti3_isr(irq_entry_t *irq)
+static void stm32_exti3_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     (void)irq;
 
     if (EXTI_GetITStatus(EXTI_Line3) != RESET)
@@ -315,17 +315,17 @@ static void stm32_exti3_isr(irq_entry_t *irq)
         chip = stm32_exti_chips[3];
         if (chip)
         {
-            if (gpio_chip_intr_notify(chip, 3))
+            if (mk_gpio_chip_intr_notify(chip, 3))
             {
-                thread_schedule_defer();
+                mk_thread_schedule_defer();
             }
         }
     }
 }
 
-static void stm32_exti4_isr(irq_entry_t *irq)
+static void stm32_exti4_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     (void)irq;
 
     if (EXTI_GetITStatus(EXTI_Line4) != RESET)
@@ -334,9 +334,9 @@ static void stm32_exti4_isr(irq_entry_t *irq)
         chip = stm32_exti_chips[4];
         if (chip)
         {
-            if (gpio_chip_intr_notify(chip, 4))
+            if (mk_gpio_chip_intr_notify(chip, 4))
             {
-                thread_schedule_defer();
+                mk_thread_schedule_defer();
             }
         }
     }
@@ -345,9 +345,9 @@ static void stm32_exti4_isr(irq_entry_t *irq)
 /**
  * @brief EXTI9_5 ISR — 共享 IRQ，检查线 5-9
  */
-static void stm32_exti9_5_isr(irq_entry_t *irq)
+static void stm32_exti9_5_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     bool_t need_sched = FALSE;
     int line;
     (void)irq;
@@ -364,7 +364,7 @@ static void stm32_exti9_5_isr(irq_entry_t *irq)
             chip = stm32_exti_chips[line];
             if (chip)
             {
-                if (gpio_chip_intr_notify(chip, (uint8_t)line))
+                if (mk_gpio_chip_intr_notify(chip, (uint8_t)line))
                 {
                     need_sched = TRUE;
                 }
@@ -374,16 +374,16 @@ static void stm32_exti9_5_isr(irq_entry_t *irq)
 
     if (need_sched)
     {
-        thread_schedule_defer();
+        mk_thread_schedule_defer();
     }
 }
 
 /**
  * @brief EXTI15_10 ISR — 共享 IRQ，检查线 10-15
  */
-static void stm32_exti15_10_isr(irq_entry_t *irq)
+static void stm32_exti15_10_isr(mk_irq_entry_t *irq)
 {
-    gpio_chip_t *chip;
+    mk_gpio_chip_t *chip;
     bool_t need_sched = FALSE;
     int line;
     (void)irq;
@@ -401,7 +401,7 @@ static void stm32_exti15_10_isr(irq_entry_t *irq)
             chip = stm32_exti_chips[line];
             if (chip)
             {
-                if (gpio_chip_intr_notify(chip, (uint8_t)line))
+                if (mk_gpio_chip_intr_notify(chip, (uint8_t)line))
                 {
                     need_sched = TRUE;
                 }
@@ -411,7 +411,7 @@ static void stm32_exti15_10_isr(irq_entry_t *irq)
 
     if (need_sched)
     {
-        thread_schedule_defer();
+        mk_thread_schedule_defer();
     }
 }
 
@@ -422,7 +422,7 @@ static void stm32_exti15_10_isr(irq_entry_t *irq)
 /**
  * @brief 硬件初始化 — 使能 RCC AHB1 时钟
  */
-static int stm32_gpio_init(gpio_chip_t *chip)
+static int stm32_gpio_init(mk_gpio_chip_t *chip)
 {
     if (!chip || chip->chip_id >= STM32_GPIO_MAX_CHIPS)
     {
@@ -437,7 +437,7 @@ static int stm32_gpio_init(gpio_chip_t *chip)
 /**
  * @brief 硬件去初始化 — 禁用 RCC 时钟
  */
-static void stm32_gpio_deinit(gpio_chip_t *chip)
+static void stm32_gpio_deinit(mk_gpio_chip_t *chip)
 {
     if (!chip || chip->chip_id >= STM32_GPIO_MAX_CHIPS)
     {
@@ -450,8 +450,8 @@ static void stm32_gpio_deinit(gpio_chip_t *chip)
 /**
  * @brief 配置单个引脚
  */
-static int stm32_gpio_configure_pin(gpio_chip_t *chip,
-                                     const gpio_pin_config_t *cfg)
+static int stm32_gpio_configure_pin(mk_gpio_chip_t *chip,
+                                     const mk_gpio_pin_config_t *cfg)
 {
     GPIO_TypeDef *port;
     GPIO_InitTypeDef init;
@@ -487,7 +487,7 @@ static int stm32_gpio_configure_pin(gpio_chip_t *chip,
     return 0;
 }
 
-static int stm32_gpio_write_pin(gpio_chip_t *chip, uint8_t pin,
+static int stm32_gpio_write_pin(mk_gpio_chip_t *chip, uint8_t pin,
                                  uint8_t value)
 {
     GPIO_TypeDef *port;
@@ -518,7 +518,7 @@ static int stm32_gpio_write_pin(gpio_chip_t *chip, uint8_t pin,
     return 0;
 }
 
-static int stm32_gpio_read_pin(gpio_chip_t *chip, uint8_t pin,
+static int stm32_gpio_read_pin(mk_gpio_chip_t *chip, uint8_t pin,
                                 uint8_t *value)
 {
     GPIO_TypeDef *port;
@@ -541,7 +541,7 @@ static int stm32_gpio_read_pin(gpio_chip_t *chip, uint8_t pin,
     return 0;
 }
 
-static int stm32_gpio_toggle_pin(gpio_chip_t *chip, uint8_t pin)
+static int stm32_gpio_toggle_pin(mk_gpio_chip_t *chip, uint8_t pin)
 {
     GPIO_TypeDef *port;
     uint16_t mask;
@@ -563,7 +563,7 @@ static int stm32_gpio_toggle_pin(gpio_chip_t *chip, uint8_t pin)
     return 0;
 }
 
-static int stm32_gpio_write_port(gpio_chip_t *chip, uint16_t value)
+static int stm32_gpio_write_port(mk_gpio_chip_t *chip, uint16_t value)
 {
     GPIO_TypeDef *port;
 
@@ -583,7 +583,7 @@ static int stm32_gpio_write_port(gpio_chip_t *chip, uint16_t value)
     return 0;
 }
 
-static int stm32_gpio_read_port(gpio_chip_t *chip, uint16_t *value)
+static int stm32_gpio_read_port(mk_gpio_chip_t *chip, uint16_t *value)
 {
     GPIO_TypeDef *port;
 
@@ -609,7 +609,7 @@ static int stm32_gpio_read_port(gpio_chip_t *chip, uint16_t *value)
  * 配置 SYSCFG EXTI 线映射、EXTI 触发沿、NVIC 中断。
  * 同一 EXTI 线被不同 GPIO 端口共享，仅允许一个端口使用。
  */
-static int stm32_gpio_intr_enable(gpio_chip_t *chip, uint8_t pin,
+static int stm32_gpio_intr_enable(mk_gpio_chip_t *chip, uint8_t pin,
                                    uint8_t trigger)
 {
     uint8_t exti_line;
@@ -669,7 +669,7 @@ static int stm32_gpio_intr_enable(gpio_chip_t *chip, uint8_t pin,
 /**
  * @brief 禁用引脚中断
  */
-static int stm32_gpio_intr_disable(gpio_chip_t *chip, uint8_t pin)
+static int stm32_gpio_intr_disable(mk_gpio_chip_t *chip, uint8_t pin)
 {
     uint8_t exti_line;
     uint16_t pin_mask;
@@ -701,7 +701,7 @@ static int stm32_gpio_intr_disable(gpio_chip_t *chip, uint8_t pin)
     return 0;
 }
 
-static int stm32_gpio_set_fast_mode(gpio_chip_t *chip, int enabled)
+static int stm32_gpio_set_fast_mode(mk_gpio_chip_t *chip, int enabled)
 {
     (void)chip;
     (void)enabled;
@@ -711,7 +711,7 @@ static int stm32_gpio_set_fast_mode(gpio_chip_t *chip, int enabled)
 /**
  * @brief STM32 GPIO 驱动操作接口
  */
-static const gpio_chip_ops_t stm32_gpio_ops = {
+static const mk_gpio_chip_ops_t stm32_gpio_ops = {
     .init           = stm32_gpio_init,
     .deinit         = stm32_gpio_deinit,
     .configure_pin  = stm32_gpio_configure_pin,
@@ -730,46 +730,46 @@ static const gpio_chip_ops_t stm32_gpio_ops = {
  * ================================================================ */
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOA)
-static gpio_chip_t gpioa_chip;
+static mk_gpio_chip_t gpioa_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOB)
-static gpio_chip_t gpiob_chip;
+static mk_gpio_chip_t gpiob_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOC)
-static gpio_chip_t gpioc_chip;
+static mk_gpio_chip_t gpioc_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOD)
-static gpio_chip_t gpiod_chip;
+static mk_gpio_chip_t gpiod_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOE)
-static gpio_chip_t gpioe_chip;
+static mk_gpio_chip_t gpioe_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOF)
-static gpio_chip_t gpiof_chip;
+static mk_gpio_chip_t gpiof_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOG)
-static gpio_chip_t gpiog_chip;
+static mk_gpio_chip_t gpiog_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOH)
-static gpio_chip_t gpioh_chip;
+static mk_gpio_chip_t gpioh_chip;
 #endif
 
 #if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOI)
-static gpio_chip_t gpioi_chip;
+static mk_gpio_chip_t gpioi_chip;
 #endif
 
 /* ================================================================
  * 单端口初始化辅助
  * ================================================================ */
 
-static void gpio_chip_init_one(gpio_chip_t *chip, int id)
+static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id)
 {
     chip->chip_id = (uint8_t)id;
     chip->name    = stm32_gpio_names[id];
@@ -777,8 +777,8 @@ static void gpio_chip_init_one(gpio_chip_t *chip, int id)
     chip->ops     = &stm32_gpio_ops;
     chip->flags   = 0;
 
-    /* 注册芯片（gpio_chip_register 内部完成 chardev 注册和 pin_cfgs 初始化） */
-    gpio_chip_register(chip);
+    /* 注册芯片（mk_gpio_chip_register 内部完成 chardev 注册和 pin_cfgs 初始化） */
+    mk_gpio_chip_register(chip);
 }
 
 /* ================================================================
@@ -824,4 +824,4 @@ static void gpio_stm32_init(void)
 #endif
 }
 
-INIT_HIGH_HAD(gpio_stm32_init);
+MK_INIT_HIGH_HAD(gpio_stm32_init);

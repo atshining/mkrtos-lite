@@ -67,14 +67,14 @@ static int cmd_klog(int argc, char *argv[])
                 lines = 20;
         }
 
-        char *buf = (char *)kmem_alloc(KLOG_SHOW_BUF_SIZE);
+        char *buf = (char *)mk_kmem_alloc(KLOG_SHOW_BUF_SIZE);
         if (!buf)
         {
             shellWriteString(s, "klog: no memory\r\n");
             return -1;
         }
 
-        int len = klog_read_logs(buf, KLOG_SHOW_BUF_SIZE, lines);
+        int len = mk_klog_read_logs(buf, KLOG_SHOW_BUF_SIZE, lines);
         if (len > 0)
         {
             shellWriteString(s, buf);
@@ -83,17 +83,17 @@ static int cmd_klog(int argc, char *argv[])
         {
             shellWriteString(s, "(no logs)\r\n");
         }
-        kmem_free(buf);
+        mk_kmem_free(buf);
     }
     else if (strcmp(argv[1], "dump") == 0)
     {
-        int total = klog_dump_all(klog_dump_cb, s);
+        int total = mk_klog_dump_all(klog_dump_cb, s);
         if (total == 0)
             shellWriteString(s, "(no logs)\r\n");
     }
     else if (strcmp(argv[1], "clear") == 0)
     {
-        if (klog_clear() == 0)
+        if (mk_klog_clear() == 0)
             shellWriteString(s, "klog: all logs cleared\r\n");
         else
             shellWriteString(s, "klog: clear failed\r\n");
@@ -103,23 +103,23 @@ static int cmd_klog(int argc, char *argv[])
         if (argc >= 3)
         {
             int lv = atoi(argv[2]);
-            if (lv < KLOG_NONE || lv > KLOG_VERBOSE)
+            if (lv < MK_KLOG_NONE || lv > MK_KLOG_VERBOSE)
             {
                 shellWriteString(s, "klog: level must be 0-5\r\n");
                 return -1;
             }
-            klog_set_level(lv);
+            mk_klog_set_level(lv);
         }
 
         char buf[48];
         xsnprintf(buf, sizeof(buf), "klog level: %d (%s)\r\n",
-                  klog_get_level(), klog_level_str(klog_get_level()));
+                  mk_klog_get_level(), klog_level_str(mk_klog_get_level()));
         shellWriteString(s, buf);
     }
     else if (strcmp(argv[1], "stat") == 0)
     {
         char buf[256];
-        klog_get_stats(buf, sizeof(buf));
+        mk_klog_get_stats(buf, sizeof(buf));
         shellWriteString(s, buf);
     }
     else

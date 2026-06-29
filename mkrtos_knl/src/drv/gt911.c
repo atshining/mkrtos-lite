@@ -137,28 +137,28 @@ static const uint8_t gt911_default_config[] = {
  * ================================================================ */
 
 /** 环形缓冲区 (32 个事件) */
-static input_event_t gt911_ev_buf[32];
+static mk_input_event_t gt911_ev_buf[32];
 
 /** 缓存的 I2C/GPIO 指针 (init 时填充) */
-static i2c_bus_t   *gt911_i2c   = NULL;
-static gpio_chip_t *gt911_gpiob = NULL;
+static mk_i2c_bus_t   *gt911_i2c   = NULL;
+static mk_gpio_chip_t *gt911_gpiob = NULL;
 
 /** 工作队列和轮询工作项 */
-static workqueue_t  gt911_wq;
-static work_item_t  gt911_work;
+static mk_workqueue_t  gt911_wq;
+static mk_work_item_t  gt911_work;
 
 /** 轮询周期性定时器 (在 timer ISR 中调度 work) */
-static timer_t      gt911_poll_timer;
+static mk_timer_t      gt911_poll_timer;
 
 /**
  * @brief 周期性定时器回调 (SysTick ISR 上下文)
  * 调度工作项到 worker 线程执行 I2C 读取.
  */
-static bool_t gt911_poll_timer_cb(timer_t *tmr, void *arg)
+static bool_t gt911_poll_timer_cb(mk_timer_t *tmr, void *arg)
 {
     (void)tmr;
     (void)arg;
-    schedule_work_from_isr(&gt911_wq, &gt911_work);
+    mk_schedule_work_from_isr(&gt911_wq, &gt911_work);
     return TRUE; /* 保持周期性 */
 }
 
@@ -179,7 +179,7 @@ static uint32_t gt911_events_reported  = 0; //!< 上报事件总数
 /**
  * @brief GT911 输入设备实例
  */
-static input_dev_t gt911_input_dev = {
+static mk_input_dev_t gt911_input_dev = {
     .name     = "input0",
     .info = {
         .name        = "GT911 Touchscreen",
@@ -213,8 +213,8 @@ static input_dev_t gt911_input_dev = {
 static int gt911_read_reg(uint16_t reg, uint8_t *buf, size_t len)
 {
     uint8_t addr[2];
-    i2c_msg_t msg;
-    i2c_transfer_t xfer;
+    mk_i2c_msg_t msg;
+    mk_i2c_transfer_t xfer;
     int ret;
 
     if (!gt911_i2c || !buf || len == 0)
@@ -234,7 +234,7 @@ static int gt911_read_reg(uint16_t reg, uint8_t *buf, size_t len)
     xfer.msgs = &msg;
     xfer.num  = 1;
 
-    ret = chardev_ioctl(&gt911_i2c->dev, I2C_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&gt911_i2c->dev, MK_I2C_IOC_TRANSFER, &xfer);
     if (ret < 0)
     {
         gt911_i2c_errors++;
@@ -255,7 +255,7 @@ static int gt911_read_reg(uint16_t reg, uint8_t *buf, size_t len)
     xfer.msgs = &msg;
     xfer.num  = 1;
 
-    ret = chardev_ioctl(&gt911_i2c->dev, I2C_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&gt911_i2c->dev, MK_I2C_IOC_TRANSFER, &xfer);
     if (ret < 0)
     {
         gt911_i2c_errors++;
@@ -283,8 +283,8 @@ static int gt911_read_reg(uint16_t reg, uint8_t *buf, size_t len)
 static int gt911_write_reg(uint16_t reg, const uint8_t *buf, size_t len)
 {
     uint8_t tx[2 + 16]; /* 最多 16 字节数据 */
-    i2c_msg_t msg;
-    i2c_transfer_t xfer;
+    mk_i2c_msg_t msg;
+    mk_i2c_transfer_t xfer;
     int ret;
 
     if (!gt911_i2c || !buf || len == 0 || len > 16)
@@ -304,7 +304,7 @@ static int gt911_write_reg(uint16_t reg, const uint8_t *buf, size_t len)
     xfer.msgs = &msg;
     xfer.num  = 1;
 
-    ret = chardev_ioctl(&gt911_i2c->dev, I2C_IOC_TRANSFER, &xfer);
+    ret = mk_chardev_ioctl(&gt911_i2c->dev, MK_I2C_IOC_TRANSFER, &xfer);
     if (ret < 0)
     {
         gt911_i2c_errors++;
@@ -378,21 +378,21 @@ static void gt911_process_point(const uint8_t *data)
         if (!gt911_last_touched)
         {
             /* 新的按下: 上报 MT 追踪 ID + 坐标 + 按键 */
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_TRACKING_ID, 0);
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_POSITION_X, (int32_t)x);
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_POSITION_Y, (int32_t)y);
-            input_report_event(&gt911_input_dev, EV_KEY, BTN_TOUCH, 1);
+            mk_input_report_event(&gt911_input_dev, EV_KEY, BTN_TOUCH, 1);
             events_sent = TRUE;
         }
         else if (x != gt911_last_x || y != gt911_last_y)
         {
             /* 移动: 仅上报坐标更新 */
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_POSITION_X, (int32_t)x);
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_POSITION_Y, (int32_t)y);
             events_sent = TRUE;
         }
@@ -406,9 +406,9 @@ static void gt911_process_point(const uint8_t *data)
         if (gt911_last_touched)
         {
             /* 抬起: 上报 MT 追踪 ID = -1 + 按键释放 */
-            input_report_event(&gt911_input_dev, EV_ABS,
+            mk_input_report_event(&gt911_input_dev, EV_ABS,
                                ABS_MT_TRACKING_ID, -1);
-            input_report_event(&gt911_input_dev, EV_KEY, BTN_TOUCH, 0);
+            mk_input_report_event(&gt911_input_dev, EV_KEY, BTN_TOUCH, 0);
             events_sent = TRUE;
         }
         /* 未按下也无抬起 — 不产生事件 */
@@ -417,7 +417,7 @@ static void gt911_process_point(const uint8_t *data)
     /* 仅在有事件上报时才发送帧同步 */
     if (events_sent)
     {
-        input_report_syn(&gt911_input_dev);
+        mk_input_report_syn(&gt911_input_dev);
         gt911_events_reported += 1;
     }
 
@@ -475,7 +475,7 @@ static bool_t gt911_read_and_process(void)
  *
  * 完成后自调度 50ms 后再次执行。
  */
-static void gt911_poll_func(work_item_t *work)
+static void gt911_poll_func(mk_work_item_t *work)
 {
     uint8_t pin_val = 0;
     int ret;
@@ -525,10 +525,10 @@ static void gt911_poll_func(work_item_t *work)
 /**
  * @brief EXTI0 中断服务例程
  *
- * 清除 EXTI 挂起标志，通过 schedule_work_from_isr 唤醒
+ * 清除 EXTI 挂起标志，通过 mk_schedule_work_from_isr 唤醒
  * workqueue worker 在中断上下文外完成 I2C 通信。
  */
-static void gt911_intr_handler(irq_entry_t *irq)
+static void gt911_intr_handler(mk_irq_entry_t *irq)
 {
     (void)irq;
 
@@ -536,7 +536,7 @@ static void gt911_intr_handler(irq_entry_t *irq)
     EXTI_ClearITPendingBit(GT911_EXTI_LINE);
 
     /* 在线程上下文中调度 I2C 读取工作 */
-    schedule_work_from_isr(&gt911_wq, &gt911_work);
+    mk_schedule_work_from_isr(&gt911_wq, &gt911_work);
 }
 
 /**
@@ -547,7 +547,7 @@ static void gt911_intr_handler(irq_entry_t *irq)
  *
  * 此外，若上次触控处于活跃状态且无新事件，额外检测抬起。
  */
-static void gt911_intr_work_func(work_item_t *work)
+static void gt911_intr_work_func(mk_work_item_t *work)
 {
     uint8_t pin_val = 0;
     int ret;
@@ -597,14 +597,14 @@ static void gt911_drv_deinit(void)
         return;
     }
 
-    printk("gt911: deinit (events=%lu, i2c_errs=%lu)\n",
+    mk_printk("gt911: deinit (events=%lu, i2c_errs=%lu)\n",
            (unsigned long)gt911_events_reported,
            (unsigned long)gt911_i2c_errors);
 
 #if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
     /* 禁用并释放 EXTI 中断 */
-    irq_disable(GT911_IRQ_INX);
-    irq_free(GT911_IRQ_INX);
+    mk_irq_disable(GT911_IRQ_INX);
+    mk_irq_free(GT911_IRQ_INX);
 
     /* 禁用 EXTI 线 */
     {
@@ -618,15 +618,15 @@ static void gt911_drv_deinit(void)
 #endif
 
     /* 取消待处理的工作项 */
-    cancel_work(&gt911_work);
+    mk_cancel_work(&gt911_work);
 
     /* 销毁工作队列 */
-    workqueue_deinit(&gt911_wq);
+    mk_workqueue_deinit(&gt911_wq);
 
     /* 关闭 I2C */
     if (gt911_i2c)
     {
-        chardev_close(&gt911_i2c->dev);
+        mk_chardev_close(&gt911_i2c->dev);
     }
 
     /* 清理状态 */
@@ -642,7 +642,7 @@ static void gt911_drv_deinit(void)
  * 查找 I2C1 和 GPIOB，初始化硬件，写入配置，验证设备，
  * 注册输入设备，启动轮询/中断工作。
  *
- * 优先级 104 (INIT_ONBOOT) — 晚于 I2C/GPIO 驱动注册 (103)，
+ * 优先级 104 (MK_INIT_ONBOOT) — 晚于 I2C/GPIO 驱动注册 (103)，
  * 确保 i2c_bus_find_by_name / gpio_chip_find_by_name 能找到对应设备。
  */
 static void gt911_drv_init(void)
@@ -653,7 +653,7 @@ static void gt911_drv_init(void)
     gt911_i2c = i2c_bus_find_by_name("i2c0");
     if (!gt911_i2c)
     {
-        printk("gt911: I2C1 (i2c0) not found\n");
+        mk_printk("gt911: I2C1 (i2c0) not found\n");
         return;
     }
 
@@ -661,21 +661,21 @@ static void gt911_drv_init(void)
     gt911_gpiob = gpio_chip_find_by_name("gpioB");
     if (!gt911_gpiob)
     {
-        printk("gt911: GPIOB (gpioB) not found\n");
+        mk_printk("gt911: GPIOB (gpioB) not found\n");
         return;
     }
 
     /* 3. 打开 I2C1 chardev (触发硬件初始化: 时钟、GPIO 引脚) */
-    ret = chardev_open(&gt911_i2c->dev, 0);
+    ret = mk_chardev_open(&gt911_i2c->dev, 0);
     if (ret < 0)
     {
-        printk("gt911: I2C1 open failed: %d\n", ret);
+        mk_printk("gt911: I2C1 open failed: %d\n", ret);
         return;
     }
 
     /* 4. 配置 GPIOB pin 0 为输入模式 (上拉, 用于检测 INT 低电平) */
     {
-        gpio_pin_config_t pin_cfg = {
+        mk_gpio_pin_config_t pin_cfg = {
             .pin   = 0,
             .mode  = 0x00, /* GPIO_Mode_IN */
             .otype = 0x00, /* GPIO_OType_PP */
@@ -686,7 +686,7 @@ static void gt911_drv_init(void)
         ret = gt911_gpiob->ops->configure_pin(gt911_gpiob, &pin_cfg);
         if (ret < 0)
         {
-            printk("gt911: GPIOB pin 0 config failed: %d\n", ret);
+            mk_printk("gt911: GPIOB pin 0 config failed: %d\n", ret);
             goto err_close_i2c;
         }
     }
@@ -698,18 +698,18 @@ static void gt911_drv_init(void)
         ret = gt911_read_reg(GT911_REG_PRODUCT_ID, pid, 3);
         if (ret < 0)
         {
-            printk("gt911: product ID read failed: %d\n", ret);
+            mk_printk("gt911: product ID read failed: %d\n", ret);
             goto err_close_i2c;
         }
 
         if (pid[0] != '9' || pid[1] != '1' || pid[2] != '1')
         {
-            printk("gt911: invalid product ID: %c%c%c\n",
+            mk_printk("gt911: invalid product ID: %c%c%c\n",
                    pid[0], pid[1], pid[2]);
             goto err_close_i2c;
         }
 
-        printk("gt911: device found (ID: %c%c%c)\n",
+        mk_printk("gt911: device found (ID: %c%c%c)\n",
                pid[0], pid[1], pid[2]);
     }
 
@@ -738,7 +738,7 @@ static void gt911_drv_init(void)
                  * QEMU 模拟的 GT911 对配置写入返回成功但忽略内容。
                  * 配置写入失败非致命——继续初始化。
                  */
-                printk("gt911: config write at 0x%04x failed: %d "
+                mk_printk("gt911: config write at 0x%04x failed: %d "
                        "(continuing)\n",
                        GT911_REG_CONFIG_START + (uint16_t)offset, ret);
                 break;
@@ -748,23 +748,23 @@ static void gt911_drv_init(void)
     }
 
     /* 7. 初始化工作队列 */
-    ret = workqueue_init(&gt911_wq, "gt911", 2, 2048);
+    ret = mk_workqueue_init(&gt911_wq, "gt911", 2, 2048);
     if (ret < 0)
     {
-        printk("gt911: workqueue init failed: %d\n", ret);
+        mk_printk("gt911: workqueue init failed: %d\n", ret);
         goto err_close_i2c;
     }
 
     /* 8. 注册输入设备 (注册 chardev /dev/input0) */
-    ret = input_dev_register(&gt911_input_dev);
+    ret = mk_input_dev_register(&gt911_input_dev);
     if (ret < 0)
     {
-        printk("gt911: input_dev_register failed: %d\n", ret);
+        mk_printk("gt911: mk_input_dev_register failed: %d\n", ret);
         goto err_deinit_wq;
     }
 
-    /* 8b. 启用阻塞读取模式 (sem_init read_sem) */
-    input_dev_enable_blocking(&gt911_input_dev);
+    /* 8b. 启用阻塞读取模式 (mk_sem_init read_sem) */
+    mk_input_dev_enable_blocking(&gt911_input_dev);
 
     /* 9. 根据配置选择中断或轮询模式 */
 #if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
@@ -784,58 +784,58 @@ static void gt911_drv_init(void)
             EXTI_Init(&exti_init);
         }
 
-        irq_ok = irq_alloc(GT911_IRQ_INX, &gt911_input_dev,
+        irq_ok = mk_irq_alloc(GT911_IRQ_INX, &gt911_input_dev,
                            gt911_intr_handler);
         if (!irq_ok)
         {
-            printk("gt911: irq_alloc(EXTI0) failed\n");
+            mk_printk("gt911: mk_irq_alloc(EXTI0) failed\n");
             goto err_deinit_wq;
         }
 
-        irq_enable(GT911_IRQ_INX);
-        work_item_init(&gt911_work, gt911_intr_work_func, 0);
+        mk_irq_enable(GT911_IRQ_INX);
+        mk_work_item_init(&gt911_work, gt911_intr_work_func, 0);
 
         gt911_initialized = TRUE;
-        printk("gt911: driver initialized (interrupt mode, EXTI0)\n");
-        printk("gt911: WARNING — QEMU does not simulate EXTI, "
+        mk_printk("gt911: driver initialized (interrupt mode, EXTI0)\n");
+        mk_printk("gt911: WARNING — QEMU does not simulate EXTI, "
                "interrupt mode will NOT work on QEMU\n");
         return;
     }
 #else
     {
-        /* ---- 轮询模式: 仅初始化工作项, 调度推迟到 INIT_STAGE1 ---- */
-        work_item_init(&gt911_work, gt911_poll_func, 0);
+        /* ---- 轮询模式: 仅初始化工作项, 调度推迟到 MK_INIT_STAGE1 ---- */
+        mk_work_item_init(&gt911_work, gt911_poll_func, 0);
         gt911_initialized = TRUE;
-        printk("gt911: driver initialized (poll start deferred)\n");
+        mk_printk("gt911: driver initialized (poll start deferred)\n");
         return;
     }
 #endif
 
 err_deinit_wq:
-    workqueue_deinit(&gt911_wq);
+    mk_workqueue_deinit(&gt911_wq);
 
 err_close_i2c:
-    chardev_close(&gt911_i2c->dev);
+    mk_chardev_close(&gt911_i2c->dev);
     gt911_i2c = NULL;
     gt911_gpiob = NULL;
 }
 
-INIT_ONBOOT(gt911_drv_init);
+MK_INIT_ONBOOT(gt911_drv_init);
 
 /*
- * 重新注册轮询定时器 (timer_subsys_reset 后恢复).
+ * 重新注册轮询定时器 (mk_timer_subsys_reset 后恢复).
  */
 void gt911_poll_timer_restart(void)
 {
 #if !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
     if (!gt911_initialized)
         return;
-    timer_start_periodic(&gt911_poll_timer, GT911_POLL_INTERVAL_NS);
+    mk_timer_start_periodic(&gt911_poll_timer, GT911_POLL_INTERVAL_NS);
 #endif
 }
 
 /*
- * 轮询启动 — INIT_STAGE2 (109).
+ * 轮询启动 — MK_INIT_STAGE2 (109).
  */
 #if !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
 static void gt911_poll_start(void)
@@ -843,12 +843,12 @@ static void gt911_poll_start(void)
     if (!gt911_initialized)
         return;
 
-    timer_init(&gt911_poll_timer, gt911_poll_timer_cb, NULL);
-    timer_start_periodic(&gt911_poll_timer, GT911_POLL_INTERVAL_NS);
+    mk_timer_init(&gt911_poll_timer, gt911_poll_timer_cb, NULL);
+    mk_timer_start_periodic(&gt911_poll_timer, GT911_POLL_INTERVAL_NS);
 
-    printk("gt911: polling timer started @ %dms\n", GT911_POLL_INTERVAL_MS);
+    mk_printk("gt911: polling timer started @ %dms\n", GT911_POLL_INTERVAL_MS);
 }
-INIT_STAGE2(gt911_poll_start);
+MK_INIT_STAGE2(gt911_poll_start);
 #endif
 
 #endif /* CONFIG_DRV_GT911 */

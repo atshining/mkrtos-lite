@@ -14,17 +14,17 @@
 /* 蹦床入口符号（定义在 sche.S） */
 extern void deferred_callback_entry(void);
 
-static slist_head_t zombie_list = SLIST_HEAD_INIT(zombie_list);
+static mk_slist_head_t zombie_list = SLIST_HEAD_INIT(zombie_list);
 
 /*
  * 将死亡线程加入僵尸队列，延迟到空闲线程中安全回收。
  * 不能在 thread_exit_arch 中直接释放 — MSP 正指向待释放的栈。
  */
-void sched_defer_cleanup(thread_t *dying)
+void sched_defer_cleanup(mk_thread_t *dying)
 {
-    mword_t s = cpulock_lock();
-    slist_add_append(&zombie_list, &dying->del_node);
-    cpulock_set(s);
+    mword_t s = mk_cpulock_lock();
+    mk_slist_add_append(&zombie_list, &dying->del_node);
+    mk_cpulock_set(s);
 }
 
 /*
@@ -34,52 +34,52 @@ void sched_defer_cleanup(thread_t *dying)
  */
 void sched_reap_zombies(void)
 {
-    slist_head_t *pos;
-    thread_t *th;
+    mk_slist_head_t *pos;
+    mk_thread_t *th;
     bool_t need_resched = FALSE;
 
     /*
      * 逐出处理：每次持锁取头部节点，释放后再做清理。
-     * 不能一次取出全部再遍历 — slist_del 更新的是节点内
+     * 不能一次取出全部再遍历 — mk_slist_del 更新的是节点内
      * 指向全局 zombie_list 的指针，对栈上拷贝无效。
      */
     for (;;)
     {
-        mword_t s = cpulock_lock();
-        if (slist_is_empty(&zombie_list))
+        mword_t s = mk_cpulock_lock();
+        if (mk_slist_is_empty(&zombie_list))
         {
-            cpulock_set(s);
+            mk_cpulock_set(s);
             break;
         }
-        pos = slist_first(&zombie_list);
-        slist_del(pos);
-        cpulock_set(s);
+        pos = mk_slist_first(&zombie_list);
+        mk_slist_del(pos);
+        mk_cpulock_set(s);
 
-        th = container_of(pos, thread_t, del_node);
-        need_resched |= kobject_list_remove(&th->kobj);
+        th = container_of(pos, mk_thread_t, del_node);
+        need_resched |= mk_kobject_list_remove(&th->kobj);
     }
 
     /* 若回收过程中唤醒了更高优先级的线程，主动让出 CPU */
     if (need_resched)
-        thread_schedule();
+        mk_thread_schedule();
 }
 
 sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
 {
-    scheduler_t *sche = scheduler_get_current();
+    mk_scheduler_t *sche = mk_scheduler_get_current();
 
-    sched_t *next = sche->next_sche;
+    mk_sched_t *next = sche->next_sche;
     assert(next);
-    thread_t *next_th = container_of(next, thread_t, sche);
+    mk_thread_t *next_th = container_of(next, mk_thread_t, sche);
 
-    assert(next_th->magic == THREAD_MAGIC);
+    assert(next_th->magic == MK_THREAD_MAGIC);
 
 #if IS_ENABLED(CONFIG_THREAD_STAT)
     /* CPU 时间统计 — 单次读取时间戳，切出/切入共享 */
-    uint64_t now_ns = time_now_ns();
+    uint64_t now_ns = mk_time_now_ns();
 #endif
 
-    thread_t *cur_th = thread_get_current();
+    mk_thread_t *cur_th = mk_thread_get_current();
     if (cur_th)
     {
         cur_th->sp.knl_sp = ksp;
@@ -99,7 +99,7 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
     mpu_switch_to();
 
     /* TLS 槽写入: schde_to 上下文切换时更新 */
-    task_t *tk = next_th->tk;
+    mk_task_t *tk = next_th->tk;
     if (tk && tk->tls_header_addr && next_th->pthread_ptr) {
         uint32_t *slot = (uint32_t *)tk->tls_header_addr;
         slot[1] = (uint32_t)next_th->pthread_ptr;

@@ -12,14 +12,14 @@
 
 #include <types.h>
 
-typedef struct irq_entry
+typedef struct mk_irq_entry
 {
     int inx;
     void *priv;
-    void (*irq_tigger_func)(struct irq_entry *irq);
-} irq_entry_t;
+    void (*mk_irq_trigger_func)(struct mk_irq_entry *irq);
+} mk_irq_entry_t;
 
-#define IRQ_INVALID_NO ((umword_t)(-1))
+#define MK_IRQ_INVALID_NO ((umword_t)(-1))
 
 /**
  * @brief 将 IRQ 表索引转换为 NVIC 中断号
@@ -29,7 +29,7 @@ typedef struct irq_entry
  * @param inx IRQ 表索引（0-based，对应外部中断）
  * @return int NVIC 中断号（与入参相同）
  */
-static inline int irq_inx_to_nvic(int inx)
+static inline int mk_irq_inx_to_nvic(int inx)
 {
     return inx;
 }
@@ -44,7 +44,7 @@ static inline int irq_inx_to_nvic(int inx)
  * @param nvic_irq CMSIS NVIC 中断号
  * @return int IRQ 表索引（与入参相同）
  */
-static inline int nvic_to_irq_inx(int nvic_irq)
+static inline int mk_nvic_to_irq_inx(int nvic_irq)
 {
     return nvic_irq;
 }
@@ -55,44 +55,44 @@ static inline int nvic_to_irq_inx(int nvic_irq)
  * @param inx IRQ 表索引
  * @return bool_t TRUE 表示可用
  */
-bool_t irq_check_usability(int inx);
+bool_t mk_irq_check_usability(int inx);
 
 /**
  * @brief 分配一个 IRQ 并注册处理函数
  *
  * @param inx IRQ 表索引
  * @param priv 私有数据指针
- * @param irq_tigger_func 中断触发回调
+ * @param mk_irq_trigger_func 中断触发回调
  * @return bool_t TRUE 表示分配成功
  */
-bool_t irq_alloc(int inx, void *priv,
-                 void (*irq_tigger_func)(irq_entry_t *irq));
+bool_t mk_irq_alloc(int inx, void *priv,
+                 void (*mk_irq_trigger_func)(mk_irq_entry_t *irq));
 
 /**
  * @brief 释放一个 IRQ
  *
  * @param inx IRQ 表索引
  */
-void irq_free(int inx);
+void mk_irq_free(int inx);
 
 /**
  * @brief 获取 IRQ 条目
  *
  * @param inx IRQ 表索引
- * @return irq_entry_t* IRQ 条目指针
+ * @return mk_irq_entry_t* IRQ 条目指针
  */
-irq_entry_t *irq_get(int inx);
+mk_irq_entry_t *mk_irq_get(int inx);
 
 /**
  * @brief 使能指定 IRQ 的中断
  *
  * @param inx IRQ 表索引
  */
-void irq_enable(int inx);
+void mk_irq_enable(int inx);
 
 /**
  * @brief 禁止指定 IRQ 的中断
  *
  * @param inx IRQ 表索引
  */
-void irq_disable(int inx);
+void mk_irq_disable(int inx);

@@ -630,7 +630,7 @@ static int test_cfg_memcpy_roundtrip(void)
     a.kernel_version = MK_VERSION(2, 3, 1);
     a.cfg_crc = upgrade_cfg_calc_crc(&a);
 
-    /* 模拟 word-copy (as in upgrade_boot.c) */
+    /* 模拟 word-copy (as in mk_upgrade_boot.c) */
     const uint32_t *src = (const uint32_t *)&a;
     uint32_t *dst = (uint32_t *)&b;
     for (int i = 0; i < (int)sizeof(upgrade_cfg_t) / 4; i++)

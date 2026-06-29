@@ -8,7 +8,7 @@
  * @copyright Copyright (c) 2026
  *
  * 支持可插拔块设备后端，默认使用 RAM 块设备。
- * 文件系统挂载使用 vfs_mount_ext() 统一接口。
+ * 文件系统挂载使用 mk_vfs_mount_ext() 统一接口。
  */
 #pragma once
 
@@ -22,7 +22,7 @@
  *
  * @return int 0 成功，负值失败
  */
-int littlefs_init(void);
+int mk_littlefs_init(void);
 
 /**
  * @brief 使用预配置的 lfs_config 挂载 littlefs（可插拔后端入口）
@@ -37,7 +37,7 @@ int littlefs_init(void);
  * @param fs_data 由调用者分配的 littlefs_fs_data_t（可为 NULL，内部分配）
  * @return int 0 成功，负值失败
  */
-int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
+int mk_littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
                                void *fs_data);
 
 /**
@@ -49,16 +49,16 @@ int littlefs_mount_with_config(const char *path, struct lfs_config *cfg,
  * @param path 挂载路径
  * @return int 0 成功，负值失败
  */
-int littlefs_destroy_mount(const char *path);
+int mk_littlefs_destroy_mount(const char *path);
 
 /** 默认块数（Kconfig 未启用时的后备值） */
-#ifndef LFS_VFS_DEFAULT_BLOCK_COUNT
-#define LFS_VFS_DEFAULT_BLOCK_COUNT 128
+#ifndef MK_LFS_VFS_DEFAULT_BLOCK_COUNT
+#define MK_LFS_VFS_DEFAULT_BLOCK_COUNT 128
 #endif
 
 /** 内部路径缓冲区大小（从 Kconfig 获取或使用默认值） */
 #ifndef CONFIG_VFS_LITTLEFS_PATH_MAX
-#define LFS_VFS_PATH_MAX 64
+#define MK_LFS_VFS_PATH_MAX 64
 #else
-#define LFS_VFS_PATH_MAX CONFIG_VFS_LITTLEFS_PATH_MAX
+#define MK_LFS_VFS_PATH_MAX CONFIG_VFS_LITTLEFS_PATH_MAX
 #endif

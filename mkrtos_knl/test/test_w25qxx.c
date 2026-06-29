@@ -34,10 +34,10 @@
  * 辅助：获取设备指针
  * ================================================================ */
 
-static blkdev_t *w25qxx_get_dev(void)
+static mk_blkdev_t *w25qxx_get_dev(void)
 {
-    blkdev_t *dev = blkdev_find(W25QXX_DEV_NAME);
-    return dev; /* 调用者负责 blkdev_put */
+    mk_blkdev_t *dev = mk_blkdev_find(W25QXX_DEV_NAME);
+    return dev; /* 调用者负责 mk_blkdev_put */
 }
 
 /* ================================================================
@@ -50,8 +50,8 @@ static int test_w25qxx_devfs_visible(void)
     struct stat st;
     int ret;
 
-    ret = vfs_stat("/dev/" W25QXX_DEV_NAME, &st);
-    TEST_ASSERT(ret == 0, "vfs_stat /dev/" W25QXX_DEV_NAME " should succeed");
+    ret = mk_vfs_stat("/dev/" W25QXX_DEV_NAME, &st);
+    TEST_ASSERT(ret == 0, "mk_vfs_stat /dev/" W25QXX_DEV_NAME " should succeed");
     TEST_ASSERT((st.st_mode & S_IFMT) == S_IFBLK,
                 W25QXX_DEV_NAME " should be S_IFBLK in devfs");
     TEST_ASSERT(st.st_blksize == W25QXX_BLOCK_SIZE,
@@ -69,12 +69,12 @@ static int test_w25qxx_devfs_visible(void)
 
 static int test_w25qxx_get_geom(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
-    blkdev_geom_t geom;
-    int ret = blkdev_ioctl(dev, BLKDEV_IOC_GET_GEOM, &geom);
-    TEST_ASSERT(ret == 0, "BLKDEV_IOC_GET_GEOM should succeed");
+    mk_blkdev_geom_t geom;
+    int ret = mk_blkdev_ioctl(dev, MK_BLKDEV_IOC_GET_GEOM, &geom);
+    TEST_ASSERT(ret == 0, "MK_BLKDEV_IOC_GET_GEOM should succeed");
 
     TEST_ASSERT(geom.block_size == 4096,
                 "block_size should be 4096");
@@ -85,7 +85,7 @@ static int test_w25qxx_get_geom(void)
     TEST_ASSERT(geom.write_size == 1,
                 "write_size should be 1");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -95,58 +95,58 @@ static int test_w25qxx_get_geom(void)
 
 static int test_w25qxx_param_validation(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[64];
     int ret;
 
     /* NULL buf */
-    ret = blkdev_read(dev, 0, 0, NULL, 16);
+    ret = mk_blkdev_read(dev, 0, 0, NULL, 16);
     TEST_ASSERT(ret != 0, "read with NULL buf should fail");
 
-    ret = blkdev_write(dev, 0, 0, NULL, 16);
+    ret = mk_blkdev_write(dev, 0, 0, NULL, 16);
     TEST_ASSERT(ret != 0, "write with NULL buf should fail");
 
     /* 超范围块号 */
     uint32_t bad_block = W25Q128_BLOCK_COUNT;
-    ret = blkdev_read(dev, bad_block, 0, buf, 16);
+    ret = mk_blkdev_read(dev, bad_block, 0, buf, 16);
     TEST_ASSERT(ret != 0, "read out-of-range block should fail");
 
-    ret = blkdev_write(dev, bad_block, 0, buf, 16);
+    ret = mk_blkdev_write(dev, bad_block, 0, buf, 16);
     TEST_ASSERT(ret != 0, "write out-of-range block should fail");
 
-    ret = blkdev_erase(dev, bad_block);
+    ret = mk_blkdev_erase(dev, bad_block);
     TEST_ASSERT(ret != 0, "erase out-of-range block should fail");
 
     /* 跨块边界 */
-    ret = blkdev_read(dev, 0, W25QXX_BLOCK_SIZE - 1, buf, 2);
+    ret = mk_blkdev_read(dev, 0, W25QXX_BLOCK_SIZE - 1, buf, 2);
     TEST_ASSERT(ret != 0, "read crossing block boundary should fail");
 
-    ret = blkdev_write(dev, 0, W25QXX_BLOCK_SIZE - 1, buf, 2);
+    ret = mk_blkdev_write(dev, 0, W25QXX_BLOCK_SIZE - 1, buf, 2);
     TEST_ASSERT(ret != 0, "write crossing block boundary should fail");
 
     /* NULL ioctl arg */
-    ret = blkdev_ioctl(dev, BLKDEV_IOC_GET_GEOM, NULL);
+    ret = mk_blkdev_ioctl(dev, MK_BLKDEV_IOC_GET_GEOM, NULL);
     TEST_ASSERT(ret != 0, "GET_GEOM with NULL arg should fail");
 
     /* NULL ioctl arg for block erase */
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, NULL);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, NULL);
     TEST_ASSERT(ret != 0, "BLOCK_ERASE_32K with NULL arg should fail");
 
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, NULL);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, NULL);
     TEST_ASSERT(ret != 0, "BLOCK_ERASE_64K with NULL arg should fail");
 
     /* 32K 块擦除对齐检查：未对齐的块号应该失败 */
     uint32_t unaligned_block = 1;  /* 不是 8 的倍数 */
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, &unaligned_block);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, &unaligned_block);
     TEST_ASSERT(ret != 0, "BLOCK_ERASE_32K with unaligned block should fail");
 
     /* 64K 块擦除对齐检查 */
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, &unaligned_block);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, &unaligned_block);
     TEST_ASSERT(ret != 0, "BLOCK_ERASE_64K with unaligned block should fail");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -159,8 +159,8 @@ static int test_w25qxx_param_validation(void)
 
 static int test_w25qxx_erase_write_read(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[256];
     uint8_t verify[256];
@@ -168,18 +168,18 @@ static int test_w25qxx_erase_write_read(void)
     uint32_t block = TEST_SAFE_BLOCK;
 
     /* 1. 擦除目标块 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "erase test block should succeed");
 
     /* 2. 验证擦除后全为 0xFF */
     memset(verify, 0, sizeof(verify));
-    ret = blkdev_read(dev, block, 0, verify, sizeof(verify));
+    ret = mk_blkdev_read(dev, block, 0, verify, sizeof(verify));
     TEST_ASSERT(ret == 0, "read after erase should succeed");
     for (int i = 0; i < (int)sizeof(verify); i++)
     {
         if (verify[i] != 0xFF)
         {
-            printk("  verify[%d] = 0x%02X (expected 0xFF)\n", i, verify[i]);
+            mk_printk("  verify[%d] = 0x%02X (expected 0xFF)\n", i, verify[i]);
             TEST_ASSERT(0, "erased bytes should be 0xFF");
             break;
         }
@@ -188,13 +188,13 @@ static int test_w25qxx_erase_write_read(void)
     /* 3. 写入测试数据 */
     const char *test_str = "W25Qxx SPI Flash Test Pattern v0.1";
     size_t test_len = strlen(test_str) + 1;
-    ret = blkdev_write(dev, block, 0, (const uint8_t *)test_str,
+    ret = mk_blkdev_write(dev, block, 0, (const uint8_t *)test_str,
                         (uint32_t)test_len);
     TEST_ASSERT(ret == 0, "write test pattern should succeed");
 
     /* 4. 读出并比较 */
     memset(buf, 0, sizeof(buf));
-    ret = blkdev_read(dev, block, 0, buf, (uint32_t)test_len);
+    ret = mk_blkdev_read(dev, block, 0, buf, (uint32_t)test_len);
     TEST_ASSERT(ret == 0, "read back test pattern should succeed");
     TEST_ASSERT(memcmp(buf, test_str, test_len) == 0,
                 "read back data should match written pattern");
@@ -205,23 +205,23 @@ static int test_w25qxx_erase_write_read(void)
     for (int i = 0; i < 128; i++)
         cross_data[i] = (uint8_t)(i & 0xFF);
 
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "erase before cross-page write should succeed");
 
-    ret = blkdev_write(dev, block, cross_offset, cross_data, 128);
+    ret = mk_blkdev_write(dev, block, cross_offset, cross_data, 128);
     TEST_ASSERT(ret == 0, "cross-page write should succeed");
 
     memset(verify, 0, sizeof(verify));
-    ret = blkdev_read(dev, block, cross_offset, verify, 128);
+    ret = mk_blkdev_read(dev, block, cross_offset, verify, 128);
     TEST_ASSERT(ret == 0, "cross-page read should succeed");
     TEST_ASSERT(memcmp(verify, cross_data, 128) == 0,
                 "cross-page data should match");
 
     /* 6. 恢复：擦除测试块 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase of test block should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -233,8 +233,8 @@ static int test_w25qxx_erase_write_read(void)
 
 static int test_w25qxx_partial_write(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[64];
     uint8_t verify[64];
@@ -242,23 +242,23 @@ static int test_w25qxx_partial_write(void)
     uint32_t block = TEST_SAFE_BLOCK + 1;
 
     /* 1. 擦除 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "erase should succeed");
 
     /* 2. 在 offset=100 处写入 64 字节 */
     memset(buf, 0xA5, sizeof(buf));
-    ret = blkdev_write(dev, block, 100, buf, sizeof(buf));
+    ret = mk_blkdev_write(dev, block, 100, buf, sizeof(buf));
     TEST_ASSERT(ret == 0, "partial write should succeed");
 
     /* 3. 验证写入区域 */
     memset(verify, 0, sizeof(verify));
-    ret = blkdev_read(dev, block, 100, verify, sizeof(verify));
+    ret = mk_blkdev_read(dev, block, 100, verify, sizeof(verify));
     TEST_ASSERT(ret == 0, "partial read should succeed");
     for (int i = 0; i < (int)sizeof(verify); i++)
     {
         if (verify[i] != 0xA5)
         {
-            printk("  offset %d: 0x%02X (expected 0xA5)\n", 100 + i, verify[i]);
+            mk_printk("  offset %d: 0x%02X (expected 0xA5)\n", 100 + i, verify[i]);
             TEST_ASSERT(0, "written area mismatch");
             break;
         }
@@ -266,23 +266,23 @@ static int test_w25qxx_partial_write(void)
 
     /* 4. 验证写入前区域仍为 0xFF */
     memset(verify, 0, sizeof(verify));
-    ret = blkdev_read(dev, block, 0, verify, sizeof(verify));
+    ret = mk_blkdev_read(dev, block, 0, verify, sizeof(verify));
     TEST_ASSERT(ret == 0, "read before written area should succeed");
     for (int i = 0; i < (int)sizeof(verify); i++)
     {
         if (verify[i] != 0xFF)
         {
-            printk("  offset %d: 0x%02X (expected 0xFF)\n", i, verify[i]);
+            mk_printk("  offset %d: 0x%02X (expected 0xFF)\n", i, verify[i]);
             TEST_ASSERT(0, "unwritten area should remain 0xFF");
             break;
         }
     }
 
     /* 5. 恢复 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -294,8 +294,8 @@ static int test_w25qxx_partial_write(void)
 
 static int test_w25qxx_block_erase_32k(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     /* 使用 8-block 对齐的块号 */
     uint32_t aligned_block = 4032; /* 4032 = 63 * 64... no, 4032 / 8 = 504, aligned */
@@ -303,28 +303,28 @@ static int test_w25qxx_block_erase_32k(void)
     int ret;
 
     /* 1. 先在第一个 block 写入数据 */
-    ret = blkdev_erase(dev, aligned_block);
+    ret = mk_blkdev_erase(dev, aligned_block);
     TEST_ASSERT(ret == 0, "erase before test should succeed");
 
     memset(verify, 0xCC, sizeof(verify));
-    ret = blkdev_write(dev, aligned_block, 0, verify, sizeof(verify));
+    ret = mk_blkdev_write(dev, aligned_block, 0, verify, sizeof(verify));
     TEST_ASSERT(ret == 0, "pre-write should succeed");
 
     /* 2. 执行 32KB 块擦除 */
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, &aligned_block);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_32K, &aligned_block);
     TEST_ASSERT(ret == 0, "32K block erase should succeed");
 
     /* 3. 验证该 32KB 区域内所有 8 个 block 均为 0xFF */
     for (uint32_t b = aligned_block; b < aligned_block + 8; b++)
     {
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, b, 0, verify, sizeof(verify));
+        ret = mk_blkdev_read(dev, b, 0, verify, sizeof(verify));
         TEST_ASSERT(ret == 0, "read after 32K erase should succeed");
         for (int i = 0; i < (int)sizeof(verify); i++)
         {
             if (verify[i] != 0xFF)
             {
-                printk("  block %u offset %d: 0x%02X\n",
+                mk_printk("  block %u offset %d: 0x%02X\n",
                        (unsigned int)b, i, verify[i]);
                 TEST_ASSERT(0, "32K erased area should be 0xFF");
                 break;
@@ -332,7 +332,7 @@ static int test_w25qxx_block_erase_32k(void)
         }
     }
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -344,8 +344,8 @@ static int test_w25qxx_block_erase_32k(void)
 
 static int test_w25qxx_block_erase_64k(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     /* 使用 16-block 对齐的块号 */
     uint32_t aligned_block = 4048; /* 4048 / 16 = 253 */
@@ -353,28 +353,28 @@ static int test_w25qxx_block_erase_64k(void)
     int ret;
 
     /* 1. 先写入数据 */
-    ret = blkdev_erase(dev, aligned_block);
+    ret = mk_blkdev_erase(dev, aligned_block);
     TEST_ASSERT(ret == 0, "erase before test should succeed");
 
     memset(verify, 0xDD, sizeof(verify));
-    ret = blkdev_write(dev, aligned_block, 0, verify, sizeof(verify));
+    ret = mk_blkdev_write(dev, aligned_block, 0, verify, sizeof(verify));
     TEST_ASSERT(ret == 0, "pre-write should succeed");
 
     /* 2. 执行 64KB 块擦除 */
-    ret = blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, &aligned_block);
+    ret = mk_blkdev_ioctl(dev, W25QXX_IOC_BLOCK_ERASE_64K, &aligned_block);
     TEST_ASSERT(ret == 0, "64K block erase should succeed");
 
     /* 3. 验证该 64KB 区域内所有 16 个 block 均为 0xFF */
     for (uint32_t b = aligned_block; b < aligned_block + 16; b++)
     {
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, b, 0, verify, sizeof(verify));
+        ret = mk_blkdev_read(dev, b, 0, verify, sizeof(verify));
         TEST_ASSERT(ret == 0, "read after 64K erase should succeed");
         for (int i = 0; i < (int)sizeof(verify); i++)
         {
             if (verify[i] != 0xFF)
             {
-                printk("  block %u offset %d: 0x%02X\n",
+                mk_printk("  block %u offset %d: 0x%02X\n",
                        (unsigned int)b, i, verify[i]);
                 TEST_ASSERT(0, "64K erased area should be 0xFF");
                 break;
@@ -382,7 +382,7 @@ static int test_w25qxx_block_erase_64k(void)
         }
     }
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -394,8 +394,8 @@ static int test_w25qxx_block_erase_64k(void)
 
 static int test_w25qxx_erase_write_cycle(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[32];
     uint8_t verify[32];
@@ -405,28 +405,28 @@ static int test_w25qxx_erase_write_cycle(void)
     for (int cycle = 0; cycle < 5; cycle++)
     {
         /* 擦除 */
-        ret = blkdev_erase(dev, block);
+        ret = mk_blkdev_erase(dev, block);
         TEST_ASSERT(ret == 0, "erase should succeed in cycle");
 
         /* 写入不同数据 */
         for (int i = 0; i < (int)sizeof(buf); i++)
             buf[i] = (uint8_t)(0xA0 + cycle + i);
-        ret = blkdev_write(dev, block, 0, buf, sizeof(buf));
+        ret = mk_blkdev_write(dev, block, 0, buf, sizeof(buf));
         TEST_ASSERT(ret == 0, "write should succeed in cycle");
 
         /* 读出验证 */
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, block, 0, verify, sizeof(verify));
+        ret = mk_blkdev_read(dev, block, 0, verify, sizeof(verify));
         TEST_ASSERT(ret == 0, "read should succeed in cycle");
         TEST_ASSERT(memcmp(buf, verify, sizeof(buf)) == 0,
                     "data should match after each cycle");
     }
 
     /* 恢复 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -439,8 +439,8 @@ static int test_w25qxx_erase_write_cycle(void)
 
 static int test_w25qxx_data_patterns(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[256];
     uint8_t verify[256];
@@ -464,14 +464,14 @@ static int test_w25qxx_data_patterns(void)
             buf[i] = patterns[p][i & 3];
 
         /* 擦除 → 写入 → 读出 → 比较 */
-        ret = blkdev_erase(dev, block);
+        ret = mk_blkdev_erase(dev, block);
         TEST_ASSERT(ret == 0, "erase before pattern write should succeed");
 
-        ret = blkdev_write(dev, block, 0, buf, sizeof(buf));
+        ret = mk_blkdev_write(dev, block, 0, buf, sizeof(buf));
         TEST_ASSERT(ret == 0, "pattern write should succeed");
 
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, block, 0, verify, sizeof(verify));
+        ret = mk_blkdev_read(dev, block, 0, verify, sizeof(verify));
         TEST_ASSERT(ret == 0, "pattern read should succeed");
         TEST_ASSERT(memcmp(buf, verify, sizeof(buf)) == 0,
                     "pattern data should match");
@@ -481,15 +481,15 @@ static int test_w25qxx_data_patterns(void)
         {
             uint8_t val = (uint8_t)(1 << bit);
 
-            ret = blkdev_erase(dev, block);
+            ret = mk_blkdev_erase(dev, block);
             TEST_ASSERT(ret == 0, "walking-1 erase should succeed");
 
             memset(buf, val, 32);
-            ret = blkdev_write(dev, block, 0, buf, 32);
+            ret = mk_blkdev_write(dev, block, 0, buf, 32);
             TEST_ASSERT(ret == 0, "walking-1 write should succeed");
 
             memset(verify, 0, 32);
-            ret = blkdev_read(dev, block, 0, verify, 32);
+            ret = mk_blkdev_read(dev, block, 0, verify, 32);
             TEST_ASSERT(ret == 0, "walking-1 read should succeed");
             TEST_ASSERT(memcmp(buf, verify, 32) == 0,
                         "walking-1 data should match");
@@ -497,10 +497,10 @@ static int test_w25qxx_data_patterns(void)
     }
 
     /* 恢复 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -513,8 +513,8 @@ static int test_w25qxx_data_patterns(void)
 
 static int test_w25qxx_offset_boundaries(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[64];
     uint8_t verify[64];
@@ -535,18 +535,18 @@ static int test_w25qxx_offset_boundaries(void)
         uint32_t off = offsets[i];
         uint32_t write_len = (off == 4095) ? 1 : 64;  /* 最后一个只写1字节 */
 
-        ret = blkdev_erase(dev, block);
+        ret = mk_blkdev_erase(dev, block);
         TEST_ASSERT(ret == 0, "erase before offset test should succeed");
 
         /* 写入特征数据 */
         for (int j = 0; j < (int)write_len; j++)
             buf[j] = (uint8_t)(0x80 + i + j);
-        ret = blkdev_write(dev, block, off, buf, write_len);
+        ret = mk_blkdev_write(dev, block, off, buf, write_len);
         TEST_ASSERT(ret == 0, "write at boundary offset should succeed");
 
         /* 读出验证 */
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, block, off, verify, write_len);
+        ret = mk_blkdev_read(dev, block, off, verify, write_len);
         TEST_ASSERT(ret == 0, "read at boundary offset should succeed");
         TEST_ASSERT(memcmp(buf, verify, write_len) == 0,
                     "boundary offset data should match");
@@ -555,7 +555,7 @@ static int test_w25qxx_offset_boundaries(void)
         if (off >= 64)
         {
             memset(verify, 0, 32);
-            ret = blkdev_read(dev, block, 0, verify, 32);
+            ret = mk_blkdev_read(dev, block, 0, verify, 32);
             TEST_ASSERT(ret == 0, "read before written area should succeed");
             for (int k = 0; k < 32; k++)
             {
@@ -569,10 +569,10 @@ static int test_w25qxx_offset_boundaries(void)
     }
 
     /* 恢复 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
@@ -584,8 +584,8 @@ static int test_w25qxx_offset_boundaries(void)
 
 static int test_w25qxx_multi_block(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint8_t buf[128];
     uint8_t verify[128];
@@ -596,7 +596,7 @@ static int test_w25qxx_multi_block(void)
     /* 擦除所有测试块 */
     for (int b = 0; b < block_count; b++)
     {
-        ret = blkdev_erase(dev, base_block + (uint32_t)b);
+        ret = mk_blkdev_erase(dev, base_block + (uint32_t)b);
         TEST_ASSERT(ret == 0, "multi-block erase should succeed");
     }
 
@@ -605,7 +605,7 @@ static int test_w25qxx_multi_block(void)
     {
         for (int j = 0; j < (int)sizeof(buf); j++)
             buf[j] = (uint8_t)(0x10 * (b + 1) + j);
-        ret = blkdev_write(dev, base_block + (uint32_t)b, 0, buf, sizeof(buf));
+        ret = mk_blkdev_write(dev, base_block + (uint32_t)b, 0, buf, sizeof(buf));
         TEST_ASSERT(ret == 0, "multi-block write should succeed");
     }
 
@@ -616,7 +616,7 @@ static int test_w25qxx_multi_block(void)
             buf[j] = (uint8_t)(0x10 * (b + 1) + j);
 
         memset(verify, 0, sizeof(verify));
-        ret = blkdev_read(dev, base_block + (uint32_t)b, 0, verify, sizeof(verify));
+        ret = mk_blkdev_read(dev, base_block + (uint32_t)b, 0, verify, sizeof(verify));
         TEST_ASSERT(ret == 0, "multi-block read should succeed");
         TEST_ASSERT(memcmp(buf, verify, sizeof(buf)) == 0,
                     "multi-block data should match");
@@ -626,7 +626,7 @@ static int test_w25qxx_multi_block(void)
         {
             uint8_t prev[16];
             memset(prev, 0, sizeof(prev));
-            ret = blkdev_read(dev, base_block + (uint32_t)(b - 1), 0, prev, sizeof(prev));
+            ret = mk_blkdev_read(dev, base_block + (uint32_t)(b - 1), 0, prev, sizeof(prev));
             TEST_ASSERT(ret == 0, "neighbor block read should succeed");
 
             uint8_t expected_prev[16];
@@ -640,48 +640,48 @@ static int test_w25qxx_multi_block(void)
     /* 恢复 */
     for (int b = 0; b < block_count; b++)
     {
-        ret = blkdev_erase(dev, base_block + (uint32_t)b);
+        ret = mk_blkdev_erase(dev, base_block + (uint32_t)b);
         TEST_ASSERT(ret == 0, "multi-block final erase should succeed");
     }
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 
 /* ================================================================
  * 测试用例 12：引用计数
  *
- * 验证 blkdev_find/put 的引用计数正确增减。
+ * 验证 mk_blkdev_find/put 的引用计数正确增减。
  * ================================================================ */
 
 static int test_w25qxx_ref_count(void)
 {
-    blkdev_t *dev1, *dev2, *dev3;
+    mk_blkdev_t *dev1, *dev2, *dev3;
 
     /* 连续 3 次 find */
-    dev1 = blkdev_find(W25QXX_DEV_NAME);
-    TEST_ASSERT(dev1 != NULL, "first blkdev_find should succeed");
+    dev1 = mk_blkdev_find(W25QXX_DEV_NAME);
+    TEST_ASSERT(dev1 != NULL, "first mk_blkdev_find should succeed");
 
-    dev2 = blkdev_find(W25QXX_DEV_NAME);
-    TEST_ASSERT(dev2 != NULL, "second blkdev_find should succeed");
+    dev2 = mk_blkdev_find(W25QXX_DEV_NAME);
+    TEST_ASSERT(dev2 != NULL, "second mk_blkdev_find should succeed");
     TEST_ASSERT(dev1 == dev2, "same device should be returned for multiple finds");
 
-    dev3 = blkdev_find(W25QXX_DEV_NAME);
-    TEST_ASSERT(dev3 != NULL, "third blkdev_find should succeed");
+    dev3 = mk_blkdev_find(W25QXX_DEV_NAME);
+    TEST_ASSERT(dev3 != NULL, "third mk_blkdev_find should succeed");
     TEST_ASSERT(dev1 == dev3, "same device should be returned");
 
     /* 归还引用 */
-    blkdev_put(dev1);
-    blkdev_put(dev2);
-    blkdev_put(dev3);
+    mk_blkdev_put(dev1);
+    mk_blkdev_put(dev2);
+    mk_blkdev_put(dev3);
 
     /* 归还后仍可重新获取（说明未被销毁） */
-    dev1 = blkdev_find(W25QXX_DEV_NAME);
-    TEST_ASSERT(dev1 != NULL, "blkdev_find should succeed after put");
-    blkdev_put(dev1);
+    dev1 = mk_blkdev_find(W25QXX_DEV_NAME);
+    TEST_ASSERT(dev1 != NULL, "mk_blkdev_find should succeed after put");
+    mk_blkdev_put(dev1);
 
     /* 查找不存在的设备 */
-    blkdev_t *ghost = blkdev_find("nonexistent_device_xyz");
+    mk_blkdev_t *ghost = mk_blkdev_find("nonexistent_device_xyz");
     TEST_ASSERT(ghost == NULL, "find nonexistent device should return NULL");
 
     return 0;
@@ -696,8 +696,8 @@ static int test_w25qxx_ref_count(void)
 
 static int test_w25qxx_large_transfer(void)
 {
-    blkdev_t *dev = w25qxx_get_dev();
-    TEST_ASSERT(dev != NULL, "blkdev_find should find " W25QXX_DEV_NAME);
+    mk_blkdev_t *dev = w25qxx_get_dev();
+    TEST_ASSERT(dev != NULL, "mk_blkdev_find should find " W25QXX_DEV_NAME);
 
     uint32_t block = TEST_SAFE_BLOCK + 7;
     int ret;
@@ -712,14 +712,14 @@ static int test_w25qxx_large_transfer(void)
         large_buf[i] = (uint8_t)(i & 0xFF);
 
     /* 擦除 → 写入 → 读出验证 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "erase before large write should succeed");
 
-    ret = blkdev_write(dev, block, 0, large_buf, LARGE_SIZE);
+    ret = mk_blkdev_write(dev, block, 0, large_buf, LARGE_SIZE);
     TEST_ASSERT(ret == 0, "large write should succeed (1024 bytes, 4 pages)");
 
     memset(large_verify, 0, LARGE_SIZE);
-    ret = blkdev_read(dev, block, 0, large_verify, LARGE_SIZE);
+    ret = mk_blkdev_read(dev, block, 0, large_verify, LARGE_SIZE);
     TEST_ASSERT(ret == 0, "large read should succeed");
     TEST_ASSERT(memcmp(large_buf, large_verify, LARGE_SIZE) == 0,
                 "large transfer data should match");
@@ -728,7 +728,7 @@ static int test_w25qxx_large_transfer(void)
     {
         uint8_t tail[96];
         memset(tail, 0, sizeof(tail));
-        ret = blkdev_read(dev, block, W25QXX_BLOCK_SIZE - 96, tail, 96);
+        ret = mk_blkdev_read(dev, block, W25QXX_BLOCK_SIZE - 96, tail, 96);
         TEST_ASSERT(ret == 0, "read tail area should succeed");
         for (int i = 0; i < 96; i++)
         {
@@ -741,10 +741,10 @@ static int test_w25qxx_large_transfer(void)
     }
 
     /* 恢复 */
-    ret = blkdev_erase(dev, block);
+    ret = mk_blkdev_erase(dev, block);
     TEST_ASSERT(ret == 0, "final erase should succeed");
 
-    blkdev_put(dev);
+    mk_blkdev_put(dev);
     return 0;
 }
 

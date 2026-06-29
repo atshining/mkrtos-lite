@@ -94,10 +94,10 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
 
     switch (cmd)
     {
-    case BLKDEV_IOC_GET_GEOM:
+    case MK_BLKDEV_IOC_GET_GEOM:
     {
         if (!arg) return -EINVAL;
-        blkdev_geom_t *geom = (blkdev_geom_t *)arg;
+        mk_blkdev_geom_t *geom = (mk_blkdev_geom_t *)arg;
         geom->block_size  = MOCK_BLOCK_SIZE;
         geom->block_count = MOCK_BLOCK_COUNT;
         geom->read_size   = 1;
@@ -105,7 +105,7 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
         return 0;
     }
 
-    case BLKDEV_IOC_GET_BASE_ADDR:
+    case MK_BLKDEV_IOC_GET_BASE_ADDR:
     {
         if (!arg) return -EINVAL;
         /* 返回 mock 存储区的地址，模拟内存映射 flash */
@@ -118,7 +118,7 @@ static int mock_ioctl(void *priv, int cmd, void *arg)
     }
 }
 
-static const blkdev_ops_t mock_blk_ops = {
+static const mk_blkdev_ops_t mock_blk_ops = {
     .read  = mock_read,
     .write = mock_write,
     .erase = mock_erase,
@@ -128,7 +128,7 @@ static const blkdev_ops_t mock_blk_ops = {
 
 static int g_mounted = 0;
 
-static blkdev_t test_appfs_blk = {
+static mk_blkdev_t test_appfs_blk = {
     .name        = "test_appfs0",
     .priv        = NULL,
     .ops         = &mock_blk_ops,
@@ -153,16 +153,16 @@ static void ensure_mounted(void)
     {
         if (!mock_storage)
         {
-            mock_storage = kmem_alloc(MOCK_TOTAL_SIZE);
+            mock_storage = mk_kmem_alloc(MOCK_TOTAL_SIZE);
         }
         mock_reset();
-        blkdev_register(&test_appfs_blk);
-        /* vfs_mount_ext 内部检测未格式化时自动格式化 */
-        vfs_mkdir(APPFS_MNT_PATH);
-        int ret = vfs_mount_ext(APPFS_MNT_PATH, "appfs", "test_appfs0", 0);
+        mk_blkdev_register(&test_appfs_blk);
+        /* mk_vfs_mount_ext 内部检测未格式化时自动格式化 */
+        mk_vfs_mkdir(APPFS_MNT_PATH);
+        int ret = mk_vfs_mount_ext(APPFS_MNT_PATH, "appfs", "test_appfs0", 0);
         if (ret < 0)
         {
-            printk("test_appfs: vfs_mount_ext failed: %d\n", ret);
+            mk_printk("test_appfs: mk_vfs_mount_ext failed: %d\n", ret);
         }
         g_mounted = 1;
     }
@@ -174,7 +174,7 @@ static void ensure_mounted(void)
 /**
  * @brief 卸载 appfs 测试挂载点并释放所有测试资源
  *
- * vfs_umount 释放 vfs_mount_t 和根节点，但 mount->priv (fs_data)
+ * mk_vfs_umount 释放 mk_vfs_mount_t 和根节点，但 mount->priv (fs_data)
  * 及其 work_buf 需调用者通过挂载前获取的指针自行释放。
  * 此处直接 umount + 注销设备 + 释放 mock_storage，
  * fs_data/work_buf 的少量泄漏（~150 字节）在测试场景中可接受。
@@ -183,15 +183,15 @@ static void appfs_teardown(void)
 {
     if (g_mounted)
     {
-        vfs_umount(APPFS_MNT_PATH);
+        mk_vfs_umount(APPFS_MNT_PATH);
         g_mounted = 0;
     }
 
-    blkdev_unregister(&test_appfs_blk);
+    mk_blkdev_unregister(&test_appfs_blk);
 
     if (mock_storage)
     {
-        kmem_free(mock_storage);
+        mk_kmem_free(mock_storage);
         mock_storage = NULL;
     }
 }
@@ -199,11 +199,11 @@ static void appfs_teardown(void)
 /** @brief 整理 appfs 文件系统碎片 */
 static void appfs_arrange(void)
 {
-    int fd = vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
+    int fd = mk_vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
     if (fd >= 0)
     {
-        vfs_ioctl(fd, APPFS_IOC_ARRANGE_FILES, NULL);
-        vfs_close(fd);
+        mk_vfs_ioctl(fd, MK_APPFS_IOC_ARRANGE_FILES, NULL);
+        mk_vfs_close(fd);
     }
 }
 
@@ -233,15 +233,15 @@ static int test_appfs_mount(void)
     ensure_mounted();
 
     /* 验证根目录存在 */
-    int fd = vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
+    int fd = mk_vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
     TEST_ASSERT(fd >= 0, "open root dir should succeed");
 
     struct stat st;
-    int ret = vfs_fstat(fd, &st);
+    int ret = mk_vfs_fstat(fd, &st);
     TEST_ASSERT(ret == 0, "fstat root dir should succeed");
     TEST_ASSERT(S_ISDIR(st.st_mode), "root should be a directory");
 
-    vfs_close(fd);
+    mk_vfs_close(fd);
     return 0;
 }
 
@@ -254,31 +254,31 @@ static int test_appfs_create_write_read(void)
     ensure_mounted();
 
     /* 创建文件，预分配大小，再写入 */
-    int fd = vfs_open(APPFS_MNT_PATH "/hello.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/hello.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create file should succeed");
 
     const char *msg = "Hello appfs!";
-    int ret = vfs_ftruncate(fd, (off_t)strlen(msg));
+    int ret = mk_vfs_ftruncate(fd, (off_t)strlen(msg));
     TEST_ASSERT(ret == 0, "ftruncate to pre-allocate should succeed");
 
-    ssize_t n = vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    ssize_t n = mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
     TEST_ASSERT(n == (ssize_t)strlen(msg), "write should write all bytes");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 重新打开读取 */
-    fd = vfs_open(APPFS_MNT_PATH "/hello.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/hello.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen for read should succeed");
 
     uint8_t buf[64];
     memset(buf, 0, sizeof(buf));
-    n = vfs_read(fd, buf, sizeof(buf) - 1);
+    n = mk_vfs_read(fd, buf, sizeof(buf) - 1);
     TEST_ASSERT(n == (ssize_t)strlen(msg), "read should return all bytes");
     TEST_ASSERT(strcmp((char *)buf, msg) == 0,
                 "read data should match written data");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 清理 */
-    vfs_unlink(APPFS_MNT_PATH "/hello.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/hello.bin");
     return 0;
 }
 
@@ -291,34 +291,34 @@ static int test_appfs_append(void)
     size_t total = strlen(part1) + strlen(part2);
 
     /* appfs 模型：先 truncate 预分配总大小，再分两段写入 */
-    int fd = vfs_open(APPFS_MNT_PATH "/append.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/append.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create for append test should succeed");
 
-    int ret = vfs_ftruncate(fd, (off_t)total);
+    int ret = mk_vfs_ftruncate(fd, (off_t)total);
     TEST_ASSERT(ret == 0, "ftruncate to total size should succeed");
 
-    vfs_write(fd, (const uint8_t *)part1, strlen(part1));
+    mk_vfs_write(fd, (const uint8_t *)part1, strlen(part1));
 
     /* 定位到第二个区域继续写入 */
-    vfs_lseek(fd, (off_t)strlen(part1), SEEK_SET);
-    vfs_write(fd, (const uint8_t *)part2, strlen(part2));
-    vfs_close(fd);
+    mk_vfs_lseek(fd, (off_t)strlen(part1), SEEK_SET);
+    mk_vfs_write(fd, (const uint8_t *)part2, strlen(part2));
+    mk_vfs_close(fd);
 
     /* 验证 */
-    fd = vfs_open(APPFS_MNT_PATH "/append.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/append.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen for verify should succeed");
 
     uint8_t buf[64];
     memset(buf, 0, sizeof(buf));
-    ssize_t n = vfs_read(fd, buf, sizeof(buf) - 1);
+    ssize_t n = mk_vfs_read(fd, buf, sizeof(buf) - 1);
     TEST_ASSERT(n == (ssize_t)total, "total size should be sum");
 
     const char expected[] = "First.Second.";
     TEST_ASSERT(strcmp((char *)buf, expected) == 0,
                 "data should be concatenated");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/append.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/append.bin");
     return 0;
 }
 
@@ -327,16 +327,16 @@ static int test_appfs_ocl_excl(void)
     ensure_mounted();
 
     /* 第一次创建成功 */
-    int fd = vfs_open(APPFS_MNT_PATH "/excl.bin", O_WRONLY | O_CREAT | O_EXCL);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/excl.bin", O_WRONLY | O_CREAT | O_EXCL);
     TEST_ASSERT(fd >= 0, "O_CREAT|O_EXCL should succeed first time");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 第二次创建应失败 */
-    int fd2 = vfs_open(APPFS_MNT_PATH "/excl.bin", O_WRONLY | O_CREAT | O_EXCL);
+    int fd2 = mk_vfs_open(APPFS_MNT_PATH "/excl.bin", O_WRONLY | O_CREAT | O_EXCL);
     TEST_ASSERT(fd2 < 0, "O_CREAT|O_EXCL should fail second time");
-    if (fd2 >= 0) vfs_close(fd2);
+    if (fd2 >= 0) mk_vfs_close(fd2);
 
-    vfs_unlink(APPFS_MNT_PATH "/excl.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/excl.bin");
     return 0;
 }
 
@@ -345,42 +345,42 @@ static int test_appfs_trunc(void)
     ensure_mounted();
 
     /* 创建并 truncate + 写入 */
-    int fd = vfs_open(APPFS_MNT_PATH "/trunc.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/trunc.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
     uint8_t wbuf[128];
     fill_buf(wbuf, sizeof(wbuf), 0xAA);
-    int ret = vfs_ftruncate(fd, (off_t)sizeof(wbuf));
+    int ret = mk_vfs_ftruncate(fd, (off_t)sizeof(wbuf));
     TEST_ASSERT(ret == 0, "ftruncate 128 bytes should succeed");
-    ssize_t n = vfs_write(fd, wbuf, sizeof(wbuf));
+    ssize_t n = mk_vfs_write(fd, wbuf, sizeof(wbuf));
     TEST_ASSERT(n == (ssize_t)sizeof(wbuf), "write 128 bytes should succeed");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 截断重新打开，预分配更小的大小 */
-    fd = vfs_open(APPFS_MNT_PATH "/trunc.bin", O_WRONLY | O_TRUNC);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/trunc.bin", O_WRONLY | O_TRUNC);
     TEST_ASSERT(fd >= 0, "open with O_TRUNC should succeed");
 
     const char *short_msg = "short";
-    ret = vfs_ftruncate(fd, (off_t)strlen(short_msg));
+    ret = mk_vfs_ftruncate(fd, (off_t)strlen(short_msg));
     TEST_ASSERT(ret == 0, "ftruncate to 5 bytes should succeed");
-    n = vfs_write(fd, (const uint8_t *)short_msg, strlen(short_msg));
+    n = mk_vfs_write(fd, (const uint8_t *)short_msg, strlen(short_msg));
     TEST_ASSERT(n == (ssize_t)strlen(short_msg), "write after trunc should succeed");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 验证截断后内容 */
-    fd = vfs_open(APPFS_MNT_PATH "/trunc.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/trunc.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     uint8_t rbuf[128];
     memset(rbuf, 0, sizeof(rbuf));
-    n = vfs_read(fd, rbuf, sizeof(rbuf) - 1);
+    n = mk_vfs_read(fd, rbuf, sizeof(rbuf) - 1);
     TEST_ASSERT(n == (ssize_t)strlen(short_msg),
                 "size should be truncated length");
     TEST_ASSERT(strcmp((char *)rbuf, short_msg) == 0,
                 "content should be truncated content");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/trunc.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/trunc.bin");
     return 0;
 }
 
@@ -393,21 +393,21 @@ static int test_appfs_no_subdirs(void)
     ensure_mounted();
 
     /* mkdir 应返回 -ENOTSUP */
-    int ret = vfs_mkdir(APPFS_MNT_PATH "/subdir");
+    int ret = mk_vfs_mkdir(APPFS_MNT_PATH "/subdir");
     TEST_ASSERT(ret == -ENOTSUP, "mkdir should return -ENOTSUP");
 
     /* 嵌套路径创建应失败 */
-    int fd = vfs_open(APPFS_MNT_PATH "/subdir/test.bin",
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/subdir/test.bin",
                       O_WRONLY | O_CREAT);
     TEST_ASSERT(fd < 0, "nested path create should fail");
 
     /*
      * rmdir 测试：
-     * vfs_rmdir 对一个不存在的路径会先通过 vfs_lookup 解析，
+     * mk_vfs_rmdir 对一个不存在的路径会先通过 mk_vfs_lookup 解析，
      * 此时返回 -ENOENT（未到达文件系统回调）。
      * appfs 的 rmdir 回调本身返回 -ENOTSUP，但只能通过单元测试验证。
      */
-    ret = vfs_rmdir(APPFS_MNT_PATH "/nosuchdir");
+    ret = mk_vfs_rmdir(APPFS_MNT_PATH "/nosuchdir");
     TEST_ASSERT(ret == -ENOENT, "rmdir on nonexistent should return -ENOENT");
 
     return 0;
@@ -421,18 +421,18 @@ static int test_appfs_unlink(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/todelete.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/todelete.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, 4);
-    vfs_write(fd, (const uint8_t *)"data", 4);
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, 4);
+    mk_vfs_write(fd, (const uint8_t *)"data", 4);
+    mk_vfs_close(fd);
 
     /* 删除 */
-    int ret = vfs_unlink(APPFS_MNT_PATH "/todelete.bin");
+    int ret = mk_vfs_unlink(APPFS_MNT_PATH "/todelete.bin");
     TEST_ASSERT(ret == 0, "unlink should succeed");
 
     /* 删除后不可访问 */
-    fd = vfs_open(APPFS_MNT_PATH "/todelete.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/todelete.bin", O_RDONLY);
     TEST_ASSERT(fd < 0, "open after unlink should fail");
 
     return 0;
@@ -442,33 +442,33 @@ static int test_appfs_rename(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/oldname.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/oldname.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
     const char *msg = "rename me";
-    vfs_ftruncate(fd, (off_t)strlen(msg));
-    vfs_write(fd, (const uint8_t *)msg, strlen(msg));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(msg));
+    mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    mk_vfs_close(fd);
 
-    int ret = vfs_rename(APPFS_MNT_PATH "/oldname.bin",
+    int ret = mk_vfs_rename(APPFS_MNT_PATH "/oldname.bin",
                          APPFS_MNT_PATH "/newname.bin");
     TEST_ASSERT(ret == 0, "rename should succeed");
 
     /* 旧名不可访问 */
-    fd = vfs_open(APPFS_MNT_PATH "/oldname.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/oldname.bin", O_RDONLY);
     TEST_ASSERT(fd < 0, "old name should not exist");
 
     /* 新名可访问 */
-    fd = vfs_open(APPFS_MNT_PATH "/newname.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/newname.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "new name should exist");
 
     uint8_t buf[64];
     memset(buf, 0, sizeof(buf));
-    ssize_t n = vfs_read(fd, buf, sizeof(buf) - 1);
+    ssize_t n = mk_vfs_read(fd, buf, sizeof(buf) - 1);
     TEST_ASSERT(n == (ssize_t)strlen(msg), "size should match");
     TEST_ASSERT(strcmp((char *)buf, msg) == 0, "content should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/newname.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/newname.bin");
     return 0;
 }
 
@@ -487,32 +487,32 @@ static int test_appfs_readdir(void)
         /* paths: /app_test/a.bin etc. */
         char path[64];
         xsprintf(path, "%s/%s", APPFS_MNT_PATH, files[i]);
-        int fd = vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+        int fd = mk_vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
         TEST_ASSERT(fd >= 0, "create should succeed");
-        vfs_ftruncate(fd, 1);
-        vfs_write(fd, (const uint8_t *)"x", 1);
-        vfs_close(fd);
+        mk_vfs_ftruncate(fd, 1);
+        mk_vfs_write(fd, (const uint8_t *)"x", 1);
+        mk_vfs_close(fd);
     }
 
     /* 遍历目录 */
-    int dir_fd = vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
+    int dir_fd = mk_vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
     TEST_ASSERT(dir_fd >= 0, "open dir should succeed");
 
     int found = 0;
-    vfs_dirent_t dirent;
-    while (vfs_readdir(dir_fd, &dirent) == 0)
+    mk_vfs_dirent_t dirent;
+    while (mk_vfs_readdir(dir_fd, &dirent) == 0)
     {
         for (int i = 0; i < 3; i++)
         {
             if (strcmp(dirent.name, files[i]) == 0)
             {
-                TEST_ASSERT(dirent.type == VFS_NODE_FILE,
+                TEST_ASSERT(dirent.type == MK_VFS_NODE_FILE,
                             "dir entry should be a file");
                 found++;
             }
         }
     }
-    vfs_close(dir_fd);
+    mk_vfs_close(dir_fd);
 
     TEST_ASSERT(found == 3, "all 3 files should be found via readdir");
 
@@ -522,7 +522,7 @@ static int test_appfs_readdir(void)
         /* paths: /app_test/a.bin etc. */
         char path[64];
         xsprintf(path, "%s/%s", APPFS_MNT_PATH, files[i]);
-        vfs_unlink(path);
+        mk_vfs_unlink(path);
     }
 
     /* 多文件创建/删除后整理碎片 */
@@ -535,20 +535,20 @@ static int test_appfs_readdir_empty(void)
 {
     ensure_mounted();
 
-    int dir_fd = vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
+    int dir_fd = mk_vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
     TEST_ASSERT(dir_fd >= 0, "open dir should succeed");
 
-    vfs_dirent_t dirent;
+    mk_vfs_dirent_t dirent;
     /* 目录应为空（前面测试都清理了）或只有少数残留 */
     int count = 0;
-    while (vfs_readdir(dir_fd, &dirent) == 0)
+    while (mk_vfs_readdir(dir_fd, &dirent) == 0)
     {
         count++;
     }
     /* 不做数量断言，只验证 readdir 不崩溃 */
     (void)count;
 
-    vfs_close(dir_fd);
+    mk_vfs_close(dir_fd);
     return 0;
 }
 
@@ -564,30 +564,30 @@ static int test_appfs_large_io(void)
     uint8_t wbuf[100];
     fill_buf(wbuf, sizeof(wbuf), 0x10);
 
-    int fd = vfs_open(APPFS_MNT_PATH "/large.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/large.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
-    vfs_ftruncate(fd, (off_t)sizeof(wbuf));
-    ssize_t n = vfs_write(fd, wbuf, sizeof(wbuf));
+    mk_vfs_ftruncate(fd, (off_t)sizeof(wbuf));
+    ssize_t n = mk_vfs_write(fd, wbuf, sizeof(wbuf));
     TEST_ASSERT(n == (ssize_t)sizeof(wbuf), "write 100 bytes should succeed");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 部分读取：从偏移 30 开始读 40 字节 */
-    fd = vfs_open(APPFS_MNT_PATH "/large.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/large.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
-    off_t pos = vfs_lseek(fd, 30, SEEK_SET);
+    off_t pos = mk_vfs_lseek(fd, 30, SEEK_SET);
     TEST_ASSERT(pos == 30, "lseek SEEK_SET should return 30");
 
     uint8_t rbuf[40];
     memset(rbuf, 0, sizeof(rbuf));
-    n = vfs_read(fd, rbuf, sizeof(rbuf));
+    n = mk_vfs_read(fd, rbuf, sizeof(rbuf));
     TEST_ASSERT(n == 40, "read 40 bytes at offset 30");
     TEST_ASSERT(verify_buf(rbuf, 40, (uint8_t)(0x10 + 30)) == 0,
                 "partial read data should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/large.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/large.bin");
     return 0;
 }
 
@@ -596,39 +596,39 @@ static int test_appfs_lseek(void)
     ensure_mounted();
 
     const char *data = "0123456789ABCDEF";
-    int fd = vfs_open(APPFS_MNT_PATH "/lseek.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/lseek.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data));
-    vfs_write(fd, (const uint8_t *)data, strlen(data));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data));
+    mk_vfs_write(fd, (const uint8_t *)data, strlen(data));
+    mk_vfs_close(fd);
 
-    fd = vfs_open(APPFS_MNT_PATH "/lseek.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/lseek.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     /* SEEK_SET */
-    off_t pos = vfs_lseek(fd, 5, SEEK_SET);
+    off_t pos = mk_vfs_lseek(fd, 5, SEEK_SET);
     TEST_ASSERT(pos == 5, "SEEK_SET to 5");
 
     uint8_t c;
-    vfs_read(fd, &c, 1);
+    mk_vfs_read(fd, &c, 1);
     TEST_ASSERT(c == '5', "char at offset 5 should be '5'");
 
     /* SEEK_CUR */
-    pos = vfs_lseek(fd, 3, SEEK_CUR);
+    pos = mk_vfs_lseek(fd, 3, SEEK_CUR);
     TEST_ASSERT(pos == 9, "SEEK_CUR +3 from 6 -> 9");
 
-    vfs_read(fd, &c, 1);
+    mk_vfs_read(fd, &c, 1);
     TEST_ASSERT(c == '9', "char at offset 9 should be '9'");
 
     /* SEEK_END */
-    pos = vfs_lseek(fd, -3, SEEK_END);
+    pos = mk_vfs_lseek(fd, -3, SEEK_END);
     TEST_ASSERT(pos == (off_t)strlen(data) - 3, "SEEK_END -3");
 
-    vfs_read(fd, &c, 1);
+    mk_vfs_read(fd, &c, 1);
     TEST_ASSERT(c == 'D', "char near end should be 'D'");
 
-    vfs_close(fd);
-    vfs_unlink(APPFS_MNT_PATH "/lseek.bin");
+    mk_vfs_close(fd);
+    mk_vfs_unlink(APPFS_MNT_PATH "/lseek.bin");
     return 0;
 }
 
@@ -640,32 +640,32 @@ static int test_appfs_stat(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/stat.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/stat.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
     uint8_t wbuf[100];
     fill_buf(wbuf, sizeof(wbuf), 0x20);
-    vfs_ftruncate(fd, (off_t)sizeof(wbuf));
-    vfs_write(fd, wbuf, sizeof(wbuf));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)sizeof(wbuf));
+    mk_vfs_write(fd, wbuf, sizeof(wbuf));
+    mk_vfs_close(fd);
 
     /* fstat */
-    fd = vfs_open(APPFS_MNT_PATH "/stat.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/stat.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     struct stat st;
-    int ret = vfs_fstat(fd, &st);
+    int ret = mk_vfs_fstat(fd, &st);
     TEST_ASSERT(ret == 0, "fstat should succeed");
     TEST_ASSERT(S_ISREG(st.st_mode), "should be a regular file");
     TEST_ASSERT((ssize_t)st.st_size == 100, "size should be 100");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* stat by path */
-    ret = vfs_stat(APPFS_MNT_PATH "/stat.bin", &st);
+    ret = mk_vfs_stat(APPFS_MNT_PATH "/stat.bin", &st);
     TEST_ASSERT(ret == 0, "stat by path should succeed");
     TEST_ASSERT(S_ISREG(st.st_mode), "path stat should be a regular file");
 
-    vfs_unlink(APPFS_MNT_PATH "/stat.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/stat.bin");
     return 0;
 }
 
@@ -678,33 +678,33 @@ static int test_appfs_persistence(void)
     ensure_mounted();
 
     const char *msg = "persistent data";
-    int fd = vfs_open(APPFS_MNT_PATH "/persist.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/persist.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(msg));
-    vfs_write(fd, (const uint8_t *)msg, strlen(msg));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(msg));
+    mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    mk_vfs_close(fd);
 
     /* 多次打开/关闭验证持久化 */
     for (int i = 0; i < 3; i++)
     {
-        fd = vfs_open(APPFS_MNT_PATH "/persist.bin", O_RDONLY);
+        fd = mk_vfs_open(APPFS_MNT_PATH "/persist.bin", O_RDONLY);
         TEST_ASSERT(fd >= 0, "reopen should succeed");
 
         uint8_t buf[64];
         memset(buf, 0, sizeof(buf));
-        ssize_t n = vfs_read(fd, buf, sizeof(buf) - 1);
+        ssize_t n = mk_vfs_read(fd, buf, sizeof(buf) - 1);
         TEST_ASSERT(n == (ssize_t)strlen(msg), "size should be consistent");
         TEST_ASSERT(strcmp((char *)buf, msg) == 0,
                     "content should be consistent");
-        vfs_close(fd);
+        mk_vfs_close(fd);
     }
 
-    vfs_unlink(APPFS_MNT_PATH "/persist.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/persist.bin");
     return 0;
 }
 
 /* ================================================================
- * 第 9 组：ioctl — APPFS_IOC_GET_FILE_ADDR（XIP 支持）
+ * 第 9 组：ioctl — MK_APPFS_IOC_GET_FILE_ADDR（XIP 支持）
  * ================================================================ */
 
 static int test_appfs_ioctl_file_addr(void)
@@ -712,19 +712,19 @@ static int test_appfs_ioctl_file_addr(void)
     ensure_mounted();
 
     const char *data = "XIP test data here!";
-    int fd = vfs_open(APPFS_MNT_PATH "/xiptest.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/xiptest.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data));
-    vfs_write(fd, (const uint8_t *)data, strlen(data));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data));
+    mk_vfs_write(fd, (const uint8_t *)data, strlen(data));
+    mk_vfs_close(fd);
 
-    fd = vfs_open(APPFS_MNT_PATH "/xiptest.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/xiptest.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     /* 获取文件 flash 地址 */
-    appfs_file_addr_t addr_info;
-    int ret = vfs_ioctl(fd, APPFS_IOC_GET_FILE_ADDR, &addr_info);
-    TEST_ASSERT(ret == 0, "APPFS_IOC_GET_FILE_ADDR should succeed");
+    mk_appfs_file_addr_t addr_info;
+    int ret = mk_vfs_ioctl(fd, MK_APPFS_IOC_GET_FILE_ADDR, &addr_info);
+    TEST_ASSERT(ret == 0, "MK_APPFS_IOC_GET_FILE_ADDR should succeed");
     TEST_ASSERT(addr_info.addr != 0, "file address should not be NULL");
     TEST_ASSERT(addr_info.size == strlen(data), "size should match");
 
@@ -733,8 +733,8 @@ static int test_appfs_ioctl_file_addr(void)
     TEST_ASSERT(strncmp(direct_ptr, data, strlen(data)) == 0,
                 "direct memory access should match file content");
 
-    vfs_close(fd);
-    vfs_unlink(APPFS_MNT_PATH "/xiptest.bin");
+    mk_vfs_close(fd);
+    mk_vfs_unlink(APPFS_MNT_PATH "/xiptest.bin");
     return 0;
 }
 
@@ -746,26 +746,26 @@ static int test_appfs_single_byte(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/onebyte.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/onebyte.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
-    vfs_ftruncate(fd, 1);
+    mk_vfs_ftruncate(fd, 1);
 
     uint8_t byte = 0x42;
-    ssize_t n = vfs_write(fd, &byte, 1);
+    ssize_t n = mk_vfs_write(fd, &byte, 1);
     TEST_ASSERT(n == 1, "write 1 byte should succeed");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    fd = vfs_open(APPFS_MNT_PATH "/onebyte.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/onebyte.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     uint8_t rbyte = 0;
-    n = vfs_read(fd, &rbyte, 1);
+    n = mk_vfs_read(fd, &rbyte, 1);
     TEST_ASSERT(n == 1, "read 1 byte should succeed");
     TEST_ASSERT(rbyte == 0x42, "byte value should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/onebyte.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/onebyte.bin");
     return 0;
 }
 
@@ -773,22 +773,22 @@ static int test_appfs_zero_write(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/zerowrite.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/zerowrite.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
-    /* 零字节写入应返回 0（注意：vfs_write 对 NULL 指针返回 -EINVAL，此处传入有效指针） */
+    /* 零字节写入应返回 0（注意：mk_vfs_write 对 NULL 指针返回 -EINVAL，此处传入有效指针） */
     uint8_t dummy = 0;
-    ssize_t n = vfs_write(fd, &dummy, 0);
+    ssize_t n = mk_vfs_write(fd, &dummy, 0);
     TEST_ASSERT(n == 0, "zero-byte write should return 0");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 文件大小应为 0 */
     struct stat st;
-    int ret = vfs_stat(APPFS_MNT_PATH "/zerowrite.bin", &st);
+    int ret = mk_vfs_stat(APPFS_MNT_PATH "/zerowrite.bin", &st);
     TEST_ASSERT(ret == 0, "stat should succeed");
     TEST_ASSERT(st.st_size == 0, "size should be 0 after zero-byte write");
 
-    vfs_unlink(APPFS_MNT_PATH "/zerowrite.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/zerowrite.bin");
     return 0;
 }
 
@@ -796,25 +796,25 @@ static int test_appfs_write_beyond_enospc(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/enospc.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/enospc.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
     /* 预分配 10 字节 */
-    int ret = vfs_ftruncate(fd, 10);
+    int ret = mk_vfs_ftruncate(fd, 10);
     TEST_ASSERT(ret == 0, "ftruncate 10 should succeed");
 
     /* 写入 10 字节应成功 */
     uint8_t buf[10];
     memset(buf, 0xAA, sizeof(buf));
-    ssize_t n = vfs_write(fd, buf, sizeof(buf));
+    ssize_t n = mk_vfs_write(fd, buf, sizeof(buf));
     TEST_ASSERT(n == 10, "write 10 bytes within bounds should succeed");
 
     /* 继续写入超出预分配范围应返回 -ENOSPC */
-    n = vfs_write(fd, buf, 1);
+    n = mk_vfs_write(fd, buf, 1);
     TEST_ASSERT(n == -ENOSPC, "write beyond truncate size should return -ENOSPC");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/enospc.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/enospc.bin");
     return 0;
 }
 
@@ -822,27 +822,27 @@ static int test_appfs_read_eof(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/eof.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/eof.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, 5);
-    vfs_write(fd, (const uint8_t *)"12345", 5);
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, 5);
+    mk_vfs_write(fd, (const uint8_t *)"12345", 5);
+    mk_vfs_close(fd);
 
-    fd = vfs_open(APPFS_MNT_PATH "/eof.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/eof.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
     /* 读到文件末尾 */
     uint8_t buf[10];
     memset(buf, 0, sizeof(buf));
-    ssize_t n = vfs_read(fd, buf, sizeof(buf));
+    ssize_t n = mk_vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(n == 5, "read beyond file should return 5");
 
     /* 再读应返回 0 (EOF) */
-    n = vfs_read(fd, buf, sizeof(buf));
+    n = mk_vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(n == 0, "read at EOF should return 0");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/eof.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/eof.bin");
     return 0;
 }
 
@@ -858,18 +858,18 @@ static int test_appfs_long_name(void)
     char path[128];
     xsprintf(path, "%s/%s", APPFS_MNT_PATH, long_name);
 
-    int fd = vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "max-length filename should succeed");
-    vfs_ftruncate(fd, 2);
-    vfs_write(fd, (const uint8_t *)"ok", 2);
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, 2);
+    mk_vfs_write(fd, (const uint8_t *)"ok", 2);
+    mk_vfs_close(fd);
 
     /* 验证可以找回 */
-    fd = vfs_open(path, O_RDONLY);
+    fd = mk_vfs_open(path, O_RDONLY);
     TEST_ASSERT(fd >= 0, "max-length filename should be findable");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(path);
+    mk_vfs_unlink(path);
     return 0;
 }
 
@@ -884,35 +884,35 @@ static int test_appfs_offset_write(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/offset.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/offset.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
 
     /* 预分配 64 字节 */
-    int ret = vfs_ftruncate(fd, 64);
+    int ret = mk_vfs_ftruncate(fd, 64);
     TEST_ASSERT(ret == 0, "ftruncate 64 should succeed");
 
     /* 在偏移 32 处写入 16 字节 */
-    vfs_lseek(fd, 32, SEEK_SET);
+    mk_vfs_lseek(fd, 32, SEEK_SET);
     uint8_t wbuf[16];
     fill_buf(wbuf, sizeof(wbuf), 0x50);
-    ssize_t n = vfs_write(fd, wbuf, sizeof(wbuf));
+    ssize_t n = mk_vfs_write(fd, wbuf, sizeof(wbuf));
     TEST_ASSERT(n == 16, "write 16 bytes at offset 32");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 验证偏移写入 */
-    fd = vfs_open(APPFS_MNT_PATH "/offset.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/offset.bin", O_RDONLY);
     TEST_ASSERT(fd >= 0, "reopen should succeed");
 
-    vfs_lseek(fd, 32, SEEK_SET);
+    mk_vfs_lseek(fd, 32, SEEK_SET);
     uint8_t rbuf[16];
     memset(rbuf, 0, sizeof(rbuf));
-    n = vfs_read(fd, rbuf, sizeof(rbuf));
+    n = mk_vfs_read(fd, rbuf, sizeof(rbuf));
     TEST_ASSERT(n == 16, "read 16 bytes at offset 32");
     TEST_ASSERT(verify_buf(rbuf, 16, 0x50) == 0,
                 "offset read data should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/offset.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/offset.bin");
     return 0;
 }
 
@@ -927,50 +927,50 @@ static int test_appfs_truncate_resize(void)
     ensure_mounted();
 
     /* 小文件：truncate 10 字节 */
-    int fd = vfs_open(APPFS_MNT_PATH "/resize_s.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/resize_s.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create small");
-    int ret = vfs_ftruncate(fd, 10);
+    int ret = mk_vfs_ftruncate(fd, 10);
     TEST_ASSERT(ret == 0, "ftruncate 10");
     uint8_t small[10];
     fill_buf(small, sizeof(small), 0xA0);
-    ssize_t n = vfs_write(fd, small, sizeof(small));
+    ssize_t n = mk_vfs_write(fd, small, sizeof(small));
     TEST_ASSERT(n == 10, "write 10 bytes");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     struct stat st;
-    vfs_stat(APPFS_MNT_PATH "/resize_s.bin", &st);
+    mk_vfs_stat(APPFS_MNT_PATH "/resize_s.bin", &st);
     TEST_ASSERT(st.st_size == 10, "small size should be 10");
-    vfs_unlink(APPFS_MNT_PATH "/resize_s.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/resize_s.bin");
 
     /* 中文件：truncate 100 字节 */
-    fd = vfs_open(APPFS_MNT_PATH "/resize_m.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/resize_m.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create medium");
-    ret = vfs_ftruncate(fd, 100);
+    ret = mk_vfs_ftruncate(fd, 100);
     TEST_ASSERT(ret == 0, "ftruncate 100");
     uint8_t med[100];
     fill_buf(med, sizeof(med), 0xB0);
-    n = vfs_write(fd, med, sizeof(med));
+    n = mk_vfs_write(fd, med, sizeof(med));
     TEST_ASSERT(n == 100, "write 100 bytes");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_stat(APPFS_MNT_PATH "/resize_m.bin", &st);
+    mk_vfs_stat(APPFS_MNT_PATH "/resize_m.bin", &st);
     TEST_ASSERT(st.st_size == 100, "medium size should be 100");
-    vfs_unlink(APPFS_MNT_PATH "/resize_m.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/resize_m.bin");
 
     /* 大文件：truncate 100 字节（单块内最大测试，避免跨块碎片） */
-    fd = vfs_open(APPFS_MNT_PATH "/resize_l.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/resize_l.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create large");
-    ret = vfs_ftruncate(fd, 100);
+    ret = mk_vfs_ftruncate(fd, 100);
     TEST_ASSERT(ret == 0, "ftruncate 100 (large)");
     uint8_t large[100];
     fill_buf(large, sizeof(large), 0xC0);
-    n = vfs_write(fd, large, sizeof(large));
+    n = mk_vfs_write(fd, large, sizeof(large));
     TEST_ASSERT(n == 100, "write 100 bytes (large)");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_stat(APPFS_MNT_PATH "/resize_l.bin", &st);
+    mk_vfs_stat(APPFS_MNT_PATH "/resize_l.bin", &st);
     TEST_ASSERT(st.st_size == 100, "large size should be 100");
-    vfs_unlink(APPFS_MNT_PATH "/resize_l.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/resize_l.bin");
 
     /* 多次 truncate 后整理碎片 */
     appfs_arrange();
@@ -986,30 +986,30 @@ static int test_appfs_open_rdwr(void)
     ensure_mounted();
     appfs_arrange();  /* 测试前整理碎片，确保分配成功 */
 
-    int fd = vfs_open(APPFS_MNT_PATH "/rdwr.bin", O_RDWR | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/rdwr.bin", O_RDWR | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create with O_RDWR should succeed");
 
-    int ret = vfs_ftruncate(fd, 50);
+    int ret = mk_vfs_ftruncate(fd, 50);
     TEST_ASSERT(ret == 0, "ftruncate 50");
 
     const char *msg = "Read-write test data!";
-    ssize_t written = vfs_write(fd, (const uint8_t *)msg, strlen(msg));
+    ssize_t written = mk_vfs_write(fd, (const uint8_t *)msg, strlen(msg));
     TEST_ASSERT(written == (ssize_t)strlen(msg), "write should succeed");
 
     /*
      * appfs 的 read 返回文件 size（即 ftruncate 预分配的大小 50），
      * 而非仅写入的 22 字节。这里只验证写入部分的内容正确。
      */
-    vfs_lseek(fd, 0, SEEK_SET);
+    mk_vfs_lseek(fd, 0, SEEK_SET);
     uint8_t buf[64];
     memset(buf, 0, sizeof(buf));
-    ssize_t n = vfs_read(fd, buf, strlen(msg));
+    ssize_t n = mk_vfs_read(fd, buf, strlen(msg));
     TEST_ASSERT(n == (ssize_t)strlen(msg), "read written portion");
     TEST_ASSERT(strcmp((char *)buf, msg) == 0,
                 "read-write on same fd should work");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/rdwr.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/rdwr.bin");
     return 0;
 }
 
@@ -1022,31 +1022,31 @@ static int test_appfs_multi_open(void)
 
     appfs_arrange();  /* 测试前整理碎片 */
 
-    int fd1 = vfs_open(APPFS_MNT_PATH "/multi.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd1 = mk_vfs_open(APPFS_MNT_PATH "/multi.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd1 >= 0, "fd1 create should succeed");
 
-    vfs_ftruncate(fd1, 32);
+    mk_vfs_ftruncate(fd1, 32);
     const char *msg = "First FD write.";
-    ssize_t written = vfs_write(fd1, (const uint8_t *)msg, strlen(msg));
+    ssize_t written = mk_vfs_write(fd1, (const uint8_t *)msg, strlen(msg));
     TEST_ASSERT(written == (ssize_t)strlen(msg), "fd1 write should succeed");
-    vfs_close(fd1);
+    mk_vfs_close(fd1);
 
     /* 第二个 fd 打开同一文件读取 */
-    int fd2 = vfs_open(APPFS_MNT_PATH "/multi.bin", O_RDONLY);
+    int fd2 = mk_vfs_open(APPFS_MNT_PATH "/multi.bin", O_RDONLY);
     TEST_ASSERT(fd2 >= 0, "fd2 open should succeed");
 
     uint8_t buf[32];
     /* 只读写入的字节数（文件 size=32，但只写了 strlen(msg) 字节） */
-    ssize_t n = vfs_read(fd2, buf, strlen(msg));
+    ssize_t n = mk_vfs_read(fd2, buf, strlen(msg));
     TEST_ASSERT(n == (ssize_t)strlen(msg), "fd2 should read data written by fd1");
 
-    vfs_close(fd2);
-    vfs_unlink(APPFS_MNT_PATH "/multi.bin");
+    mk_vfs_close(fd2);
+    mk_vfs_unlink(APPFS_MNT_PATH "/multi.bin");
     return 0;
 }
 
 /**
- * @brief 通过路径 truncate — vfs_truncate（非 ftruncate）
+ * @brief 通过路径 truncate — mk_vfs_truncate（非 ftruncate）
  *
  * 直接 truncate 新建空文件，避免已写数据后 resize 的复杂性。
  */
@@ -1055,25 +1055,25 @@ static int test_appfs_truncate_by_path(void)
     ensure_mounted();
 
     /* 创建空文件后立即 truncate */
-    int fd = vfs_open(APPFS_MNT_PATH "/pathtrunc.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/pathtrunc.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 通过 path truncate 预分配 */
-    int ret = vfs_truncate(APPFS_MNT_PATH "/pathtrunc.bin", 64);
-    TEST_ASSERT(ret == 0, "vfs_truncate by path should succeed");
+    int ret = mk_vfs_truncate(APPFS_MNT_PATH "/pathtrunc.bin", 64);
+    TEST_ASSERT(ret == 0, "mk_vfs_truncate by path should succeed");
 
     /* 验证新大小 */
     struct stat st;
-    ret = vfs_stat(APPFS_MNT_PATH "/pathtrunc.bin", &st);
+    ret = mk_vfs_stat(APPFS_MNT_PATH "/pathtrunc.bin", &st);
     TEST_ASSERT(ret == 0, "stat should succeed");
     TEST_ASSERT(st.st_size == 64, "size should be 64 after path truncate");
 
     /* 对不存在的路径 truncate 应失败 */
-    ret = vfs_truncate(APPFS_MNT_PATH "/no_such_file.bin", 100);
+    ret = mk_vfs_truncate(APPFS_MNT_PATH "/no_such_file.bin", 100);
     TEST_ASSERT(ret < 0, "truncate nonexistent file should fail");
 
-    vfs_unlink(APPFS_MNT_PATH "/pathtrunc.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/pathtrunc.bin");
     return 0;
 }
 
@@ -1086,43 +1086,43 @@ static int test_appfs_recreate(void)
     appfs_arrange();  /* 测试前整理碎片 */
 
     /* 创建并写入 */
-    int fd = vfs_open(APPFS_MNT_PATH "/recreate.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/recreate.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, 16);
+    mk_vfs_ftruncate(fd, 16);
     uint8_t old_data[16];
     fill_buf(old_data, sizeof(old_data), 0xCC);
-    ssize_t n = vfs_write(fd, old_data, sizeof(old_data));
+    ssize_t n = mk_vfs_write(fd, old_data, sizeof(old_data));
     TEST_ASSERT(n == 16, "write old data");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 删除 */
-    int ret = vfs_unlink(APPFS_MNT_PATH "/recreate.bin");
+    int ret = mk_vfs_unlink(APPFS_MNT_PATH "/recreate.bin");
     TEST_ASSERT(ret == 0, "unlink should succeed");
 
     /* 重建同名文件并写入不同数据 */
-    fd = vfs_open(APPFS_MNT_PATH "/recreate.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/recreate.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "recreate should succeed");
-    vfs_ftruncate(fd, 8);
+    mk_vfs_ftruncate(fd, 8);
     const char *new_data = "NEWDATA!";
-    n = vfs_write(fd, (const uint8_t *)new_data, strlen(new_data));
+    n = mk_vfs_write(fd, (const uint8_t *)new_data, strlen(new_data));
     TEST_ASSERT(n == (ssize_t)strlen(new_data), "write new data");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 验证内容为新数据，大小不同 */
     struct stat st;
-    vfs_stat(APPFS_MNT_PATH "/recreate.bin", &st);
+    mk_vfs_stat(APPFS_MNT_PATH "/recreate.bin", &st);
     TEST_ASSERT(st.st_size == 8, "size should be 8 after recreate");
 
-    fd = vfs_open(APPFS_MNT_PATH "/recreate.bin", O_RDONLY);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/recreate.bin", O_RDONLY);
     uint8_t buf[16];
     memset(buf, 0, sizeof(buf));
-    n = vfs_read(fd, buf, sizeof(buf));
+    n = mk_vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(n == (ssize_t)strlen(new_data), "read new data");
     TEST_ASSERT(strcmp((char *)buf, new_data) == 0,
                 "content should be new data, not old");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    vfs_unlink(APPFS_MNT_PATH "/recreate.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/recreate.bin");
 
     /* 删除-重建后整理碎片 */
     appfs_arrange();
@@ -1137,25 +1137,25 @@ static int test_appfs_rename_exist(void)
 {
     ensure_mounted();
 
-    int fd = vfs_open(APPFS_MNT_PATH "/ren_a.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/ren_a.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create a");
-    vfs_ftruncate(fd, 2);
-    vfs_write(fd, (const uint8_t *)"aa", 2);
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, 2);
+    mk_vfs_write(fd, (const uint8_t *)"aa", 2);
+    mk_vfs_close(fd);
 
-    fd = vfs_open(APPFS_MNT_PATH "/ren_b.bin", O_WRONLY | O_CREAT | O_TRUNC);
+    fd = mk_vfs_open(APPFS_MNT_PATH "/ren_b.bin", O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create b");
-    vfs_ftruncate(fd, 2);
-    vfs_write(fd, (const uint8_t *)"bb", 2);
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, 2);
+    mk_vfs_write(fd, (const uint8_t *)"bb", 2);
+    mk_vfs_close(fd);
 
     /* rename a → b 应失败（b 已存在） */
-    int ret = vfs_rename(APPFS_MNT_PATH "/ren_a.bin",
+    int ret = mk_vfs_rename(APPFS_MNT_PATH "/ren_a.bin",
                          APPFS_MNT_PATH "/ren_b.bin");
     TEST_ASSERT(ret == -EEXIST, "rename to existing name should fail");
 
-    vfs_unlink(APPFS_MNT_PATH "/ren_a.bin");
-    vfs_unlink(APPFS_MNT_PATH "/ren_b.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/ren_a.bin");
+    mk_vfs_unlink(APPFS_MNT_PATH "/ren_b.bin");
     return 0;
 }
 
@@ -1167,7 +1167,7 @@ static int test_appfs_stat_nonexist(void)
     ensure_mounted();
 
     struct stat st;
-    int ret = vfs_stat(APPFS_MNT_PATH "/ghost.bin", &st);
+    int ret = mk_vfs_stat(APPFS_MNT_PATH "/ghost.bin", &st);
     TEST_ASSERT(ret < 0, "stat nonexistent file should fail");
 
     return 0;
@@ -1181,19 +1181,19 @@ static int test_appfs_read_empty(void)
     ensure_mounted();
 
     /* 创建空文件（未 truncate 预分配） */
-    int fd = vfs_open(APPFS_MNT_PATH "/empty.bin", O_RDONLY | O_CREAT);
+    int fd = mk_vfs_open(APPFS_MNT_PATH "/empty.bin", O_RDONLY | O_CREAT);
     TEST_ASSERT(fd >= 0, "create empty file should succeed");
 
     uint8_t buf[16];
-    ssize_t n = vfs_read(fd, buf, sizeof(buf));
+    ssize_t n = mk_vfs_read(fd, buf, sizeof(buf));
     TEST_ASSERT(n == 0, "read from empty file should return 0 (EOF)");
 
     struct stat st;
-    vfs_fstat(fd, &st);
+    mk_vfs_fstat(fd, &st);
     TEST_ASSERT(st.st_size == 0, "empty file size should be 0");
 
-    vfs_close(fd);
-    vfs_unlink(APPFS_MNT_PATH "/empty.bin");
+    mk_vfs_close(fd);
+    mk_vfs_unlink(APPFS_MNT_PATH "/empty.bin");
     return 0;
 }
 
@@ -1214,26 +1214,26 @@ static int test_appfs_many_files(void)
         char path[64];
         xsprintf(path, "%s/%s", APPFS_MNT_PATH, names[i]);
 
-        int fd = vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+        int fd = mk_vfs_open(path, O_WRONLY | O_CREAT | O_TRUNC);
         TEST_ASSERT(fd >= 0, "create should succeed");
-        vfs_ftruncate(fd, 1);
-        vfs_write(fd, (const uint8_t *)"X", 1);
-        vfs_close(fd);
+        mk_vfs_ftruncate(fd, 1);
+        mk_vfs_write(fd, (const uint8_t *)"X", 1);
+        mk_vfs_close(fd);
     }
 
     /* readdir 统计 */
-    int dir_fd = vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
+    int dir_fd = mk_vfs_open(APPFS_MNT_PATH, O_RDONLY | O_DIRECTORY);
     TEST_ASSERT(dir_fd >= 0, "open dir");
 
     int found = 0;
-    vfs_dirent_t dirent;
-    while (vfs_readdir(dir_fd, &dirent) == 0)
+    mk_vfs_dirent_t dirent;
+    while (mk_vfs_readdir(dir_fd, &dirent) == 0)
     {
         for (int i = 0; i < file_count; i++)
         {
             if (strcmp(dirent.name, names[i]) == 0)
             {
-                TEST_ASSERT(dirent.type == VFS_NODE_FILE,
+                TEST_ASSERT(dirent.type == MK_VFS_NODE_FILE,
                             "entry should be a file");
                 TEST_ASSERT(dirent.size == 1,
                             "file size should be 1");
@@ -1241,7 +1241,7 @@ static int test_appfs_many_files(void)
             }
         }
     }
-    vfs_close(dir_fd);
+    mk_vfs_close(dir_fd);
 
     TEST_ASSERT(found == file_count, "all 10 files should be found");
 
@@ -1250,7 +1250,7 @@ static int test_appfs_many_files(void)
     {
         char path[64];
         xsprintf(path, "%s/%s", APPFS_MNT_PATH, names[i]);
-        vfs_unlink(path);
+        mk_vfs_unlink(path);
     }
 
     return 0;
@@ -1344,18 +1344,18 @@ static int test_appfs_powerloss_fsck(void)
     char path1[64], path2[64];
 
     xsprintf(path1, "%s/%s", APPFS_MNT_PATH, file1);
-    int fd = vfs_open(path1, O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(path1, O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create file1 should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data1));
-    vfs_write(fd, (const uint8_t *)data1, strlen(data1));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data1));
+    mk_vfs_write(fd, (const uint8_t *)data1, strlen(data1));
+    mk_vfs_close(fd);
 
     xsprintf(path2, "%s/%s", APPFS_MNT_PATH, file2);
-    fd = vfs_open(path2, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = mk_vfs_open(path2, O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create file2 should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data2));
-    vfs_write(fd, (const uint8_t *)data2, strlen(data2));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data2));
+    mk_vfs_write(fd, (const uint8_t *)data2, strlen(data2));
+    mk_vfs_close(fd);
 
     /* 2. 获取布局信息 */
     int backup_inx, dirinfo_inx, dirinfo_nr;
@@ -1375,33 +1375,33 @@ static int test_appfs_powerloss_fsck(void)
 
     /* 4. 直接通过 VFS 重新打开文件验证 fsck 已修复 */
     /* 因为 remount 会触发 fsck，我们直接检查文件是否可读 */
-    fd = vfs_open(path1, O_RDONLY);
+    fd = mk_vfs_open(path1, O_RDONLY);
     /* 注意：bitmap 已被破坏但 VFS 打开会走 appfs_find_file_by_name
      * 直接从 dirinfo 查找，不受 bitmap 影响 */
     TEST_ASSERT(fd >= 0, "file1 should still be found via dirinfo");
 
     uint8_t rbuf[64];
     memset(rbuf, 0, sizeof(rbuf));
-    ssize_t n = vfs_read(fd, rbuf, strlen(data1));
+    ssize_t n = mk_vfs_read(fd, rbuf, strlen(data1));
     TEST_ASSERT(n == (ssize_t)strlen(data1),
                 "file1 data should be intact after fsck-like recovery");
     TEST_ASSERT(strcmp((char *)rbuf, data1) == 0,
                 "file1 content should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
-    fd = vfs_open(path2, O_RDONLY);
+    fd = mk_vfs_open(path2, O_RDONLY);
     TEST_ASSERT(fd >= 0, "file2 should still be found via dirinfo");
     memset(rbuf, 0, sizeof(rbuf));
-    n = vfs_read(fd, rbuf, strlen(data2));
+    n = mk_vfs_read(fd, rbuf, strlen(data2));
     TEST_ASSERT(n == (ssize_t)strlen(data2),
                 "file2 data should be intact after fsck-like recovery");
     TEST_ASSERT(strcmp((char *)rbuf, data2) == 0,
                 "file2 content should match");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 清理 */
-    vfs_unlink(path1);
-    vfs_unlink(path2);
+    mk_vfs_unlink(path1);
+    mk_vfs_unlink(path2);
 
     /* 掉电测试后必须 fsck 修复 blockinfo，否则后续测试会从 block 0 分配 */
     {
@@ -1442,11 +1442,11 @@ static int test_appfs_powerloss_backup_recover(void)
     const char *data = "backup recovery test";
     char fpath[64];
     xsprintf(fpath, "%s/%s", APPFS_MNT_PATH, fname);
-    int fd = vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data));
-    vfs_write(fd, (const uint8_t *)data, strlen(data));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data));
+    mk_vfs_write(fd, (const uint8_t *)data, strlen(data));
+    mk_vfs_close(fd);
 
     /* 2. 获取布局信息 */
     fs_info_save_t *save = (fs_info_save_t *)mock_storage;
@@ -1530,20 +1530,20 @@ static int test_appfs_powerloss_backup_recover(void)
     TEST_ASSERT(ret >= 0, "fsck after recovery should succeed");
 
     /* 7. 重新打开文件验证数据 */
-    fd = vfs_open(fpath, O_RDONLY);
+    fd = mk_vfs_open(fpath, O_RDONLY);
     TEST_ASSERT(fd >= 0, "recovered file should be accessible");
 
     uint8_t rbuf[64];
     memset(rbuf, 0, sizeof(rbuf));
-    ssize_t n = vfs_read(fd, rbuf, strlen(data));
+    ssize_t n = mk_vfs_read(fd, rbuf, strlen(data));
     TEST_ASSERT(n == (ssize_t)strlen(data),
                 "recovered file should have correct size");
     TEST_ASSERT(strcmp((char *)rbuf, data) == 0,
                 "recovered file should have correct content");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 清理 */
-    vfs_unlink(fpath);
+    mk_vfs_unlink(fpath);
 
     /* fsck 修复，确保下一测试的文件系统一致 */
     {
@@ -1582,11 +1582,11 @@ static int test_appfs_powerloss_corrupt_backup(void)
     const char *data = "valid data intact";
     char fpath[64];
     xsprintf(fpath, "%s/%s", APPFS_MNT_PATH, fname);
-    int fd = vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
+    int fd = mk_vfs_open(fpath, O_WRONLY | O_CREAT | O_TRUNC);
     TEST_ASSERT(fd >= 0, "create should succeed");
-    vfs_ftruncate(fd, (off_t)strlen(data));
-    vfs_write(fd, (const uint8_t *)data, strlen(data));
-    vfs_close(fd);
+    mk_vfs_ftruncate(fd, (off_t)strlen(data));
+    mk_vfs_write(fd, (const uint8_t *)data, strlen(data));
+    mk_vfs_close(fd);
 
     /* 2. 获取布局 */
     fs_info_save_t *save = (fs_info_save_t *)mock_storage;
@@ -1623,17 +1623,17 @@ static int test_appfs_powerloss_corrupt_backup(void)
     TEST_ASSERT(ret >= 0, "recover with corrupt backup should not crash");
 
     /* 5. 验证文件仍然完好 */
-    fd = vfs_open(fpath, O_RDONLY);
+    fd = mk_vfs_open(fpath, O_RDONLY);
     TEST_ASSERT(fd >= 0, "file should still be accessible after corrupt backup discarded");
 
     uint8_t rbuf[64];
     memset(rbuf, 0, sizeof(rbuf));
-    ssize_t n = vfs_read(fd, rbuf, strlen(data));
+    ssize_t n = mk_vfs_read(fd, rbuf, strlen(data));
     TEST_ASSERT(n == (ssize_t)strlen(data),
                 "file should have correct size after corrupt backup discarded");
     TEST_ASSERT(strcmp((char *)rbuf, data) == 0,
                 "file should have correct content after corrupt backup discarded");
-    vfs_close(fd);
+    mk_vfs_close(fd);
 
     /* 验证备份块已被清除 */
     uint32_t backup_tail = *(uint32_t *)(backup_data + bs - sizeof(uint32_t));
@@ -1641,7 +1641,7 @@ static int test_appfs_powerloss_corrupt_backup(void)
                 "corrupt backup should be erased after recovery");
 
     /* 清理 */
-    vfs_unlink(fpath);
+    mk_vfs_unlink(fpath);
 
     /* fsck 修复，确保下一测试的文件系统一致 */
     {
