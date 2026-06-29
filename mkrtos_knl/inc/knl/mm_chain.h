@@ -41,6 +41,64 @@ struct mk_mem_heap *mk_mem_get_free(mk_mem_t *_this, struct mk_mem_heap *next,
                               int32_t hope_size, uint32_t *ret_addr);
 
 /**
+ * @brief 加锁/解锁内核堆
+ *
+ * 用于需要跨多个内部函数调用保持原子性的场景（如 MPU 分配）。
+ * 调用者必须配对使用，且不要在持锁期间调用公共 mk_mem_* 函数
+ * （它们内部也会加锁，导致死锁）。持锁期间应使用 _locked 变体。
+ */
+void mk_mem_lock(mk_mem_t *_this);
+void mk_mem_unlock(mk_mem_t *_this);
+
+/**
+ * @brief 遍历空闲块（TOCTOU 安全版，调用者已持锁）
+ *
+ * 与 mk_mem_get_free_next 相同，但假设锁已被调用者持有，
+ * 且额外输出空闲块大小（ret_size），避免调用者在锁外访问 heap->size。
+ */
+struct mk_mem_heap *mk_mem_get_free_next_locked(mk_mem_t *_this, struct mk_mem_heap *next,
+    int32_t hope_size, uint32_t *ret_addr, uint32_t *ret_size,
+    struct mk_mem_heap **out_next);
+
+/**
+ * @brief 对齐内存分配（调用者已持锁）
+ *
+ * mk_mem_alloc_align 的核心逻辑，但不执行内部加锁/解锁。
+ */
+void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align);
+
+/**
+ * @brief 释放内存（调用者已持锁）
+ */
+void mem_free_locked(mk_mem_t *_this, void *mem);
+
+/**
+ * @brief 统计空闲内存总大小（调用者已持锁）
+ */
+size_t mk_mem_get_free_size_locked(mk_mem_t *_this);
+
+/**
+ * @brief 遍历空闲块（调用者已持锁，旧版 TOCTOU 不安全）
+ *
+ * @deprecated 推荐使用 mk_mem_get_free_next_locked。
+ */
+struct mk_mem_heap *mk_mem_get_free_locked(mk_mem_t *_this, struct mk_mem_heap *next,
+                                     int32_t hope_size, uint32_t *ret_addr);
+
+/**
+ * @brief 遍历并打印堆块信息（调用者已持锁）
+ */
+void mk_mem_trace_locked(mk_mem_t *_this);
+
+/**
+ * @brief 遍历并统计堆块信息（调用者已持锁）
+ *
+ * @param[out] total  堆总大小
+ * @param[out] free   空闲总大小
+ */
+void mk_mem_info_locked(mk_mem_t *_this, size_t *total, size_t *free);
+
+/**
  * @brief 遍历空闲块（TOCTOU 安全版）
  *
  * 与 mk_mem_get_free 相同，但额外返回下一个 heap 指针（持锁时读取），

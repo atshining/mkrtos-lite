@@ -342,8 +342,19 @@ int mk_app_lunch(const char *name, int argc, char *argv[])
     thread_user_ef_set(th, (void *)text_addr, ram_base,
                        (void *)user_sp_top, argc, argv_user);
 
+    /*
+     * usp_bottom / usp_size: 整个用户 RAM 块边界（data+bss+heap+stack）。
+     * usp_bottom != NULL 被 sys_thread_exit 用作"主线程"判定标记。
+     */
     th->usp_bottom = ram;
-    th->usp_size = app->i.ram_size;
+    th->usp_size   = app->i.ram_size;
+
+    /*
+     * usp_stack_low / usp_stack_size: 栈子区域边界（紧确值）。
+     * CmBacktrace 使用这两个字段精确检测 PSP 栈溢出。
+     */
+    th->usp_stack_low  = (void *)(ram_base + (app->i.stack_offset - app->i.data_offset));
+    th->usp_stack_size = app->i.stack_size;
     tk->mem.usp_ram = ram;
     tk->mem.usp_ram_size = app->i.ram_size;
     tk->text_addr = text_addr;

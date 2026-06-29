@@ -226,10 +226,24 @@ static void get_cur_thread_stack_info(uint32_t *sp, uint32_t *start_addr, size_t
     {
         mk_thread_t *cur_th = mk_thread_get_current();
         /*
-         * If the thread has a user stack (usp_size > 0), it is a user-mode
-         * thread and PSP was active. Otherwise it is a kernel thread using MSP.
+         * For user-mode threads, use the dedicated stack sub-region
+         * fields (usp_stack_low / usp_stack_size) set by mk_app_lunch.
+         * These precisely bound the user stack, as opposed to the
+         * broader usp_bottom / usp_size which cover the entire user
+         * RAM block (data+bss+heap+stack).
+         *
+         * For kernel threads or spawned user threads without their
+         * own RAM block, fall back to the kernel stack.
          */
-        if (cur_th->usp_size > 0) {
+        if (cur_th->usp_stack_low != NULL && cur_th->usp_stack_size > 0) {
+            *start_addr = (uint32_t)cur_th->usp_stack_low;
+            *size = cur_th->usp_stack_size;
+        } else if (cur_th->usp_size > 0) {
+            /*
+             * Fallback: user thread without dedicated stack bounds
+             * (should not happen — usp_stack_low is always set by
+             * mk_app_lunch for main threads). Use RAM block bounds.
+             */
             *start_addr = (uint32_t)cur_th->usp_bottom;
             *size = cur_th->usp_size;
         } else {
@@ -757,13 +771,25 @@ void cm_backtrace_fault(uint32_t fault_handler_lr, uint32_t fault_handler_sp)
     {
         /*
          * MSP was active but we are returning to thread mode:
-         * this is a kernel thread fault.
+         * fault occurred on the kernel stack (MSP), even if the
+         * current thread is a user-mode thread (e.g. during a
+         * syscall or exception). Use kernel stack bounds for
+         * overflow detection, NOT user stack bounds.
          * EXC_RETURN bit[3] == 1 → return to thread mode.
          */
         cmb_println(print_info[PRINT_FAULT_ON_THREAD], get_cur_thread_name() != NULL ? get_cur_thread_name() : "NO_NAME");
 
 #ifdef CMB_USING_DUMP_STACK_INFO
-        get_cur_thread_stack_info(&tcb_stack_pointer, &stack_start_addr, &stack_size);
+        {
+            mk_thread_t *cur_th = mk_thread_get_current();
+            /*
+             * stack_pointer is still fault_handler_sp (MSP).
+             * Always use kernel stack bounds — the fault
+             * happened on MSP regardless of thread type.
+             */
+            stack_start_addr = (uint32_t)cur_th->k_stack;
+            stack_size = cur_th->k_stack_size;
+        }
 #endif /* CMB_USING_DUMP_STACK_INFO */
     }
 #endif

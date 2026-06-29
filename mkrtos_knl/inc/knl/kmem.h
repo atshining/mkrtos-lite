@@ -42,4 +42,41 @@ struct mk_mem_heap *mk_kmem_get_free_next(struct mk_mem_heap *next,
                                     int32_t hope_size, uint32_t *ret_addr,
                                     struct mk_mem_heap **out_next);
 
+/**
+ * @brief 加锁/解锁默认内核堆（mem_manage[0]）
+ *
+ * 用于跨多次内部函数调用保持原子性的场景（如 MPU 分配中的
+ * 扫描-分配-验证三段式）。持锁期间必须使用 _locked 变体，
+ * 不可调用 mk_kmem_alloc / mk_kmem_free 等公共函数（会死锁）。
+ */
+void mk_kmem_lock(void);
+void mk_kmem_unlock(void);
+
+/**
+ * @brief 遍历默认内存节点的空闲块（调用者已持锁，带 size 输出）
+ *
+ * 与 mk_kmem_get_free_next 功能相同，但额外输出 block->size，
+ * 避免调用者在锁外访问 heap->size。
+ */
+struct mk_mem_heap *mk_kmem_get_free_next_locked(struct mk_mem_heap *next,
+    int32_t hope_size, uint32_t *ret_addr, uint32_t *ret_size,
+    struct mk_mem_heap **out_next);
+
+/**
+ * @brief 对齐内存分配（调用者已持锁）
+ *
+ * 在 mk_kmem_lock / mk_kmem_unlock 之间使用。
+ */
+void *mk_kmem_alloc_align_locked(size_t size, size_t align);
+
+/**
+ * @brief 统计默认堆空闲内存总大小（调用者已持锁）
+ */
+size_t mk_kmem_get_free_size_locked(void);
+
+/**
+ * @brief 遍历默认堆并打印块信息（调用者已持锁）
+ */
+void mk_kmem_trace_locked(void);
+
 void mk_kmem_trace(void);

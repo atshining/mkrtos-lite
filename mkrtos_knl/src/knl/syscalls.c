@@ -738,6 +738,8 @@ static long sys_thread_create(entry_frame_t *entry)
     /* spawn 线程不拥有用户 RAM（task 级资源） */
     th->usp_bottom = NULL;
     th->usp_size   = 0;
+    th->usp_stack_low = NULL;
+    th->usp_stack_size = 0;
 
     /* TLS 槽由 schde_to 在上下文切换时写入 */
     th->pthread_ptr = arg;

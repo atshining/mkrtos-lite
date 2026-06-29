@@ -122,6 +122,8 @@ static bool_t thread_release(mk_kobject_t *kobj)
 
     th->usp_bottom = NULL;
     th->usp_size = 0;
+    th->usp_stack_low = NULL;
+    th->usp_stack_size = 0;
     thread_id_free(th->tid);
     mk_kmem_free_align(th);
 
@@ -152,6 +154,8 @@ static void thread_init_inner(mk_thread_t *th)
     th->k_stack_size = 0;
     th->usp_bottom = NULL;
     th->usp_size = 0;
+    th->usp_stack_low = NULL;
+    th->usp_stack_size = 0;
     th->tid = -1;
     th->runtime_ns = 0;
     th->last_sched_ns = 0;

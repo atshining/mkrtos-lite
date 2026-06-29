@@ -203,6 +203,22 @@ config THREAD_STAT
 
         If unsure, say Y — the overhead is negligible for most systems.
 
+config KNL_STACK_SIZE
+    int "Kernel stack size per thread (bytes)"
+    default 4096
+    range 1024 65536
+    help
+        Size of the kernel stack (MSP) allocated for each kernel or
+        user-mode thread. The default of 4KB (4096) is sufficient for
+        most use cases but may need to be increased if deep call stacks
+        occur (e.g. complex filesystem + driver operations in a syscall).
+
+        Memory cost: N threads × KNL_STACK_SIZE.
+
+        Increase to 8192 or 16384 if you encounter kernel stack overflow
+        faults in handler mode. Reduce to 2048 for memory-constrained
+        systems with shallow call stacks.
+
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."
     default 128

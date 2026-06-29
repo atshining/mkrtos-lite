@@ -1,14 +1,13 @@
 # MKRTOS-Lite
 
-> 面向 ARM Cortex-M 的轻量级实时操作系统（RTOS）
+> MKRTOS-Lite 轻量级实时操作系统（RTOS）
 
 [![License](https://img.shields.io/badge/license-GPL%20v2-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Cortex--M3%20%7C%20M4%20%7C%20M33-green.svg)]()
 [![Build](https://img.shields.io/badge/build-CMake%2BKconfig-orange.svg)]()
 
 ## 项目简介
 
-MKRTOS-Lite 是一个面向 ARM Cortex-M 系列 MCU 的轻量级实时操作系统。它提供 POSIX 兼容的多线程编程接口、文件系统、设备驱动框架和 OTA 固件升级能力，支持多进程（MPU保护），适用于对稳定性、安全性要求较高的工业控制、物联网等嵌入式场景。
+MKRTOS-Lite 是一个面向 ARM Cortex-M/A/RISC-V 系列 MCU/MPU的轻量级实时操作系统。它提供 POSIX 兼容的多线程编程接口、文件系统、设备驱动框架和 OTA 固件升级能力，支持多进程（MPU保护），适用于对稳定性、安全性要求较高的工业控制、物联网等嵌入式场景。
 
 ### 核心特性
 
@@ -304,6 +303,10 @@ size_t size = shm_getsize(fd);
 | [mpu_mem.md](docs/mpu_mem.md) | MPU 内存分配器：子区域禁用、区域数优先 |
 | [no_hz.md](docs/no_hz.md) | Tickless 空闲：动态 SysTick、低功耗设计 |
 
+## 目标
+- 短期目标：Cortex-M系列处理器
+- 长期目标：支持更多处理器架构，如：Cortex-A,RISC-V
+
 ## 技术栈与致谢
 
 MKRTOS-Lite 使用了以下开源项目：
@@ -322,6 +325,6 @@ MKRTOS-Lite 使用了以下开源项目：
 
 ## 交流与贡献
 
-- QQ 419833232
+- QQ 群：419833232
 - 欢迎提交 Pull Request 和 Issue
 - 贡献者需将代码授权给项目使用

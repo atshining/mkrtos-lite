@@ -52,8 +52,28 @@ typedef struct mk_thread
     void *k_stack;       //!< 内核栈内存（对齐后）
     size_t k_stack_size; //!< 内核栈大小
 
-    void *usp_bottom; //!< 用户栈低
-    size_t usp_size;  //!< 用户栈大小
+    /*
+     * usp_bottom / usp_size: 用户 RAM 块边界。
+     *
+     * - 主线程 (mk_app_lunch 创建): 指向 task 拥有的整个用户 RAM 块
+     *   (data+bss+heap+stack), 用于 sys_thread_exit 中判断"是否为主线程"
+     *   (usp_bottom != NULL 即为主线程)。
+     * - spawn 线程 (sys_thread_create 创建): 均为 NULL/0。
+     *
+     * CmBacktrace 栈溢出检测请使用 usp_stack_low / usp_stack_size。
+     */
+    void *usp_bottom; //!< 用户 RAM 块低地址 (NULL = 非主线程)
+    size_t usp_size;  //!< 用户 RAM 块大小
+
+    /*
+     * usp_stack_low / usp_stack_size: 用户栈子区域边界（紧确值）。
+     *
+     * 仅主线程有效（非 NULL），精确指向 RAM 块内的栈区域。
+     * CmBacktrace 使用这两个字段精确检测 PSP 栈溢出，
+     * 而非将整个 data+bss+heap+stack 当作"栈"。
+     */
+    void *usp_stack_low;  //!< 用户栈低地址（栈区域起始）
+    size_t usp_stack_size; //!< 用户栈大小
 
     mk_slist_head_t del_node; //!< 删除链表节点
 

@@ -60,6 +60,39 @@ struct mk_mem_heap *mk_kmem_get_free_next(struct mk_mem_heap *next,
                              ret_addr, out_next);
 }
 
+void mk_kmem_lock(void)
+{
+    mk_mem_lock(&mem_manage[0]);
+}
+
+void mk_kmem_unlock(void)
+{
+    mk_mem_unlock(&mem_manage[0]);
+}
+
+struct mk_mem_heap *mk_kmem_get_free_next_locked(struct mk_mem_heap *next,
+    int32_t hope_size, uint32_t *ret_addr, uint32_t *ret_size,
+    struct mk_mem_heap **out_next)
+{
+    return mk_mem_get_free_next_locked(&mem_manage[0], next, hope_size,
+                                ret_addr, ret_size, out_next);
+}
+
+void *mk_kmem_alloc_align_locked(size_t size, size_t align)
+{
+    return mk_mem_alloc_align_locked(&mem_manage[0], (uint32_t)size, (uint32_t)align);
+}
+
+size_t mk_kmem_get_free_size_locked(void)
+{
+    return mk_mem_get_free_size_locked(&mem_manage[0]);
+}
+
+void mk_kmem_trace_locked(void)
+{
+    mk_mem_trace_locked(&mem_manage[0]);
+}
+
 void mk_kmem_trace(void)
 {
     mk_mem_trace(&mem_manage[0]);

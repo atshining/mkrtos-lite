@@ -60,7 +60,7 @@ static void idle(void *arg)
             mk_thread_schedule();
     }
 }
-
+// #include <app.h>
 static void init(void *arg)
 {
     (void)arg;
@@ -78,6 +78,11 @@ static void init(void *arg)
     knl_task.mem.shm_pool_mapped = TRUE;
 #endif
 
+    // char *argv[] = {
+    //     "test.bin",
+    //     NULL,
+    // };
+    // mk_app_lunch("test.bin", 1, argv);
     // run_all_tests();
 #if IS_ENABLED(CONFIG_SHELL)
     /*

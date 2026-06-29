@@ -930,8 +930,9 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
      * 扫描空闲块 → 实际分配 → MPU 覆盖验证。
      *
      * 策略：按指定对齐值遍历空闲块，预测 MPU 覆盖 waste，
-     * 选 waste 最小者。若分配返回的地址与预测不符（TOCTOU），
-     * 只要 MPU 仍可覆盖即接受（waste 可能略高）。
+     * 选 waste 最小者。扫描与分配在持锁状态下原子完成，
+     * 消除原实现中 scan-allocate 之间的 TOCTOU 竞态窗口。
+     * TOCTOU 验证（mk_mpu_decompose）在锁外进行（纯数学运算）。
      */
     {
         umword_t align;
@@ -948,23 +949,30 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
             mk_mpu_cover_t best_cover;
             int found = 0;
 
+            /* ---- 持锁：扫描 → 分配（原子操作）---- */
+            mk_kmem_lock();
+
             /* ---- 扫描：选取预测 waste 最小的空闲块 ---- */
             while (1)
             {
                 struct mk_mem_heap *next_iter = NULL;
-                uint32_t data_addr;
+                uint32_t data_addr, blk_size;
                 umword_t predict_addr;
                 int ret;
 
-                heap_iter = mk_kmem_get_free_next(heap_iter, (int32_t)size,
-                                               &data_addr, &next_iter);
+                heap_iter = mk_kmem_get_free_next_locked(heap_iter, (int32_t)size,
+                                               &data_addr, &blk_size, &next_iter);
                 if (!heap_iter)
                 {
                     break;
                 }
 
                 predict_addr = ALIGN((umword_t)data_addr, align);
-                if (predict_addr + size > (umword_t)data_addr + heap_iter->size)
+                /*
+                 * 使用持锁时输出的 blk_size，而非在锁外访问
+                 * heap_iter->size，消除 TOCTOU 陈旧数据风险。
+                 */
+                if (predict_addr + size > (umword_t)data_addr + blk_size)
                 {
                     heap_iter = next_iter;
                     continue;
@@ -997,11 +1005,16 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
 
             if (!found)
             {
+                mk_kmem_unlock();
                 goto next_align;
             }
 
-            /* ---- 分配 ---- */
-            ptr = mk_kmem_alloc_align((size_t)size, align);
+            /* ---- 分配（持锁中，与扫描原子完成）---- */
+            ptr = mk_kmem_alloc_align_locked((size_t)size, align);
+
+            /* ---- 解锁（分配完成）---- */
+            mk_kmem_unlock();
+
             if (!ptr)
             {
                 goto next_align;
@@ -1023,7 +1036,7 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
 #endif
                 if (ret2 <= 0 || (uint8_t)ret2 > max_regions)
                 {
-                    /* 实际地址不在预测块中，释放并尝试回退对齐 */
+                    /* 实际地址不可覆盖，释放并尝试回退对齐 */
                     mk_kmem_free_align(ptr);
                     ptr = NULL;
                     goto next_align;

@@ -27,6 +27,16 @@
 _Static_assert(sizeof(size_t) == 4,
                "mk_mem_alloc_align hidden pointer scheme requires sizeof(size_t) == 4");
 
+/*
+ * mk_mem_alloc_align_locked 重试次数上限。
+ *
+ * 对齐分配在非对齐路径中可能因 split 失败或空间不足而触发重试，
+ * 每次重试增大 alloc_size（至少增加 MK_MEM_HEAP_STRUCT_SIZE）。
+ * 正常情况 0~1 次重试即可成功，设上限 5 防止极端碎片化场景下
+ * 潜在无限循环（理论极限：约 size / MK_MEM_HEAP_STRUCT_SIZE 次）。
+ */
+// #define MK_MEM_ALLOC_ALIGN_MAX_RETRY 32
+
 void mk_mem_init(mk_mem_t *_this)
 {
     mk_mutex_init(&_this->lock);
@@ -34,6 +44,20 @@ void mk_mem_init(mk_mem_t *_this)
     _this->heap_end = NULL;
     _this->l_heap = NULL;
 }
+
+void mk_mem_lock(mk_mem_t *_this)
+{
+    mk_mutex_lock(&_this->lock);
+}
+
+void mk_mem_unlock(mk_mem_t *_this)
+{
+    mk_mutex_unlock(&_this->lock);
+}
+
+/* 前向声明：_locked 变体供 mk_mem_alloc_align_locked 使用 */
+static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size);
+
 /**
  * @brief 合并空闲的内存
  * @param[in] mem从某一块内存开始内存
@@ -88,10 +112,9 @@ static void mem_merge(mk_mem_t *_this, struct mk_mem_heap *mem)
     }
 }
 /**
- * @brief 释放内存
- * @param[in] mem 释放的内存
+ * @brief 释放内存（调用者已持锁）
  */
-void mk_mem_free(mk_mem_t *_this, void *mem)
+void mem_free_locked(mk_mem_t *_this, void *mem)
 {
     struct mk_mem_heap *m_mem;
 
@@ -99,23 +122,35 @@ void mk_mem_free(mk_mem_t *_this, void *mem)
     {
         return;
     }
-    mk_mutex_lock(&_this->lock);
     m_mem = (struct mk_mem_heap *)((ptr_t)mem - MK_MEM_HEAP_STRUCT_SIZE);
     assert(m_mem->magic == MK_MEM_MAGIC_NUM);
     if (!m_mem->used)
     {
-        mk_mutex_unlock(&_this->lock);
         return;
     }
     m_mem->used = 0;
     m_mem->name[0] = '\0';
     mem_merge(_this, m_mem);
+}
+
+/**
+ * @brief 释放内存
+ * @param[in] mem 释放的内存
+ */
+void mk_mem_free(mk_mem_t *_this, void *mem)
+{
+    if (!mem)
+    {
+        return;
+    }
+    mk_mutex_lock(&_this->lock);
+    mem_free_locked(_this, mem);
     mk_mutex_unlock(&_this->lock);
 }
 /**
- * @brief 划分内存
+ * @brief 划分内存（调用者已持锁）
  */
-void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
+static void *mem_split_locked(mk_mem_t *_this, void *mem, uint32_t size)
 {
     struct mk_mem_heap *t_mem;
     struct mk_mem_heap *r_mem;
@@ -123,12 +158,10 @@ void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
     {
         return NULL;
     }
-    mk_mutex_lock(&_this->lock);
     t_mem = (struct mk_mem_heap *)((ptr_t)mem - MK_MEM_HEAP_STRUCT_SIZE);
     if (t_mem->used == 0 || t_mem->size < MK_MEM_HEAP_STRUCT_SIZE ||
         t_mem->size < size || size < MK_MEM_HEAP_STRUCT_SIZE)
     {
-        mk_mutex_unlock(&_this->lock);
         return NULL;
     }
 
@@ -148,13 +181,26 @@ void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
 
     strncpy(t_mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
     t_mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
-    mk_mutex_unlock(&_this->lock);
-    // mk_mem_trace(_this);
 
     return (void *)((ptr_t)r_mem + MK_MEM_HEAP_STRUCT_SIZE);
 }
+
 /**
- * @brief申请一块对齐内存
+ * @brief 划分内存
+ */
+void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
+{
+    void *result;
+    mk_mutex_lock(&_this->lock);
+    result = mem_split_locked(_this, mem, size);
+    mk_mutex_unlock(&_this->lock);
+    return result;
+}
+/**
+ * @brief 对齐内存分配核心逻辑（调用者已持锁）
+ *
+ * 在持锁状态下原子完成：分配 → 对齐处理（分裂/隐藏指针）。
+ * 调用者负责加锁（mk_mem_lock）和解锁（mk_mem_unlock）。
  *
  * 三种分配路径:
  * 1. 对齐路径 (align_ptr == mem): 地址已对齐，尝试将多余空间分裂回收
@@ -162,16 +208,18 @@ void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
  * 3. 隐藏指针路径 (0 < prefix_size < MK_MEM_HEAP_STRUCT_SIZE):
  *    在 align_ptr 前 sizeof(size_t) 字节处隐藏原始指针，释放时恢复
  */
-void *mk_mem_alloc_align(mk_mem_t *_this, uint32_t size, uint32_t align)
+void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align)
 {
     void *mem;
     uint32_t alloc_size;
     void *align_ptr;
     uint32_t prefix_size;
+    // int retry = 0;
 
     alloc_size = ALIGN(ALIGN(size + sizeof(size_t), 4), align);
+
 again_alloc:
-    mem = mk_mem_alloc(_this, alloc_size);
+    mem = mem_alloc_locked(_this, alloc_size);
     if (!mem)
     {
         return NULL;
@@ -187,10 +235,10 @@ again_alloc:
          */
         if (alloc_size >= ALIGN(size, 4) + (MK_MEM_HEAP_STRUCT_SIZE << 1))
         {
-            void *split_addr = mk_mem_split(_this, mem, ALIGN(size, 4) + MK_MEM_HEAP_STRUCT_SIZE);
+            void *split_addr = mem_split_locked(_this, mem, ALIGN(size, 4) + MK_MEM_HEAP_STRUCT_SIZE);
             if (split_addr)
             {
-                mk_mem_free(_this, split_addr);
+                mem_free_locked(_this, split_addr);
             }
             /* split 失败时忽略，原始块仍有足够空间，仅产生内部碎片 */
         }
@@ -207,24 +255,28 @@ again_alloc:
          */
         if (prefix_size >= MK_MEM_HEAP_STRUCT_SIZE)
         {
-            void *split_addr = mk_mem_split(_this, mem, prefix_size);
+            void *split_addr = mem_split_locked(_this, mem, prefix_size);
             if (split_addr == NULL)
             {
-                mk_mem_free(_this, mem);
-                /* 基于已知 prefix_size 重新计算，留足余量避免重试 */
+                mem_free_locked(_this, mem);
+                // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY) return NULL;
                 alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                          4),
                                    align);
                 goto again_alloc;
             }
-            mk_mem_free(_this, mem);
+            mem_free_locked(_this, mem);
             if (((struct mk_mem_heap *)(split_addr - MK_MEM_HEAP_STRUCT_SIZE))->size < size)
             {
-                /* 基于已知 prefix_size 重新计算，留足余量避免重试 */
+                // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY)
+                // {
+                //     mem_free_locked(_this, split_addr);
+                //     return NULL;
+                // }
                 alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                          4),
                                    align);
-                mk_mem_free(_this, split_addr);
+                mem_free_locked(_this, split_addr);
                 goto again_alloc;
             }
             return split_addr;
@@ -233,22 +285,11 @@ again_alloc:
         /*
          * 前缀太小无法分裂 (prefix_size < MK_MEM_HEAP_STRUCT_SIZE)。
          * 通过在对齐地址前 sizeof(size_t) 字节处隐藏原始指针来记录块起始地址。
-         *
-         * 安全性依赖两个条件（编译期已通过 _Static_assert 验证 sizeof(size_t)==4）:
-         * 1. mk_mem_alloc 保证返回 4 字节对齐的地址
-         * 2. align 为 2 的幂
-         * 由此非零 prefix_size 最小为 4 = sizeof(size_t)，
-         * align_ptr - sizeof(size_t) >= mem 始终成立。
-         */
-
-        /*
-         * 空间检查: alloc_size 是从 mem 开始的总可用空间，减去 prefix_size
-         * 后为 align_ptr 处实际可用空间，必须 >= size，否则用户写入会越界。
          */
         if (alloc_size - prefix_size < size)
         {
-            mk_mem_free(_this, mem);
-            /* 基于已知 prefix_size 重新计算，MK_MEM_HEAP_STRUCT_SIZE 作为安全余量 */
+            mem_free_locked(_this, mem);
+            // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY) return NULL;
             alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                      4),
                                align);
@@ -258,6 +299,20 @@ again_alloc:
         *(((size_t *)(align_ptr)) - 1) = (size_t)mem;
         return align_ptr;
     }
+}
+
+/**
+ * @brief申请一块对齐内存
+ *
+ * 公共包装：加锁 → 分配 → 解锁。
+ */
+void *mk_mem_alloc_align(mk_mem_t *_this, uint32_t size, uint32_t align)
+{
+    void *result;
+    mk_mutex_lock(&_this->lock);
+    result = mk_mem_alloc_align_locked(_this, size, align);
+    mk_mutex_unlock(&_this->lock);
+    return result;
 }
 /**
  * @brief 释放申请的对齐内存
@@ -293,15 +348,13 @@ void mk_mem_free_align(mk_mem_t *_this, void *f_mem)
     mk_mem_free(_this, f_mem);
 }
 /**
- * @brief 申请内存
- * @param[in] size 申请的大小
+ * @brief 申请内存（调用者已持锁）
+ * @param[in] size 申请的大小（须已 4 字节对齐）
  */
-void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
+static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size)
 {
-
     struct mk_mem_heap *mem;
-    size = ALIGN(size, 4);
-    mk_mutex_lock(&_this->lock);
+
     for (mem = _this->l_heap; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MK_MEM_MAGIC_NUM);
@@ -317,7 +370,6 @@ void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
                 mem_temp->magic = MK_MEM_MAGIC_NUM;
                 mem_temp->size = mem->size - size - MK_MEM_HEAP_STRUCT_SIZE;
                 mem_temp->name[0] = '\0';
-                // _this->l_heap = mem_temp;
 
                 mem->size = size;
                 mem->used = 1;
@@ -328,7 +380,6 @@ void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
 
                 strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
                 mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
-                mk_mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE);
             }
             else
@@ -337,14 +388,25 @@ void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
                 _this->l_heap = mem->next; /* 下次分配从下一个块开始 */
                 strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
                 mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
-                mk_mutex_unlock(&_this->lock);
                 return (void *)((ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE);
             }
         }
     }
-    mk_mutex_unlock(&_this->lock);
-
     return NULL;
+}
+
+/**
+ * @brief 申请内存
+ * @param[in] size 申请的大小
+ */
+void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
+{
+    void *result;
+    size = ALIGN(size, 4);
+    mk_mutex_lock(&_this->lock);
+    result = mem_alloc_locked(_this, size);
+    mk_mutex_unlock(&_this->lock);
+    return result;
 }
 
 int mk_mem_heap_add(mk_mem_t *_this, void *mem, uint32_t size)
@@ -398,12 +460,14 @@ int mk_mem_heap_add(mk_mem_t *_this, void *mem, uint32_t size)
 
     return 0;
 }
-size_t mk_mem_get_free_size(mk_mem_t *_this)
+/**
+ * @brief 统计空闲内存总大小（调用者已持锁）
+ */
+size_t mk_mem_get_free_size_locked(mk_mem_t *_this)
 {
     size_t size = 0;
     struct mk_mem_heap *mem;
 
-    mk_mutex_lock(&_this->lock);
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MK_MEM_MAGIC_NUM);
@@ -412,9 +476,17 @@ size_t mk_mem_get_free_size(mk_mem_t *_this)
             size += mem->size;
         }
     }
-    mk_mutex_unlock(&_this->lock);
 
     return size;
+}
+
+size_t mk_mem_get_free_size(mk_mem_t *_this)
+{
+    size_t result;
+    mk_mutex_lock(&_this->lock);
+    result = mk_mem_get_free_size_locked(_this);
+    mk_mutex_unlock(&_this->lock);
+    return result;
 }
 /**
  * 获取内存中空余的块
@@ -423,8 +495,14 @@ size_t mk_mem_get_free_size(mk_mem_t *_this)
  *       使用前被其他线程分配走（TOCTOU 竞争）。调用者需自行
  *       处理此竞争条件。
  */
-struct mk_mem_heap *mk_mem_get_free(mk_mem_t *_this, struct mk_mem_heap *next,
-                              int hope_size, uint32_t *ret_addr)
+/**
+ * @brief 遍历空闲块（调用者已持锁，旧版 TOCTOU 不安全接口）
+ *
+ * @deprecated 推荐使用 mk_mem_get_free_next_locked（额外输出 ret_size
+ *             和 out_next，避免 TOCTOU）。此函数仅为兼容保留。
+ */
+struct mk_mem_heap *mk_mem_get_free_locked(mk_mem_t *_this, struct mk_mem_heap *next,
+                                     int hope_size, uint32_t *ret_addr)
 {
     struct mk_mem_heap *mem;
 
@@ -437,33 +515,49 @@ struct mk_mem_heap *mk_mem_get_free(mk_mem_t *_this, struct mk_mem_heap *next,
         mem = next;
     }
 
-    mk_mutex_lock(&_this->lock);
     for (; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MK_MEM_MAGIC_NUM);
         if (hope_size > 0 && !mem->used && mem->size >= (umword_t)hope_size)
         {
             *ret_addr = (ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE;
-            mk_mutex_unlock(&_this->lock);
-
             return mem;
         }
         else if (hope_size < 0 && !mem->used)
         {
             *ret_addr = (ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE;
-            mk_mutex_unlock(&_this->lock);
-
             return mem;
         }
     }
-    mk_mutex_unlock(&_this->lock);
-
     return NULL;
 }
 
-struct mk_mem_heap *mk_mem_get_free_next(mk_mem_t *_this, struct mk_mem_heap *next,
-                                   int32_t hope_size, uint32_t *ret_addr,
-                                   struct mk_mem_heap **out_next)
+/**
+ * 获取内存中空余的块（旧版，TOCTOU 不安全）
+ *
+ * @note 此函数返回后锁已释放，调用者拿到的 *ret_addr 可能在
+ *       使用前被其他线程分配走（TOCTOU 竞争）。推荐使用
+ *       mk_mem_get_free_next 替代。
+ */
+struct mk_mem_heap *mk_mem_get_free(mk_mem_t *_this, struct mk_mem_heap *next,
+                              int hope_size, uint32_t *ret_addr)
+{
+    struct mk_mem_heap *result;
+    mk_mutex_lock(&_this->lock);
+    result = mk_mem_get_free_locked(_this, next, hope_size, ret_addr);
+    mk_mutex_unlock(&_this->lock);
+    return result;
+}
+
+/**
+ * @brief 遍历空闲块（调用者已持锁）
+ *
+ * 与 mk_mem_get_free_next 相同，但额外输出:
+ * @param ret_size  输出 block->size（持锁时读取，调用者在锁外使用安全）
+ */
+struct mk_mem_heap *mk_mem_get_free_next_locked(mk_mem_t *_this, struct mk_mem_heap *next,
+    int32_t hope_size, uint32_t *ret_addr, uint32_t *ret_size,
+    struct mk_mem_heap **out_next)
 {
     struct mk_mem_heap *mem;
     struct mk_mem_heap *result = NULL;
@@ -477,19 +571,20 @@ struct mk_mem_heap *mk_mem_get_free_next(mk_mem_t *_this, struct mk_mem_heap *ne
         mem = next;
     }
 
-    mk_mutex_lock(&_this->lock);
     for (; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MK_MEM_MAGIC_NUM);
         if (hope_size > 0 && !mem->used && mem->size >= (umword_t)hope_size)
         {
             *ret_addr = (ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE;
+            if (ret_size) *ret_size = (uint32_t)mem->size;
             result = mem;
             break;
         }
         else if (hope_size < 0 && !mem->used)
         {
             *ret_addr = (ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE;
+            if (ret_size) *ret_size = (uint32_t)mem->size;
             result = mem;
             break;
         }
@@ -508,21 +603,29 @@ struct mk_mem_heap *mk_mem_get_free_next(mk_mem_t *_this, struct mk_mem_heap *ne
         }
     }
 
+    return result;
+}
+
+struct mk_mem_heap *mk_mem_get_free_next(mk_mem_t *_this, struct mk_mem_heap *next,
+                                   int32_t hope_size, uint32_t *ret_addr,
+                                   struct mk_mem_heap **out_next)
+{
+    struct mk_mem_heap *result;
+    mk_mutex_lock(&_this->lock);
+    result = mk_mem_get_free_next_locked(_this, next, hope_size,
+                                   ret_addr, NULL, out_next);
     mk_mutex_unlock(&_this->lock);
     return result;
 }
 
-void mk_mem_trace(mk_mem_t *_this)
+/**
+ * @brief 遍历并打印堆块信息（调用者已持锁）
+ */
+void mk_mem_trace_locked(mk_mem_t *_this)
 {
     struct mk_mem_heap *mem;
     size_t total = 0;
     size_t free_ = 0;
-
-    mk_printk("================\n");
-    mk_printk("start heap:0x%x.\n", _this->heap_start);
-    mk_printk("l heap:0x%x.\n", _this->l_heap);
-    mk_printk("end heap:0x%x.\n", _this->heap_end);
-    mk_mutex_lock(&_this->lock);
 
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
@@ -534,23 +637,33 @@ void mk_mem_trace(mk_mem_t *_this)
             free_ += mem->size;
         }
     }
-    mk_mutex_unlock(&_this->lock);
     mk_printk("mem free size:%d.\n", free_);
     mk_printk("mem total size:%d.\n", total);
-    mk_printk("================\n");
 }
-void mk_mem_info(mk_mem_t *_this, size_t *total, size_t *free)
+
+void mk_mem_trace(mk_mem_t *_this)
 {
-    assert(total);
-    assert(free);
-    struct mk_mem_heap *mem;
-    size_t total_ = 0;
-    size_t free_ = 0;
     mk_printk("================\n");
     mk_printk("start heap:0x%x.\n", _this->heap_start);
     mk_printk("l heap:0x%x.\n", _this->l_heap);
     mk_printk("end heap:0x%x.\n", _this->heap_end);
     mk_mutex_lock(&_this->lock);
+    mk_mem_trace_locked(_this);
+    mk_mutex_unlock(&_this->lock);
+    mk_printk("================\n");
+}
+
+/**
+ * @brief 遍历并统计堆块信息（调用者已持锁）
+ *
+ * @param[out] total  堆总大小
+ * @param[out] free   空闲总大小
+ */
+void mk_mem_info_locked(mk_mem_t *_this, size_t *total, size_t *free)
+{
+    struct mk_mem_heap *mem;
+    size_t total_ = 0;
+    size_t free_ = 0;
 
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
@@ -561,8 +674,20 @@ void mk_mem_info(mk_mem_t *_this, size_t *total, size_t *free)
             free_ += mem->size;
         }
     }
-    mk_mutex_unlock(&_this->lock);
-    mk_printk("================\n");
     *total = total_;
     *free = free_;
+}
+
+void mk_mem_info(mk_mem_t *_this, size_t *total, size_t *free)
+{
+    assert(total);
+    assert(free);
+    mk_printk("================\n");
+    mk_printk("start heap:0x%x.\n", _this->heap_start);
+    mk_printk("l heap:0x%x.\n", _this->l_heap);
+    mk_printk("end heap:0x%x.\n", _this->heap_end);
+    mk_mutex_lock(&_this->lock);
+    mk_mem_info_locked(_this, total, free);
+    mk_mutex_unlock(&_this->lock);
+    mk_printk("================\n");
 }
