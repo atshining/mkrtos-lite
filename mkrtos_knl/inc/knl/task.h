@@ -46,6 +46,7 @@ typedef struct task
     pid_t pid;                //!< 进程ID
     umword_t text_addr;       //!< 代码段起始地址（用于 CmBacktrace addr2line）
     size_t text_size;         //!< 代码段大小
+    umword_t tls_header_addr; //!< 用户态 TLS header 地址 (= ram_base + data_offset)
 #if IS_ENABLED(CONFIG_VFS)
     vfs_fdtable_t fdtable;    //!< 文件描述符表
 #endif

@@ -15,12 +15,20 @@
 #include <slist.h>
 #include <thread.h>
 
+/* mutex 类型 */
+#define MUTEX_NORMAL      0
+#define MUTEX_RECURSIVE   1
+#define MUTEX_ERRORCHECK  2
+
 /**
  * @brief 互斥锁结构体
  *
- * 非递归互斥锁，支持：
- * - 优先级继承 (priority inheritance)
- * - 超时等待
+ * 支持三种类型：
+ * - MUTEX_NORMAL:     非递归，重入 → -EDEADLK
+ * - MUTEX_RECURSIVE:  递归锁，同一线程可多次加锁
+ * - MUTEX_ERRORCHECK: 错误检查，重入 → -EDEADLK，非持有者解锁 → -EPERM
+ *
+ * 所有类型均支持优先级继承和超时等待。
  */
 typedef struct mutex
 {
@@ -28,17 +36,31 @@ typedef struct mutex
     thread_t *holder;        //!< 当前持有者 (NULL = 空闲)
     slist_head_t wait_list;  //!< 等待队列 (按优先级降序排列)
     int saved_prio;          //!< 持有者加锁时的优先级
+    int lock_count;          //!< 递归锁计数 (0=unlocked, >=1=已加锁次数)
+    int type;                //!< 锁类型: MUTEX_NORMAL / MUTEX_RECURSIVE / MUTEX_ERRORCHECK
 } mutex_t;
 
 /**
- * @brief 初始化静态分配的互斥锁
+ * @brief 初始化静态分配的互斥锁（默认 NORMAL 类型）
  */
 void mutex_init(mutex_t *mutex);
 
 /**
- * @brief 动态创建互斥锁
+ * @brief 初始化静态分配的指定类型互斥锁
+ */
+void mutex_init_typed(mutex_t *mutex, int type);
+
+/**
+ * @brief 动态创建互斥锁（默认 NORMAL 类型）
  */
 mutex_t *mutex_create(void);
+
+/**
+ * @brief 动态创建指定类型的互斥锁
+ *
+ * @param type MUTEX_NORMAL / MUTEX_RECURSIVE / MUTEX_ERRORCHECK
+ */
+mutex_t *mutex_create_typed(int type);
 
 /**
  * @brief 创建/打开命名互斥锁（跨进程共享）

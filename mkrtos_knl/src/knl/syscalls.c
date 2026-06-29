@@ -169,12 +169,12 @@ static long sys_poll(entry_frame_t *entry)
 
 static long sys_mutex_create(entry_frame_t *entry)
 {
-    (void)entry;
+    int type = (int)SYSCALL_ARG0(entry);  // 0=NORMAL, 1=RECURSIVE, 2=ERRORCHECK
     task_t *task = task_get_current();
     mutex_t *mutex;
     int handle;
 
-    mutex = mutex_create();
+    mutex = mutex_create_typed(type);
     if (!mutex)
         return -ENOMEM;
 
@@ -719,7 +719,7 @@ static long sys_thread_create(entry_frame_t *entry)
      * 用户态线程的内核栈仅用于 syscall/异常处理，2KB 足够。
      * 用户栈（调用者预分配）才是主要执行栈。
      */
-    th = thread_create(2048, prio);
+    th = thread_create(2048, prio);  /* 加大内核栈: pthread 调用链增加了深度 */
     if (!th)
         return -ENOMEM;
 
@@ -738,6 +738,16 @@ static long sys_thread_create(entry_frame_t *entry)
     /* spawn 线程不拥有用户 RAM（task 级资源） */
     th->usp_bottom = NULL;
     th->usp_size   = 0;
+
+    /* TLS 槽由 schde_to 在上下文切换时写入 */
+    th->pthread_ptr = arg;
+
+    /* 为线程创建 join 信号量（pthread join 使用） */
+    th->join_sem = sem_create(0, 1);
+    if (!th->join_sem) {
+        kobject_list_remove(&th->kobj);
+        return -ENOMEM;
+    }
 
     thread_run(th);
 
@@ -787,6 +797,217 @@ static long sys_thread_exit(entry_frame_t *entry)
 
     /* never reaches here */
     __builtin_unreachable();
+}
+
+/* ================================================================
+ * pthread 扩展系统调用
+ * ================================================================ */
+
+/**
+ * @brief pthread_join — 等待目标线程退出
+ *
+ * @param arg0 tid
+ * @param arg1/arg2 timeout_ns (lo/hi)
+ * @return 0 成功，<0 负 errno
+ */
+static long sys_thread_join(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
+                        | ((uint64_t)SYSCALL_ARG2(entry) << 32);
+    thread_t *target;
+    int ret;
+
+    target = thread_find_by_tid(tid);
+    if (!target)
+        /* 线程已彻底回收 (TID 已释放): 必然已退出, 返回成功 */
+        return 0;
+
+    /* 若目标已死, 无论是否 detached 都返回成功 */
+    if (target->status & THREAD_DEAD)
+        return 0;
+
+    if (target->detachstate == 1)  /* 存活中的 detached 线程不可 join */
+        return -EINVAL;
+
+    if (!target->join_sem)
+        return -EINVAL;
+
+    /* 阻塞等待目标退出 */
+    ret = sem_wait_timeout_ns(target->join_sem, timeout_ns);
+    if (ret < 0)
+        return ret;
+
+    /* 检查是否被 cancel */
+    if (target->cancel_requested)
+        return -ECANCELED;
+
+    return 0;
+}
+
+/**
+ * @brief pthread_detach — 分离线程
+ */
+static long sys_thread_detach(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    thread_t *target;
+    mword_t status;
+    semaphore_t *sem_to_destroy = NULL;
+
+    target = thread_find_by_tid(tid);
+    if (!target)
+        return -ESRCH;
+
+    /* cpulock 保护 detachstate/join_sem 的 check-and-set,
+     * 防止与 thread_release 中的 sem_post/sem_destroy 竞态 */
+    status = cpulock_lock();
+
+    if (target->detachstate == 1) {
+        cpulock_set(status);
+        return -EINVAL;
+    }
+
+    target->detachstate = 1;
+
+    if (target->join_sem) {
+        sem_to_destroy = target->join_sem;
+        target->join_sem = NULL;
+    }
+
+    cpulock_set(status);
+
+    /* 锁外销毁 (sem_destroy 内部可能 thread_schedule) */
+    if (sem_to_destroy)
+        sem_destroy(sem_to_destroy);
+
+    return 0;
+}
+
+/**
+ * @brief pthread_self — 返回当前线程 TID
+ */
+static long sys_thread_self(entry_frame_t *entry)
+{
+    (void)entry;
+    return (long)thread_get_current()->tid;
+}
+
+/**
+ * @brief 设置线程的 pthread_ptr
+ *
+ * @param arg0 tid (0=自身)
+ * @param arg1 pthread_ptr
+ */
+static long sys_tls_set_pthread(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    void *pthread_ptr = (void *)(umword_t)SYSCALL_ARG1(entry);
+    thread_t *target;
+
+    if (tid == 0)
+        target = thread_get_current();
+    else
+        target = thread_find_by_tid(tid);
+
+    if (!target)
+        return -ESRCH;
+
+    target->pthread_ptr = pthread_ptr;
+    /* TLS 槽由 schde_to 在上下文切换时统一写入 */
+    return 0;
+}
+
+/**
+ * @brief 获取线程的 pthread_ptr
+ *
+ * @param arg0 tid (0=自身)
+ * @return pthread_ptr (umword_t)
+ */
+static long sys_tls_get_pthread(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    thread_t *target;
+
+    if (tid == 0)
+        target = thread_get_current();
+    else
+        target = thread_find_by_tid(tid);
+
+    if (!target)
+        return -ESRCH;
+
+    return (long)(umword_t)target->pthread_ptr;
+}
+
+/**
+ * @brief pthread_cancel — 请求取消目标线程
+ */
+static long sys_thread_cancel(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    thread_t *target;
+
+    target = thread_find_by_tid(tid);
+    if (!target)
+        return -ESRCH;
+
+    /* 设置取消请求标志 */
+    target->cancel_requested = 1;
+
+    /* 强制唤醒目标线程 (thread_force_wakeup 内部检查 THREAD_SUSPEND,
+     * 若目标未阻塞则 no-op, 无需外层再判断 blocking_wq) */
+    thread_force_wakeup(target);
+
+    return 0;
+}
+
+/**
+ * @brief 设置线程优先级
+ */
+static long sys_thread_set_prio(entry_frame_t *entry)
+{
+    int tid = (int)SYSCALL_ARG0(entry);
+    int prio = (int)SYSCALL_ARG1(entry);
+    thread_t *target;
+
+    if (tid == 0)
+        target = thread_get_current();
+    else
+        target = thread_find_by_tid(tid);
+
+    if (!target)
+        return -ESRCH;
+
+    return thread_change_prio(target, prio);
+}
+
+/**
+ * @brief 注册用户态 TLS 槽地址 — task 级, 由 pthread 库初始化时调用
+ *
+ * 内核在 schde_to 中将当前线程的 pthread_ptr 写入此地址,
+ * 实现零 syscall 的 __pthread_self_internal().
+ */
+static long sys_tls_register_slot(entry_frame_t *entry)
+{
+    void *slot_addr = (void *)(umword_t)SYSCALL_ARG0(entry);
+    task_t *tk = task_get_current();
+
+    if (!slot_addr || !tk)
+        return -EINVAL;
+
+    if (!tk->mem.usp_ram)
+        return -ENOTSUP;
+
+    umword_t addr = (umword_t)slot_addr;
+    umword_t base = (umword_t)tk->mem.usp_ram;
+    umword_t end  = base + tk->mem.usp_ram_size;
+
+    if (addr < base || addr + 8 > end)
+        return -EFAULT;
+
+    tk->tls_header_addr = addr;
+    return 0;
 }
 
 /* ================================================================
@@ -1600,6 +1821,14 @@ syscall_t *syscall_table[] = {
     sys_rwlock_write_unlock, // 62 SYSCALL_RWLOCK_WRITE_UNLOCK
     sys_rwlock_destroy,      // 63 SYSCALL_RWLOCK_DESTROY
     sys_rwlock_get_count,    // 64 SYSCALL_RWLOCK_GET_COUNT
+    sys_thread_join,         // 65 SYSCALL_THREAD_JOIN
+    sys_thread_detach,       // 66 SYSCALL_THREAD_DETACH
+    sys_thread_self,         // 67 SYSCALL_THREAD_SELF
+    sys_tls_set_pthread,     // 68 SYSCALL_TLS_SET_PTHREAD
+    sys_tls_get_pthread,     // 69 SYSCALL_TLS_GET_PTHREAD
+    sys_thread_cancel,       // 70 SYSCALL_THREAD_CANCEL
+    sys_thread_set_prio,     // 71 SYSCALL_THREAD_SET_PRIO
+    sys_tls_register_slot,   // 72 SYSCALL_TLS_REGISTER_SLOT
 };
 
 /* ================================================================

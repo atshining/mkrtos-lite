@@ -1,17 +1,21 @@
 /**
  * @file errno.c
- * @brief 用户态 errno 全局变量定义
+ * @brief 用户态 errno — per-thread 存储
  *
- * 提供 POSIX 兼容的 errno 实现:
- *   errno 宏 -> (*__errno_location())
- *   当前指向全局 _mk_errno, 未来可改为 per-thread 存储.
+ * pthread 线程: errno 存储在 pthread_internal_t.errno_val
+ * 非 pthread 线程: 回退到全局 __global_errno
  */
 
 #include <errno.h>
+#include <stddef.h>
+#include "pthread_impl.h"
 
-int _mk_errno;
+static int __global_errno;
 
 int *__errno_location(void)
 {
-    return &_mk_errno;
+    pthread_internal_t *self = __pthread_self_internal();
+    if (self)
+        return &self->errno_val;
+    return &__global_errno;
 }

@@ -58,6 +58,7 @@ file(GLOB MATH_SRCS    ${CMAKE_CURRENT_LIST_DIR}/src/math/*.c)
 file(GLOB MALLOC_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/malloc/*.c)
 file(GLOB STDIO_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/stdio/*.c)
 file(GLOB TIME_SRCS     ${CMAKE_CURRENT_LIST_DIR}/src/time/*.c)
+file(GLOB PTHREAD_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/pthread/*.c)
 
 # ================================================================
 # 用户态 libc 静态库
@@ -73,6 +74,7 @@ add_library(c STATIC
     ${MALLOC_SRCS}
     ${STDIO_SRCS}
     ${TIME_SRCS}
+    ${PTHREAD_SRCS}
 )
 
 # 编译前先拷贝头文件
@@ -80,7 +82,7 @@ add_dependencies(c copy_kernel_headers)
 
 # 目标级编译选项
 target_compile_options(c PRIVATE
-    -Os -ffreestanding -fno-math-errno
+    -ffreestanding -fno-math-errno
     -Wno-sign-compare -Wno-unused-parameter
     -Wno-maybe-uninitialized -Wno-unused-but-set-variable
     -Wno-unknown-pragmas
@@ -95,6 +97,7 @@ target_include_directories(c PUBLIC
 target_include_directories(c PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/src/internal
     ${CMAKE_CURRENT_LIST_DIR}/src/malloc
+    ${CMAKE_CURRENT_LIST_DIR}/src/pthread
 )
 
 add_subdirectory(test)

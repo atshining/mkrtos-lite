@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <errno.h>
+#include <sync.h>
 #include "tlsf.h"
 
 /* ================================================================
@@ -28,6 +29,7 @@ extern char __heap_end__[];
  * ================================================================ */
 static tlsf_t g_tlsf;
 static char g_tlsf_ready = 0;
+static int g_tlsf_lock;
 
 static void __malloc_init(void)
 {
@@ -40,8 +42,15 @@ static void __malloc_init(void)
         return;
     }
 
+    g_tlsf_lock = mutex_create();
+    if (g_tlsf_lock < 0)
+    {
+        g_tlsf_ready = 0;
+        return;
+    }
     g_tlsf = tlsf_create_with_pool(__heap_start__, pool_size);
     g_tlsf_ready = 1;
+
 }
 
 /* ================================================================
@@ -49,12 +58,12 @@ static void __malloc_init(void)
  * ================================================================ */
 static void __lock_malloc(void)
 {
-    /* TODO: 获取互斥锁 / 禁用中断 */
+    mutex_lock(g_tlsf_lock, WAIT_FOREVER);
 }
 
 static void __unlock_malloc(void)
 {
-    /* TODO: 释放互斥锁 / 恢复中断 */
+    mutex_unlock(g_tlsf_lock);
 }
 
 /* ================================================================

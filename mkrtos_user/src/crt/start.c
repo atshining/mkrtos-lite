@@ -126,8 +126,23 @@ void _start_c_init(void *sp, void *text_base, void *ram_base)
     int    argc = ((int *)sp)[0];
     char **argv = (char **)(((uintptr_t *)sp) + 1);
 
+
     /* ================================================================
-     * Step 4 -- 遍历 .preinit_array (正序)
+     * Step 4 -- pthread 库早期初始化 (在 main 之前)
+     *
+     * BSS 已清零, 此时调用 __pthread_ensure_init 确保:
+     *   1. 全局递归锁 g_init_mutex_handle 已创建
+     *   2. TLS 共享槽地址已注册到内核
+     *   3. 主线程 pthread_internal_t (g_main_internal) 已分配
+     *
+     * 消除所有惰性初始化的竞态窗口.
+     * ================================================================ */
+    extern void __pthread_ensure_init(void);
+    __pthread_ensure_init();
+
+
+    /* ================================================================
+     * Step 5 -- 遍历 .preinit_array (正序)
      *
      * 极早期构造函数, 通常为空. 很少使用.
      * ================================================================ */
@@ -145,7 +160,7 @@ void _start_c_init(void *sp, void *text_base, void *ram_base)
     }
 
     /* ================================================================
-     * Step 5 -- 遍历 .init_array (正序)
+     * Step 6 -- 遍历 .init_array (正序)
      *
      * __attribute__((constructor)) 标记的函数放入此数组.
      * 链接器按 SORT(.init_array.*) 根据优先级排序.
@@ -164,7 +179,7 @@ void _start_c_init(void *sp, void *text_base, void *ram_base)
     }
 
     /* ================================================================
-     * Step 6 -- 调用 main
+     * Step 7 -- 调用 main
      * ================================================================ */
     int ret = main(argc, argv);
     (void)ret;

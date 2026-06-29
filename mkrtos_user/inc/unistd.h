@@ -165,6 +165,12 @@ static inline int rename(const char *oldpath, const char *newpath)
     return (int)r;
 }
 
+/*
+ * pthread_testcancel 前向声明 — 避免循环包含 pthread.h
+ * usleep/sleep/nanosleep 是 POSIX 取消点, 被 cancel 唤醒时需调用
+ */
+extern void pthread_testcancel(void);
+
 /* ================================================================
  * struct timespec — 用于 nanosleep
  * ================================================================ */
@@ -209,24 +215,34 @@ static inline long sleep_ns(unsigned long long ns)
 /**
  * @brief 挂起当前线程指定微秒数
  *
+ * POSIX 取消点：若线程在 sleep 中被 pthread_cancel 唤醒，
+ * 自动调用 pthread_testcancel() 执行取消流程。
+ *
  * @param us 挂起微秒数，0 = 仅 yield
- * @return 0 成功（本 RTOS 无信号中断，始终返回 0）
+ * @return 0 成功
  */
 static inline int usleep(unsigned int us)
 {
-    sleep_ns((unsigned long long)us * 1000ULL);
+    long r = sleep_ns((unsigned long long)us * 1000ULL);
+    if (r == -ECANCELED)
+        pthread_testcancel();
     return 0;
 }
 
 /**
  * @brief 挂起当前线程指定秒数
  *
+ * POSIX 取消点：若线程在 sleep 中被 pthread_cancel 唤醒，
+ * 自动调用 pthread_testcancel() 执行取消流程。
+ *
  * @param s 挂起秒数，0 = 仅 yield
- * @return 0 成功（本 RTOS 无信号中断，始终返回 0）
+ * @return 0 成功
  */
 static inline unsigned int sleep(unsigned int s)
 {
-    sleep_ns((unsigned long long)s * 1000000000ULL);
+    long r = sleep_ns((unsigned long long)s * 1000000000ULL);
+    if (r == -ECANCELED)
+        pthread_testcancel();
     return 0;
 }
 
@@ -243,6 +259,7 @@ static inline unsigned int sleep(unsigned int s)
 static inline int nanosleep(const struct timespec *req, struct timespec *rem)
 {
     unsigned long long ns;
+    long r;
 
     if (!req || req->tv_sec < 0 || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L)
     {
@@ -253,7 +270,9 @@ static inline int nanosleep(const struct timespec *req, struct timespec *rem)
     ns = (unsigned long long)req->tv_sec * 1000000000ULL
        + (unsigned long long)req->tv_nsec;
 
-    sleep_ns(ns);
+    r = sleep_ns(ns);
+    if (r == -ECANCELED)
+        pthread_testcancel();
 
     (void)rem; /* 无信号中断，rem 不会被写入 */
     return 0;

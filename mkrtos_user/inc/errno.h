@@ -11,8 +11,7 @@
 
 #include <err.h>
 
-/* errno — 兼容 POSIX 标准的线程局部错误码 */
-extern int _mk_errno;
+/* errno — 兼容 POSIX 标准的 per-thread 错误码 */
 
 #ifdef __cplusplus
 extern "C" {

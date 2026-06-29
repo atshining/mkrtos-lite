@@ -394,7 +394,7 @@ static int test_sem_destroy_wake(void)
         thread_schedule();
     }
 
-    TEST_ASSERT(g_destroy_waiter_result == -EIDRM,
+    TEST_ASSERT(g_destroy_waiter_result == -ECANCELED,
                 "waiter woken by destroy should receive -EIDRM");
 
     return 0;

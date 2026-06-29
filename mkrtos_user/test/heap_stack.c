@@ -1,6 +1,6 @@
 
-#define HEAP_SIZE (1024 * 10)
-#define STACK_SIZE (1024 * 2)
+#define HEAP_SIZE (1024 * 20)
+#define STACK_SIZE (1024 * 4)
 
 #if defined(__CC_ARM)
 #define HEAP_ATTR SECTION("HEAP") __attribute__((zero_init))

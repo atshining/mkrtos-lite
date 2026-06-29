@@ -85,6 +85,14 @@
 #define SYS_rwlock_write_unlock SYSCALL_RWLOCK_WRITE_UNLOCK
 #define SYS_rwlock_destroy     SYSCALL_RWLOCK_DESTROY
 #define SYS_rwlock_get_count   SYSCALL_RWLOCK_GET_COUNT
+#define SYS_thread_join        SYSCALL_THREAD_JOIN
+#define SYS_thread_detach      SYSCALL_THREAD_DETACH
+#define SYS_thread_self        SYSCALL_THREAD_SELF
+#define SYS_tls_set_pthread    SYSCALL_TLS_SET_PTHREAD
+#define SYS_tls_get_pthread    SYSCALL_TLS_GET_PTHREAD
+#define SYS_thread_cancel      SYSCALL_THREAD_CANCEL
+#define SYS_thread_set_prio    SYSCALL_THREAD_SET_PRIO
+#define SYS_tls_register_slot  SYSCALL_TLS_REGISTER_SLOT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

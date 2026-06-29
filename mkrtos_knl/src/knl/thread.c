@@ -12,6 +12,7 @@
 #include <task.h>
 #include <auto_call.h>
 #include <mutex.h>
+#include <semaphore.h>
 #include <wait.h>
 #include <cpulock.h>
 #include <mpu_mem.h>
@@ -75,6 +76,16 @@ static bool_t thread_release(kobject_t *kobj)
     /* sleep_timer 是异步的，必须在回收时停止以防竞态 */
     timer_stop(&th->sleep_timer);
 
+    /* pthread join 通知 */
+    {
+        semaphore_t *_sem = th->join_sem;
+        if (_sem) {
+            th->join_sem = NULL;
+            sem_post((struct semaphore *)_sem);
+            sem_destroy((struct semaphore *)_sem);
+        }
+    }
+
     if (tk)
     {
         /* 释放持有的所有 mutex，唤醒等待者 */
@@ -104,8 +115,10 @@ static bool_t thread_release(kobject_t *kobj)
     }
 
     /* 释放线程私有资源 */
-    if (th->k_stack)
+    if (th->k_stack) {
         kmem_free_align(th->k_stack);
+        th->k_stack = NULL;
+    }
 
     th->usp_bottom = NULL;
     th->usp_size = 0;
@@ -131,6 +144,10 @@ static void thread_init_inner(thread_t *th)
     th->tk = NULL;
     th->deferred_cb = NULL;
     th->in_syscall = 0;
+    th->pthread_ptr = NULL;
+    th->join_sem = NULL;
+    th->detachstate = 0;
+    th->cancel_requested = 0;
     th->k_stack = NULL;
     th->k_stack_size = 0;
     th->usp_bottom = NULL;
@@ -305,6 +322,42 @@ thread_t *thread_get_current(void)
     sc = scheduler_get_current();
 
     return sc->cur_sche ? container_of(sc->cur_sche, thread_t, sche) : NULL;
+}
+
+/**
+ * @brief 通过 TID 查找线程的回调上下文
+ */
+struct find_tid_ctx {
+    int tid;
+    thread_t *result;
+};
+
+static bool_t thread_find_by_tid_cb(kobject_t *kobj, void *arg)
+{
+    struct find_tid_ctx *ctx = (struct find_tid_ctx *)arg;
+    thread_t *th = container_of(kobj, thread_t, kobj);
+    if (th->tid == ctx->tid)
+    {
+        ctx->result = th;
+        return FALSE; /* 找到，终止遍历 */
+    }
+    return TRUE; /* 继续 */
+}
+
+/**
+ * @brief 通过全局 TID 查找线程
+ *
+ * 遍历 kobject_foreach(THREAD_KOBJ_TYPE) 查找匹配 tid。
+ * 内部持锁，返回的指针在调用者释放锁后可能失效。
+ *
+ * @param tid 线程 ID
+ * @return 找到返回 thread_t*，未找到返回 NULL
+ */
+thread_t *thread_find_by_tid(int tid)
+{
+    struct find_tid_ctx ctx = { .tid = tid, .result = NULL };
+    kobject_foreach(THREAD_KOBJ_TYPE, thread_find_by_tid_cb, &ctx);
+    return ctx.result;
 }
 
 /* ================================================================

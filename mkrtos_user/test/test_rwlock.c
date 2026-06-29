@@ -526,6 +526,7 @@ struct destroy_ctx {
     int rw;
     int sem_ready;
     volatile int result;
+    volatile int result_errno;
 };
 
 static void destroy_waiter_fn(void *arg)
@@ -533,6 +534,7 @@ static void destroy_waiter_fn(void *arg)
     struct destroy_ctx *ctx = (struct destroy_ctx *)arg;
     sem_post(ctx->sem_ready);
     ctx->result = rwlock_read_lock(ctx->rw, WAIT_FOREVER);
+    ctx->result_errno = errno;
     thread_exit();
 }
 
@@ -543,6 +545,7 @@ static int test_rwlock_destroy_wakes_waiters_xthread(void)
     ctx.rw = rwlock_create();
     TEST_ASSERT_OK(ctx.rw, "rwlock_create");
     ctx.result = 0;
+    ctx.result_errno = 0;
     ctx.sem_ready = sem_create(0, 1);
     TEST_ASSERT_OK(ctx.sem_ready, "sem_create");
 
@@ -554,7 +557,7 @@ static int test_rwlock_destroy_wakes_waiters_xthread(void)
     usleep(50000);
 
     TEST_ASSERT_EQ(ctx.result, -1, "waiter should get -1");
-    TEST_ASSERT(errno == EIDRM, "errno should be EIDRM");
+    TEST_ASSERT_EQ(ctx.result_errno, EIDRM, "errno should be EIDRM");
     sem_destroy(ctx.sem_ready);
     return 0;
 }

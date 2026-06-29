@@ -9,6 +9,7 @@
 #include <kobject.h>
 #include <cpulock.h>
 #include <slist.h>
+#include <task.h>
 
 /* 蹦床入口符号（定义在 sche.S） */
 extern void deferred_callback_entry(void);
@@ -96,6 +97,13 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
     }
     sche->cur_sche = next;
     mpu_switch_to();
+
+    /* TLS 槽写入: schde_to 上下文切换时更新 */
+    task_t *tk = next_th->tk;
+    if (tk && tk->tls_header_addr && next_th->pthread_ptr) {
+        uint32_t *slot = (uint32_t *)tk->tls_header_addr;
+        slot[1] = (uint32_t)next_th->pthread_ptr;
+    }
 
 #if IS_ENABLED(CONFIG_THREAD_STAT)
     /* 新线程的 bookkeeping: 记录切入时间与调度次数 */

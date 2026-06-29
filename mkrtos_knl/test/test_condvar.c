@@ -381,7 +381,7 @@ static void destroy_holder_entry(void *arg)
     int ret = condvar_wait(&g_cv_destroy, &g_mtx_destroy);
     g_destroy_result = ret;
     /* 无论是何结果，释放 mutex */
-    if (ret != -EPERM)
+    if (ret != -ECANCELED)
     {
         mutex_unlock(&g_mtx_destroy);
     }
@@ -408,7 +408,7 @@ static int test_condvar_destroy_wakes_waiters(void)
     {
         /* 成功获取了 mutex，holder 在 wait 中 */
         mutex_unlock(&g_mtx_destroy);
-        /* 销毁 condvar — holder 应被唤醒并返回 -EIDRM */
+        /* 销毁 condvar — holder 应被唤醒并返回 -ECANCELED */
         condvar_destroy(&g_cv_destroy);
     }
 
@@ -417,8 +417,8 @@ static int test_condvar_destroy_wakes_waiters(void)
         thread_schedule();
     }
 
-    TEST_ASSERT(g_destroy_result == -EIDRM,
-                "condvar_destroy should wake waiters with -EIDRM");
+    TEST_ASSERT(g_destroy_result == -ECANCELED,
+                "condvar_destroy should wake waiters with -ECANCELED");
 
     return 0;
 }

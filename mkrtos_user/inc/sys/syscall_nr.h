@@ -73,3 +73,13 @@
 #define SYSCALL_RWLOCK_WRITE_UNLOCK 62 /** arg0=handle */
 #define SYSCALL_RWLOCK_DESTROY     63  /** arg0=handle */
 #define SYSCALL_RWLOCK_GET_COUNT   64  /** arg0=handle */
+
+/* ---- pthread 扩展 ---- */
+#define SYSCALL_THREAD_JOIN        65  /** arg0=tid, arg1/arg2=timeout_ns (lo/hi) */
+#define SYSCALL_THREAD_DETACH      66  /** arg0=tid */
+#define SYSCALL_THREAD_SELF        67  /** 无参数, 返回 tid */
+#define SYSCALL_TLS_SET_PTHREAD    68  /** arg0=tid(0=self), arg1=pthread_ptr */
+#define SYSCALL_TLS_GET_PTHREAD    69  /** arg0=tid(0=self), 返回 pthread_ptr */
+#define SYSCALL_THREAD_CANCEL      70  /** arg0=tid, 设置取消标志 + 若阻塞则强制唤醒 */
+#define SYSCALL_THREAD_SET_PRIO    71  /** arg0=tid(0=self), arg1=new_prio */
+#define SYSCALL_TLS_REGISTER_SLOT  72  /** arg0=用户态 tls_header 变量地址 (task 级) */

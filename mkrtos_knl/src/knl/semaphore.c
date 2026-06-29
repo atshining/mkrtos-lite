@@ -325,7 +325,6 @@ int sem_post_from_isr(semaphore_t *sem)
 
     return ret;
 }
-
 /**
  * @brief 销毁动态创建的信号量
  */
@@ -333,13 +332,16 @@ void sem_destroy(semaphore_t *sem)
 {
     bool_t need_resched = FALSE;
     mword_t status;
+    thread_t *th;
 
     status = cpulock_lock();
 
     /* 如果有线程正在等待，唤醒所有等待者 */
     while (!slist_is_empty(&sem->wait_list))
     {
-        wait_wake_highest_prio(&sem->wait_list, &need_resched);
+        th = container_of(slist_first(&sem->wait_list), thread_t, wait_node);
+        if (thread_force_wakeup(th))
+            need_resched |= TRUE;
     }
 
     /*

@@ -447,16 +447,16 @@ void condvar_destroy(condvar_t *cv)
 {
     bool_t need_resched = FALSE;
     mword_t status;
+    thread_t *th;
 
     status = cpulock_lock();
 
     /* 唤醒所有等待者 */
     while (!slist_is_empty(&cv->wait_list))
     {
-        bool_t resched_one;
-        wait_wake_highest_prio(&cv->wait_list, &resched_one);
-        if (resched_one)
-            need_resched = TRUE;
+        th = container_of(slist_first(&cv->wait_list), thread_t, wait_node);
+        if (thread_force_wakeup(th))
+            need_resched |= TRUE;
     }
 
     /*

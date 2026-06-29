@@ -7,7 +7,7 @@
 #include <kobject.h>
 #include <asm/thread_arch.h>
 #include <timer.h>
-
+#include <semaphore.h>
 struct task;
 typedef struct task task_t;
 
@@ -64,7 +64,13 @@ typedef struct thread
     int tid;                                //!< 全局唯一线程ID
     void (*deferred_cb)(struct thread *th); //!< 延迟回调（在安全点触发后自清）
     umword_t in_syscall : 1;                //!< >0 表示线程正在执行系统调用
-    
+
+    /* ---- pthread 支持 ---- */
+    void *pthread_ptr;                 //!< 用户态 pthread_internal_t* → 写入 TLS 共享槽
+    struct semaphore *join_sem;                  //!< join semaphore ptr (NULL = 未初始化)
+    int detachstate : 1;                   //!< 0=JOINABLE, 1=DETACHED
+    umword_t cancel_requested : 1;     //!< pthread_cancel 请求标志
+
     /* ---- CPU 占用率统计 ---- */
     uint64_t runtime_ns;    /* 累计 CPU 运行时间（纳秒） */
     uint64_t last_sched_ns; /* 最近一次被调度切入的时间戳（纳秒） */
@@ -110,6 +116,7 @@ struct wait_queue;
 typedef struct wait_queue wait_queue_t;
 
 thread_t *thread_get_current(void);
+thread_t *thread_find_by_tid(int tid);
 
 int thread_init(thread_t *th, int prio, int is_lock);
 thread_t *thread_create_without_stack(int prio);

@@ -45,6 +45,9 @@ extern const test_suite_t g_suite_rwlock;
 /* POSIX 共享内存测试套件 */
 extern const test_suite_t g_suite_shm;
 
+/* pthread 测试套件 */
+extern const test_suite_t g_suite_pthread;
+
 /* ================================================================
  * 主入口
  * ================================================================ */
@@ -65,6 +68,9 @@ int main(int argc, char *argv[])
     printf("========================================\n");
     printf("  MKRTOS User-Mode Test Runner\n");
     printf("========================================\n\n");
+
+    run_test_suite(&g_suite_pthread, &total);
+    usleep(100000);
 
     run_test_suite(&g_suite_regs, &total);
     usleep(50000);

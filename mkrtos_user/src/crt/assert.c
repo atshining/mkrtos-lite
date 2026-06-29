@@ -6,11 +6,11 @@
  */
 
 #include <stdio.h>
+#include <thread.h>
 
 _Noreturn void __assert_fail(const char *expr, const char *file, int line, const char *func)
 {
 	printf("Assertion failed: %s (%s: %s: %d)\n", expr, file, func, line);
-	/* 死循环 — 可在此添加 BKPT 指令方便 GDB 调试 */
-	/* TODO:应该直接杀死进程 */
+	thread_exit(); /* TODO:退出当前进程 */
 	for (;;) { }
 }

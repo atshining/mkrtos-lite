@@ -106,14 +106,24 @@ static void mutex_demote_priority(mutex_t *mutex, thread_t *holder)
  * ================================================================ */
 
 /**
- * @brief 初始化静态分配的互斥锁
+ * @brief 初始化静态分配的互斥锁（默认 NORMAL 类型）
  */
 void mutex_init(mutex_t *mutex)
+{
+    mutex_init_typed(mutex, MUTEX_NORMAL);
+}
+
+/**
+ * @brief 初始化静态分配的指定类型互斥锁
+ */
+void mutex_init_typed(mutex_t *mutex, int type)
 {
     kobject_init(&mutex->kobj, MUTEX_KOBJ_TYPE);
     mutex->holder = NULL;
     slist_init(&mutex->wait_list);
     mutex->saved_prio = 0;
+    mutex->lock_count = 0;
+    mutex->type = type;
     kobject_set_name(&mutex->kobj, "mtx");
 }
 
@@ -129,12 +139,17 @@ static bool_t mutex_release(kobject_t *kobj)
 
 mutex_t *mutex_create(void)
 {
+    return mutex_create_typed(MUTEX_NORMAL);
+}
+
+mutex_t *mutex_create_typed(int type)
+{
     mutex_t *mutex = kmem_alloc(sizeof(mutex_t));
     if (!mutex)
     {
         return NULL;
     }
-    mutex_init(mutex);
+    mutex_init_typed(mutex, type);
     mutex->kobj.release = mutex_release;
     kobject_list_add(&mutex->kobj);
     return mutex;
@@ -198,13 +213,21 @@ static int mutex_lock_inner(mutex_t *mutex, uint64_t timeout_ns)
         mutex->holder = cur;
         mutex->saved_prio = thread_get_prio(cur);
         cur->original_prio = thread_get_prio(cur);
+        mutex->lock_count = 1;
         cpulock_set(status);
         return 0;
     }
 
-    /* 死锁检测：非递归锁，同一线程不能重复加锁 */
+    /* 重入检测：根据锁类型处理 */
     if (mutex->holder == cur)
     {
+        if (mutex->type == MUTEX_RECURSIVE)
+        {
+            mutex->lock_count++;
+            cpulock_set(status);
+            return 0;
+        }
+        /* NORMAL 和 ERRORCHECK: 重入 = 死锁 */
         cpulock_set(status);
         return -EDEADLK;
     }
@@ -305,6 +328,12 @@ int mutex_trylock(mutex_t *mutex)
         mutex->holder = cur;
         mutex->saved_prio = thread_get_prio(cur);
         cur->original_prio = thread_get_prio(cur);
+        mutex->lock_count = 1;
+        ret = 0;
+    }
+    else if (mutex->holder == cur && mutex->type == MUTEX_RECURSIVE)
+    {
+        mutex->lock_count++;
         ret = 0;
     }
     else
@@ -338,6 +367,17 @@ int mutex_unlock(mutex_t *mutex)
         cpulock_set(status);
         return -EPERM;
     }
+
+    /* 递归锁：计数 > 1 时仅递减计数，不释放 */
+    if (mutex->type == MUTEX_RECURSIVE && mutex->lock_count > 1)
+    {
+        mutex->lock_count--;
+        cpulock_set(status);
+        return 0;
+    }
+
+    /* 即将释放：清零计数 */
+    mutex->lock_count = 0;
 
     if (slist_is_empty(&mutex->wait_list))
     {
