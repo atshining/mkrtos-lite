@@ -9,7 +9,7 @@ else
 fi
 #
 qemu-system-arm -machine\
- 	$1 -cpu cortex-m3 \
+ 	$1 -cpu cortex-m4 \
   	-m size=32 -global stm32f2xx-flash.sector-size=4096 \
 	-display sdl -serial stdio -serial pty \
 	-kernel $PWD/mkrtos_img/out/kernel.img

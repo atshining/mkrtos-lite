@@ -6,7 +6,7 @@ if [ -z "$1" ]; then
 fi
 #-d guest_errors
 qemu-system-arm -machine\
- 	netduino2 -cpu cortex-m3 \
+ 	netduino2 -cpu cortex-m4 \
   	 -m size=2\
 	-global stm32f2xx-flash.sector-size=4096 \
 	-display sdl \

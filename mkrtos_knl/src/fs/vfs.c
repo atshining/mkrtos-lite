@@ -1474,11 +1474,12 @@ int mk_vfs_poll(struct pollfd *fds, nfds_t nfds, int timeout_ms)
      * 注意：此处不释放 cpulock！
      *
      * 若在调用 mk_schedule_timeout_ns 之前释放 cpulock，ISR 可能在
-     * 线程被标记为 MK_THREAD_SUSPEND 之前触发 mk_chardev_poll_notify()。
-     * mk_thread_signal_wakeup() 检测到线程不在 SUSPEND 状态会直接返回，
-     * 导致唤醒信号被静默丢弃 —— 线程随后调用 mk_schedule_timeout_ns
-     * 进入 SUSPEND 状态后永远无法被唤醒（若 timeout 为 MK_WAIT_FOREVER_NS）。
+     * 线程标记为 MK_THREAD_SUSPEND 之前触发 mk_chardev_poll_notify()。
+     * 此时 mk_thread_signal_wakeup() 会摘除 wait_node（wait_node 尚未
+     * 加入等待队列，摘除为 no-op），但线程随后进入 SUSPEND 后无人再次
+     * 唤醒，导致永久阻塞。
      *
+     * 保持 cpulock 可防止 ISR 在此窗口内执行，确保原子性。
      * mk_schedule_timeout_ns 内部使用嵌套 cpulock（cpulock 支持嵌套），
      * 因此此处保持 cpulock 不会导致死锁。
      * mk_schedule_timeout_ns 返回时 cpulock 状态与此处一致（仍持有锁）。

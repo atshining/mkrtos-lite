@@ -71,7 +71,9 @@ mk_app_info_t *app_info_get(void *addr)
  * @param argv  参数向量 (内核空间, 会被拷贝到用户栈)
  * @return 0 成功, 负值错误码
  */
-int mk_app_lunch(const char *name, int argc, char *argv[])
+int mk_app_lunch_ext(const char *name, int argc, char *argv[],
+                     const mk_spawn_factions_t *file_actions,
+                     pid_t *out_pid)
 {
     mk_app_info_t *app;
     mk_task_t *tk = NULL;
@@ -93,11 +95,8 @@ int mk_app_lunch(const char *name, int argc, char *argv[])
     /* ---- 默认 argv ---- */
     if (argc <= 0 || !argv)
     {
-        static char *default_name_ptr;
-        static char *default_argv[2];
-        default_name_ptr = (char *)name;
-        default_argv[0] = default_name_ptr;
-        default_argv[1] = NULL;
+        char *default_name_ptr = (char *)name;
+        char *default_argv[2] = { default_name_ptr, NULL };
         argc = 1;
         argv = default_argv;
     }
@@ -261,12 +260,12 @@ int mk_app_lunch(const char *name, int argc, char *argv[])
         char *args_area, *str_ptr;
         int a;
 
-        /* 计算所有参数字符串总大小 */
+        /* 计算所有参数字符串总大小（每字符串独立 4 字节对齐） */
         for (a = 0; a < argc; a++)
-            args_str_total += strlen(argv[a]) + 1;
+            args_str_total += ALIGN(strlen(argv[a]) + 1, 4);
 
-        /* 字符串 (4 字节对齐) + argv 指针数组 (临时存储于 args_area) */
-        args_total = ALIGN(args_str_total, 4) + (size_t)(argc + 1) * sizeof(char *);
+        /* 对齐后的字符串区 + argv 指针数组 */
+        args_total = args_str_total + (size_t)(argc + 1) * sizeof(char *);
 
         /* 校验栈空间 */
         if (args_total + frame_total > app->i.stack_size)
@@ -363,8 +362,73 @@ int mk_app_lunch(const char *name, int argc, char *argv[])
            (size_t)ram_count * sizeof(mk_region_info_t));
     tk->mem.usp_ram_region_count = ram_count;
 
-    mk_printk("Launched app: %s text=0x%lx ram=0x%lx\n",
-           name, (void *)text_addr, ram);
+    /* ================================================================
+     * Step 7.5 -- 应用 posix_spawn 文件操作
+     *
+     * 在 mk_thread_run 之前按序执行 file_actions 中的 close/open/dup2。
+     * 操作在子 task 的 fdtable 上进行，不影响父 task。
+     * ================================================================ */
+    if (file_actions && file_actions->count > 0)
+    {
+        for (int a = 0; a < file_actions->count; a++)
+        {
+            const mk_spawn_faction_t *act = &file_actions->actions[a];
+            int fret = 0;
+
+            switch (act->type)
+            {
+            case MK_SPAWN_ACTION_CLOSE:
+                fret = mk_vfs_close_in_task(tk, act->close_act.fildes);
+                break;
+
+            case MK_SPAWN_ACTION_OPEN:
+            {
+                /* 在当前 task 打开文件 */
+                int tmp_fd = mk_vfs_open_for_task(tk,
+                                    act->open_act.path,
+                                    act->open_act.oflag);
+                if (tmp_fd < 0)
+                {
+                    fret = tmp_fd;
+                    break;
+                }
+                /* 将文件对象重定位到目标槽位（原子 close+set） */
+                mk_vfs_file_t *f = mk_vfs_fd_get_in_task(tk, tmp_fd);
+                fret = mk_vfs_fd_alloc_at_in_task(tk, f,
+                                    act->open_act.fildes);
+                /* 释放临时 fd 槽位（仅清空条目，不关文件） */
+                if (tmp_fd != act->open_act.fildes)
+                    mk_vfs_fd_free_in_task(tk, tmp_fd);
+                break;
+            }
+
+            case MK_SPAWN_ACTION_DUP2:
+                fret = mk_vfs_dup2_in_task(tk,
+                            act->dup2_act.fildes,
+                            act->dup2_act.newfildes);
+                break;
+
+            default:
+                fret = -EINVAL;
+                break;
+            }
+
+            if (fret < 0)
+            {
+                mk_printk("app %s: file_action[%d] failed %d\n",
+                          name, a, fret);
+                ret = fret;
+                goto fail_thread;
+            }
+        }
+    }
+
+    /* ---- PID 输出 ---- */
+    if (out_pid)
+        *out_pid = tk->pid;
+
+    mk_printk("Launched app: %s text=0x%lx ram=0x%lx pid=%d\n",
+           name, (void *)text_addr, ram, (int)tk->pid);
     /* ================================================================
      * Step 8 -- 启动线程
      * ================================================================ */
@@ -418,4 +482,19 @@ fail_task:
     /* 释放 task */
     mk_kobject_release_dec_and_check(&tk->kobj);
     return ret;
+}
+
+/**
+ * @brief 从 AppFS 加载用户态应用并启动执行（简化版）
+ *
+ * 等价于 mk_app_lunch_ext(name, argc, argv, NULL, NULL)。
+ *
+ * @param name  应用名称
+ * @param argc  参数个数
+ * @param argv  参数向量
+ * @return 0 成功，负值错误码
+ */
+int mk_app_lunch(const char *name, int argc, char *argv[])
+{
+    return mk_app_lunch_ext(name, argc, argv, NULL, NULL);
 }

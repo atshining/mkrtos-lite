@@ -101,3 +101,5 @@ target_include_directories(c PRIVATE
 )
 
 add_subdirectory(test)
+add_subdirectory(demo/spawn_child)
+add_subdirectory(demo/spawn_parent)

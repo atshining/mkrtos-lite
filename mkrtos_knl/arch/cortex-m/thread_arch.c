@@ -140,7 +140,7 @@ void thread_user_ef_set(mk_thread_t *th, void *entry_pc, umword_t ram_base,
      * entry_frame_t 实际占用 0x40 bytes。
      * entry_frame_t 之后 (ef + 1): offset 0x40 → argc, offset 0x44 → argv
      */
-    entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top) - 1;
+    entry_frame_t *ef = (entry_frame_t *)((char *)user_sp_top - sizeof(entry_frame_t));
 
     /* 清零整个 entry_frame */
     for (int i = 0; i < 8; i++)

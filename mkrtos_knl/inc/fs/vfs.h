@@ -209,6 +209,7 @@ void mk_vfs_fd_free(int fd);
 void mk_vfs_fd_free_in_task(struct mk_task *tk, int fd);
 mk_vfs_file_t *mk_vfs_fd_get(int fd);
 mk_vfs_file_t *mk_vfs_fd_get_in_task(struct mk_task *tk, int fd);
+int  mk_vfs_fd_alloc_at_in_task(struct mk_task *tk, mk_vfs_file_t *file, int target_fd);
 int  vfs_fdtable_init(mk_vfs_fdtable_t *table);
 void mk_vfs_fdtable_destroy(mk_vfs_fdtable_t *table);
 
@@ -216,6 +217,8 @@ void mk_vfs_fdtable_destroy(mk_vfs_fdtable_t *table);
 int mk_vfs_open(const char *path, int flags);
 int mk_vfs_open_for_task(struct mk_task *tk, const char *path, int flags);
 int mk_vfs_close(int fd);
+int mk_vfs_close_in_task(struct mk_task *tk, int fd);
+int mk_vfs_dup2_in_task(struct mk_task *tk, int oldfd, int newfd);
 ssize_t mk_vfs_read(int fd, uint8_t *buf, size_t len);
 ssize_t mk_vfs_write(int fd, const uint8_t *buf, size_t len);
 off_t mk_vfs_lseek(int fd, off_t offset, int whence);

@@ -258,4 +258,152 @@ mk_vfs_file_t *mk_vfs_fd_get_in_task(struct mk_task *tk, int fd)
     return vfs_fd_get_inner((mk_task_t *)tk, fd);
 }
 
+/**
+ * @brief 关闭指定任务的文件描述符（类比 mk_vfs_close，但操作指定 task 的 fdtable）
+ *
+ * @param tk 目标任务
+ * @param fd 文件描述符
+ * @return 0 成功，负值错误码
+ */
+int mk_vfs_close_in_task(struct mk_task *tk, int fd)
+{
+    mk_vfs_file_t *file = mk_vfs_fd_get_in_task(tk, fd);
+
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    /* 从 fd 表中移除 */
+    mk_vfs_fd_free_in_task(tk, fd);
+
+    /* 调用文件系统的 close */
+    if (file->node && file->node->ops && file->node->ops->close)
+    {
+        file->node->ops->close(file->node->fs_priv, file);
+    }
+
+    /* 释放节点引用 */
+    if (file->node)
+    {
+        mk_vfs_node_ref_dec(file->node);
+    }
+
+    /* 释放文件对象 */
+    mk_kmem_free(file);
+
+    return 0;
+}
+
+/**
+ * @brief 在指定任务的文件描述符表中，将 oldfd 复制到 newfd
+ *
+ * POSIX dup2 语义：
+ * - 若 oldfd 无效，返回 -EBADF
+ * - 若 newfd == oldfd，直接返回 newfd
+ * - 若 newfd 已占用，先关闭 newfd
+ * - 复制文件对象引用到 newfd 槽位
+ *
+ * @param tk     目标任务
+ * @param oldfd  源文件描述符
+ * @param newfd  目标文件描述符
+ * @return newfd 成功，负值错误码
+ */
+int mk_vfs_dup2_in_task(struct mk_task *tk, int oldfd, int newfd)
+{
+    mk_vfs_file_t *file;
+    mk_vfs_fdtable_t *table;
+
+    if (!tk || oldfd < 0 || oldfd >= MK_VFS_FD_MAX ||
+        newfd < 0 || newfd >= MK_VFS_FD_MAX)
+    {
+        return -EBADF;
+    }
+
+    if (oldfd == newfd)
+    {
+        return newfd;  /* POSIX no-op */
+    }
+
+    file = mk_vfs_fd_get_in_task(tk, oldfd);
+    if (!file)
+    {
+        return -EBADF;
+    }
+
+    /* 若 newfd 已占用，先关闭 */
+    if (mk_vfs_fd_get_in_task(tk, newfd))
+    {
+        mk_vfs_close_in_task(tk, newfd);
+    }
+
+    table = &tk->fdtable;
+
+    mk_mutex_lock(&table->lock);
+    table->fds[newfd] = file;
+    mk_ref_counter_inc(&file->ref);
+    mk_mutex_unlock(&table->lock);
+
+    return newfd;
+}
+
+/**
+ * @brief 将文件对象分配到指定任务 fdtable 的特定槽位
+ *
+ * 与 mk_vfs_fd_alloc_in_task 不同，此函数不搜索最小可用槽位，
+ * 而是直接将文件放入 target_fd。若 target_fd 已占用，先原子关闭。
+ *
+ * 用于 posix_spawn file_actions addopen：避免产生临时 fd 后
+ * 再 dup2 的双槽位占用问题。
+ *
+ * @param tk        目标任务
+ * @param file      文件对象
+ * @param target_fd 目标文件描述符号
+ * @return target_fd 成功，负值错误码
+ */
+int mk_vfs_fd_alloc_at_in_task(struct mk_task *tk, mk_vfs_file_t *file,
+                                int target_fd)
+{
+    mk_vfs_fdtable_t *table;
+
+    if (!tk || !file || target_fd < 0 || target_fd >= MK_VFS_FD_MAX)
+    {
+        return -EBADF;
+    }
+
+    table = &tk->fdtable;
+
+    mk_mutex_lock(&table->lock);
+
+    /* 若目标槽位已占用，先关闭 */
+    if (table->fds[target_fd])
+    {
+        mk_vfs_file_t *old = table->fds[target_fd];
+        table->fds[target_fd] = NULL;
+
+        /* 临时解锁执行重量级 close 操作 */
+        mk_mutex_unlock(&table->lock);
+
+        if (old->node && old->node->ops && old->node->ops->close)
+        {
+            old->node->ops->close(old->node->fs_priv, old);
+        }
+        if (old->node)
+        {
+            mk_vfs_node_ref_dec(old->node);
+        }
+        mk_ref_counter_dec(&old->ref);
+        mk_kmem_free(old);
+
+        /* 重新持锁分配 */
+        mk_mutex_lock(&table->lock);
+    }
+
+    table->fds[target_fd] = file;
+    mk_ref_counter_inc(&file->ref);
+    mk_mutex_unlock(&table->lock);
+
+    return target_fd;
+}
+
 #endif /* CONFIG_VFS */

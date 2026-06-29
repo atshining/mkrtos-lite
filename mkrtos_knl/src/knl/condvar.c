@@ -141,13 +141,23 @@ static int condvar_wait_inner(mk_condvar_t *cv, mk_mutex_t *mtx, uint64_t timeou
 
     /*
      * 零超时快速路径：timeout_ns == 0 表示不等待，释放 mutex 后
-     * 立即重获取并返回 -ETIMEDOUT。无需加入 wait_list，
-     * 也无需引用计数保护（不阻塞，cv 不会被异步释放）。
+     * 立即重获取并返回 -ETIMEDOUT。
+     *
+     * 虽然线程不阻塞，但在 mk_mutex_unlock 和 mk_mutex_lock 之间
+     * 另一个线程可能调用 mk_condvar_destroy。为防止 cv 内存被释放，
+     * 仍需增加引用计数保护。
      */
     if (timeout_ns == 0)
     {
+        mk_kobject_ref_inc(&cv->kobj);
+        if (cv->kobj.kobj_type != MK_CONDVAR_KOBJ_TYPE)
+        {
+            mk_kobject_release_dec_and_check(&cv->kobj);
+            return -EIDRM;
+        }
         mk_mutex_unlock(mtx);
         mk_mutex_lock(mtx);
+        mk_kobject_release_dec_and_check(&cv->kobj);
         return -ETIMEDOUT;
     }
 
@@ -224,11 +234,19 @@ static int condvar_wait_inner(mk_condvar_t *cv, mk_mutex_t *mtx, uint64_t timeou
      */
     if (is_wait_node_removed(cur))
     {
-        /* 已被唤醒：跳过阻塞，直接进入唤醒后处理 */
+        /*
+         * 已被唤醒：跳过阻塞，直接进入唤醒后处理。
+         *
+         * 需检查 kobj_type 以区分 signal 唤醒与 destroy 强制摘除。
+         * mk_condvar_destroy 对未挂起线程会手动摘除 wait_node 并
+         * 将 kobj_type 设为 MK_BASE_KOBJ_TYPE，此处检测该哨兵。
+         */
         mk_cpulock_set(status);
-        /* 重新获取 mutex（signal 方可能正持有） */
         mk_mutex_lock(mtx);
-        result = 0;
+        if (cv->kobj.kobj_type != MK_CONDVAR_KOBJ_TYPE)
+            result = -EIDRM;
+        else
+            result = 0;
         goto out_release;
     }
 
@@ -451,19 +469,31 @@ void mk_condvar_destroy(mk_condvar_t *cv)
 
     status = mk_cpulock_lock();
 
+    /*
+     * 首先设置 kobj_type 哨兵，确保 condvar_wait_inner 中所有
+     * 检查点（包括"已提前唤醒"路径和 mk_schedule_timeout_ns
+     * 返回后的路径）都能检测到条件变量已被销毁。
+     *
+     * 必须在唤醒等待者之前设置，否则在"已提前唤醒"路径中
+     * 可能漏检并返回 0（成功），而非 -EIDRM。
+     */
+    cv->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
+
     /* 唤醒所有等待者 */
     while (!mk_slist_is_empty(&cv->wait_list))
     {
         th = container_of(mk_slist_first(&cv->wait_list), mk_thread_t, wait_node);
+        /*
+         * mk_thread_force_wakeup 始终调用 __thread_wakeup_common，
+         * 无条件摘除 wait_node。对非 SUSPEND（RUNNING）线程也安全：
+         * 摘除 wait_node 但跳过就绪队列插入（READY 已置位）。
+         * 被摘除的线程通过 is_wait_node_removed 检测并进入
+         * "已提前唤醒"路径，检查 kobj_type 哨兵后返回 -EIDRM。
+         */
         if (mk_thread_force_wakeup(th))
             need_resched |= TRUE;
     }
 
-    /*
-     * 设置 kobj_type 为 MK_BASE_KOBJ_TYPE 作为哨兵，使被唤醒的等待者
-     * 在 condvar_wait_inner 中能检测到条件变量已被销毁并返回 -EIDRM。
-     */
-    cv->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
     mk_cpulock_set(status);
 
     /*

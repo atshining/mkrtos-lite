@@ -15,6 +15,7 @@
 #include <sync_name.h>
 #include <ref.h>
 #include <task.h>
+#include <app.h>
 #include <thread.h>
 #include <wait.h>
 #include <cpulock.h>
@@ -716,10 +717,17 @@ static long sys_thread_create(entry_frame_t *entry)
     prio = mk_thread_get_prio(cur);
 
     /*
-     * 用户态线程的内核栈仅用于 syscall/异常处理，2KB 足够。
+     * 用户态线程的内核栈仅用于 syscall/异常处理。
      * 用户栈（调用者预分配）才是主要执行栈。
+     *
+     * 注意：此处使用 THREAD_KNL_STACK_SIZE 而非硬编码值。
+     * condvar_wait 的深层调用链（SVC → syscall_entry →
+     * condvar_wait_inner → mk_schedule_timeout_ns → PendSV →
+     * schde_to → mpu_switch_to）在内核栈上的累计深度可能超过 2KB，
+     * 导致内核栈溢出并破坏相邻堆内存（如其他线程的 TCB），
+     * 表现为偶发 MemManage 故障（PC=0，栈溢出）。
      */
-    th = mk_thread_create(2048, prio);  /* 加大内核栈: pthread 调用链增加了深度 */
+    th = mk_thread_create(THREAD_KNL_STACK_SIZE, prio);
     if (!th)
         return -ENOMEM;
 
@@ -957,8 +965,8 @@ static long sys_thread_cancel(entry_frame_t *entry)
     /* 设置取消请求标志 */
     target->cancel_requested = 1;
 
-    /* 强制唤醒目标线程 (mk_thread_force_wakeup 内部检查 MK_THREAD_SUSPEND,
-     * 若目标未阻塞则 no-op, 无需外层再判断 blocking_wq) */
+    /* 强制唤醒目标线程 (mk_thread_force_wakeup 始终调用
+     * __thread_wakeup_common 摘除 wait_node，无论目标是否 SUSPEND) */
     mk_thread_force_wakeup(target);
 
     return 0;
@@ -1749,6 +1757,42 @@ static long sys_rwlock_get_count(entry_frame_t *entry)
 #endif /* CONFIG_RWLOCK */
 
 /* ================================================================
+ * sys_posix_spawn — posix_spawn 系统调用
+ *
+ * 在当前 task 中加载并启动指定应用，可选文件操作和属性。
+ * 返回新进程 PID（正数），失败返回负 errno。
+ * ================================================================ */
+
+static long sys_posix_spawn(entry_frame_t *entry)
+{
+    const char *path             = (const char *)(umword_t)SYSCALL_ARG0(entry);
+    char **argv                  = (char **)(umword_t)SYSCALL_ARG1(entry);
+    const mk_spawn_factions_t *fa = (const mk_spawn_factions_t *)(umword_t)SYSCALL_ARG2(entry);
+    const mk_spawn_attr_t *attr  = (const mk_spawn_attr_t *)(umword_t)SYSCALL_ARG3(entry);
+
+    int argc = 0;
+    pid_t pid;
+    int ret;
+
+    (void)attr;  /* 嵌入式环境忽略 posix_spawnattr */
+
+    if (!path)
+        return -EINVAL;
+
+    if (argv)
+    {
+        for (argc = 0; argv[argc] != NULL; argc++)
+            ;
+    }
+
+    ret = mk_app_lunch_ext(path, argc, argv, fa, &pid);
+    if (ret < 0)
+        return ret;
+
+    return (long)pid;
+}
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1831,6 +1875,7 @@ syscall_t *syscall_table[] = {
     sys_thread_cancel,       // 70 SYSCALL_THREAD_CANCEL
     sys_thread_set_prio,     // 71 SYSCALL_THREAD_SET_PRIO
     sys_tls_register_slot,   // 72 SYSCALL_TLS_REGISTER_SLOT
+    sys_posix_spawn,         // 73 SYSCALL_POSIX_SPAWN
 };
 
 /* ================================================================

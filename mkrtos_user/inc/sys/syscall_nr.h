@@ -83,3 +83,4 @@
 #define SYSCALL_THREAD_CANCEL      70  /** arg0=tid, 设置取消标志 + 若阻塞则强制唤醒 */
 #define SYSCALL_THREAD_SET_PRIO    71  /** arg0=tid(0=self), arg1=new_prio */
 #define SYSCALL_TLS_REGISTER_SLOT  72  /** arg0=用户态 tls_header 变量地址 (task 级) */
+#define SYSCALL_POSIX_SPAWN       73  /** arg0=path, arg1=argv, arg2=file_actions, arg3=attr */

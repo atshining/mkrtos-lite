@@ -12,15 +12,15 @@
   *          is using in the C source code, usually in main.c. This file contains:
   *           - Configuration section that allows to select:
   *              - The device used in the target application
-  *              - To use or not the peripheral’s drivers in application code(i.e.
-  *                code will be based on direct access to peripheral’s registers 
+  *              - To use or not the peripheralï¿½s drivers in application code(i.e.
+  *                code will be based on direct access to peripheralï¿½s registers 
   *                rather than drivers API), this option is controlled by 
   *                "#define USE_STDPERIPH_DRIVER"
   *              - To change few application-specific parameters such as the HSE 
   *                crystal frequency
   *           - Data structures and the address mapping for all peripherals
   *           - Peripheral's registers declarations and bits definition
-  *           - Macros to access peripheral’s registers hardware
+  *           - Macros to access peripheralï¿½s registers hardware
   *  
   ******************************************************************************
   * @attention
@@ -130,9 +130,14 @@
   */
 
 /**
- * @brief Configuration of the Cortex-M3 Processor and Core Peripherals 
+ * @brief Configuration of the Cortex-M3/M4 Processor and Core Peripherals
  */
-#define __CM3_REV                 0x0200  /*!< Core Revision r2p0                            */
+#ifdef MKRTOS
+  #define __CM4_REV                 0x0200  /*!< Core Revision r2p0 (Cortex-M4 with FPU)       */
+  #define __FPU_PRESENT             1       /*!< FPU present                                   */
+#else
+  #define __CM3_REV                 0x0200  /*!< Core Revision r2p0 (Cortex-M3)                */
+#endif
 #define __MPU_PRESENT             1       /*!< STM32F2XX provides an MPU                     */
 #define __NVIC_PRIO_BITS          4       /*!< STM32F2XX uses 4 Bits for the Priority Levels */
 #define __Vendor_SysTickConfig    0       /*!< Set to 1 if different SysTick Config is used  */

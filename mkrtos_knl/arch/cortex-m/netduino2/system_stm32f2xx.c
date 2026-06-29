@@ -235,6 +235,11 @@ void SystemInit(void)
      AHB/APBx prescalers and Flash settings ----------------------------------*/
   SetSysClock();
 
+#ifdef MKRTOS
+  /* Enable FPU: set CP10 and CP11 to full access (Cortex-M4) */
+  SCB->CPACR |= ((3UL << (10 * 2)) | (3UL << (11 * 2)));  /* 0x00F00000 */
+#endif
+
   /* Configure the Vector Table location add offset address ------------------*/
 #ifdef VECT_TAB_SRAM
   SCB->VTOR = SRAM_BASE | VECT_TAB_OFFSET; /* Vector Table Relocation in Internal SRAM */

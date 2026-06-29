@@ -45,6 +45,9 @@ extern const test_suite_t g_suite_rwlock;
 /* POSIX 共享内存测试套件 */
 extern const test_suite_t g_suite_shm;
 
+/* posix_spawn 测试套件 */
+extern const test_suite_t g_suite_spawn;
+
 /* pthread 测试套件 */
 extern const test_suite_t g_suite_pthread;
 
@@ -71,6 +74,9 @@ int main(int argc, char *argv[])
 
     run_test_suite(&g_suite_pthread, &total);
     usleep(100000);
+
+    run_test_suite(&g_suite_spawn, &total);
+    usleep(50000);
 
     run_test_suite(&g_suite_regs, &total);
     usleep(50000);

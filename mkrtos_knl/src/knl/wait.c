@@ -395,12 +395,16 @@ bool_t mk_thread_signal_wakeup(mk_thread_t *th)
 
     status = mk_cpulock_lock();
 
-    if (!(mk_thread_get_status(th) & MK_THREAD_SUSPEND))
-    {
-        mk_cpulock_set(status);
-        return FALSE;
-    }
-
+    /*
+     * 始终调用 __thread_wakeup_common，不对 SUSPEND 做前置检查。
+     * __thread_wakeup_common 对非 SUSPEND（RUNNING）线程是安全的：
+     * - 摘除 wait_node 并自循环（关键操作）
+     * - 停止定时器（未启动 = no-op）
+     * - 清 blocking_wq
+     * - RUNNING 线程已置 READY，跳过就绪队列插入，不会重复调度
+     *
+     * 调用者无需处理"线程未挂起"的特殊情况。
+     */
     need_resched = __thread_wakeup_common(th, MK_THREAD_WAKEUP_SIGNAL);
 
     mk_cpulock_set(status);
@@ -419,12 +423,14 @@ bool_t mk_thread_force_wakeup(mk_thread_t *th)
 
     status = mk_cpulock_lock();
 
-    if (!(mk_thread_get_status(th) & MK_THREAD_SUSPEND))
-    {
-        mk_cpulock_set(status);
-        return FALSE;
-    }
-
+    /*
+     * 始终调用 __thread_wakeup_common，不对 SUSPEND 做前置检查。
+     * 原理同 mk_thread_signal_wakeup：__thread_wakeup_common 对
+     * 非 SUSPEND（RUNNING）线程安全 — 摘除 wait_node，但因 READY
+     * 已置位跳过就绪队列插入。
+     *
+     * 返回值：TRUE = 需要上下文切换，FALSE = 不需要。
+     */
     need_resched = __thread_wakeup_common(th, MK_THREAD_WAKEUP_FORCE);
 
     mk_cpulock_set(status);

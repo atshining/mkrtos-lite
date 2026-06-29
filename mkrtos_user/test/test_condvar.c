@@ -913,6 +913,128 @@ static int test_condvar_destroy_multi_waiters(void)
 }
 
 /* ================================================================
+ * 竞态压力测试 — wait/signal/destroy 并发
+ *
+ * N 个 worker 在 condvar 上高频 wait（短超时）+ 主线程快速 signal，
+ * 然后主线程在不确定时刻调用 destroy，验证无崩溃、死锁或内存损坏。
+ *
+ * 设计意图：覆盖以下竞态窗口 —
+ * - 线程在 mk_mutex_unlock 与 cpulock_lock 之间时 destroy 被调用
+ * - 线程在"已提前唤醒"路径中时 kobj_type 哨兵变化
+ * - 多个线程同时从 condvar_wait 返回时 destroy 介入
+ * ================================================================ */
+
+#define STRESS_WORKERS    4
+#define STRESS_LOOPS     30
+
+struct stress_ctx {
+    int cv;
+    int mtx;
+    volatile int active_workers;
+    volatile int destroy_started;
+    volatile int completed;
+    volatile int got_eidrm;
+    volatile int got_timeout;
+    volatile int got_signal;
+    volatile int got_error;
+};
+
+static void worker_stress_race(void *arg)
+{
+    struct stress_ctx *ctx = (struct stress_ctx *)arg;
+
+    for (int i = 0; i < STRESS_LOOPS && !ctx->destroy_started; i++)
+    {
+        int lock_ret = mutex_lock(ctx->mtx, 200);
+        if (lock_ret != 0)
+            break;
+
+        /* 短超时 wait: 快速穿过 condvar_wait_inner 各阶段 */
+        int wait_ret = condvar_wait(ctx->cv, ctx->mtx, 30);
+        if (wait_ret == 0)
+        {
+            ctx->got_signal++;
+        }
+        else if (errno == ETIMEDOUT)
+        {
+            ctx->got_timeout++;
+        }
+        else if (errno == EIDRM)
+        {
+            /* condvar 被 destroy，符合预期 */
+            ctx->got_eidrm++;
+            mutex_unlock(ctx->mtx);
+            break;
+        }
+        else
+        {
+            ctx->got_error++;
+            mutex_unlock(ctx->mtx);
+            break;
+        }
+
+        mutex_unlock(ctx->mtx);
+        usleep(2000);  /* 短暂让出 CPU */
+    }
+
+    ctx->active_workers--;
+    ctx->completed++;
+    thread_exit();
+}
+
+static int test_condvar_stress_race(void)
+{
+    int cv = condvar_create();
+    int mtx = mutex_create();
+    struct stress_ctx ctx;
+
+    TEST_ASSERT_OK(cv, "condvar_create");
+    TEST_ASSERT_OK(mtx, "mutex_create");
+
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.cv = cv;
+    ctx.mtx = mtx;
+    ctx.active_workers = STRESS_WORKERS;
+
+    /* 阶段 1: 创建 worker，开始高频 wait/signal */
+    for (int i = 0; i < STRESS_WORKERS; i++)
+    {
+        int tid = thread_create(worker_stress_race,
+                                g_condvar_stacks[i], WORKER_STACK_SIZE, &ctx);
+        TEST_ASSERT_OK(tid, "thread_create");
+    }
+
+    /* 阶段 2: 快速 signal 若干次，与 worker 的 wait 交替 */
+    for (int i = 0; i < 20; i++)
+    {
+        condvar_signal(cv);
+        usleep(3000);
+    }
+
+    /* 阶段 3: 发起 destroy（此时 worker 可能在任何状态） */
+    ctx.destroy_started = 1;
+    int ret = condvar_destroy(cv);
+    TEST_ASSERT(ret == 0, "condvar_destroy should succeed");
+
+    /* 阶段 4: 等待所有 worker 退出（最长 2 秒） */
+    for (int i = 0; i < 200 && ctx.active_workers > 0; i++)
+    {
+        usleep(10000);
+    }
+
+    TEST_ASSERT(ctx.active_workers == 0,
+                "all workers should exit after destroy");
+    TEST_ASSERT(ctx.completed == STRESS_WORKERS,
+                "all workers should complete");
+
+    /* 有 worker 收到 EIDRM 则证明 destroy 竞态路径被覆盖 */
+    /* 无崩溃即视为测试通过 */
+
+    mutex_destroy(mtx);
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -935,6 +1057,7 @@ static const test_case_t condvar_tests[] = {
     TEST_CASE(test_condvar_signal_multiple),
     TEST_CASE(test_condvar_multi_consumer),
     TEST_CASE(test_condvar_destroy_multi_waiters),
+    TEST_CASE(test_condvar_stress_race),
 };
 
 const test_suite_t g_suite_condvar = {
