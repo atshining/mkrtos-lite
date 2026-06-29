@@ -109,7 +109,7 @@ mkrtos-lite/
 - **CMake** >= 3.13
 - **Ninja** (推荐构建工具)
 - **Python** >= 3.6 (Kconfig 工具链)
-- **QEMU** >= 10.0 (模拟运行，支持 `netduino2` 机器)[![Qemu]([![License](https://img.shields.io/badge/license-GPL%20v2-blue.svg)](LICENSE))](Qemu)
+- **QEMU** >= 10.0 (模拟运行，支持 `netduino2` 机器)[定制版下载](https://gitee.com/IsYourGod/mkrtos-lite)
 
 
 ### 配置交叉编译器
@@ -322,6 +322,6 @@ MKRTOS-Lite 使用了以下开源项目：
 
 ## 交流与贡献
 
-- QQ 群：419833232
+- QQ 419833232
 - 欢迎提交 Pull Request 和 Issue
 - 贡献者需将代码授权给项目使用
