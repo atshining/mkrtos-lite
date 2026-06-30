@@ -132,9 +132,18 @@
 /**
  * @brief Configuration of the Cortex-M3/M4 Processor and Core Peripherals
  */
-#ifdef MKRTOS
+/*
+ * CPU 类型自动识别：
+ *   MKRTOS_USE_FPU → Cortex-M4（硬件 FPU），定义 __CM4_REV + __FPU_PRESENT + __FPU_USED
+ *   否则           → Cortex-M3（无 FPU），定义 __CM3_REV
+ *
+ * MKRTOS_USE_FPU 由 Kconfig → CMake 根据芯片型号自动设置，
+ * 无需在头文件中手动配置。
+ */
+#ifdef MKRTOS_USE_FPU
   #define __CM4_REV                 0x0200  /*!< Core Revision r2p0 (Cortex-M4 with FPU)       */
   #define __FPU_PRESENT             1       /*!< FPU present                                   */
+  #define __FPU_USED                1       /*!< FPU is used (defined before core_cm3.h)       */
 #else
   #define __CM3_REV                 0x0200  /*!< Core Revision r2p0 (Cortex-M3)                */
 #endif

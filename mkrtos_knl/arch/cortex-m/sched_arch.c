@@ -85,11 +85,8 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
         cur_th->sp.knl_sp = ksp;
         cur_th->sp.user_sp = usp;
         cur_th->sp.ctrl_reg = ctrl_reg;
-        if (arch_get_irq_hard_num() == 0)
-            __asm__ __volatile__("MRS %0, PRIMASK" : "=r"(cur_th->sp.primask));
-        else
-            cur_th->sp.primask = 0;
 
+        
 #if IS_ENABLED(CONFIG_THREAD_STAT)
         /* 累计当前线程的 CPU 运行时间 */
         cur_th->runtime_ns += now_ns - cur_th->last_sched_ns;

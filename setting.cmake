@@ -1,6 +1,5 @@
 set(CMAKE_TOOLCHAIN_PATH $ENV{TOOLCHAIN} CACHE STRING " " FORCE)
 set(CROSS_COMPILE ${CMAKE_TOOLCHAIN_PATH}$ENV{CROSS_COMPILE_NAME} CACHE PATH "" FORCE)
-set(GCC_LIB_PATH $ENV{TOOLCHAIN_LIB})
 
 set(CMAKE_INSTALL_PATH "${CMAKE_BINARY_DIR}deploy" CACHE PATH "" FORCE)
 
@@ -37,16 +36,46 @@ endif()
 
 set(PROJECT_BINARY_DIR ${CMAKE_SOURCE_DIR}/build)
 include(mkrtos_cmake/top.cmake)
-if (${CONFIG_ARCH} STREQUAL "cortex-m3" OR 
-    ${CONFIG_ARCH} STREQUAL "cortex-m4" OR 
+if (${CONFIG_ARCH} STREQUAL "cortex-m3" OR
+    ${CONFIG_ARCH} STREQUAL "cortex-m4" OR
     ${CONFIG_ARCH} STREQUAL "cortex-m33"
     )
     include(armv7_8.cmake)
 endif()
 
+#
+# GCC 库路径自动检测（必须在 Kconfig 和 armv7_8.cmake 之后，
+# 因为需要 CONFIG_ARCH / CONFIG_FLOAT_TYPE 可用）
+#
+# 根据 -mcpu / -mfloat-abi 自动推导正确的 multilib 目录。
+# 若设置了 TOOLCHAIN_LIB 环境变量，对比自动检测值并警告不匹配。
+#
+string(REPLACE "\"" "" _arch ${CONFIG_ARCH})
+string(REPLACE "\"" "" _float_type ${CONFIG_FLOAT_TYPE})
+
+set(_gcc "${CROSS_COMPILE}gcc")
+#
+# -print-file-name= 返回 GCC 内部库的完整路径，
+# 已包含版本号和 multilib 目录，无需额外拼接。
+#
+execute_process(
+    COMMAND ${_gcc} -mcpu=${_arch} -mthumb
+            -mfloat-abi=${_float_type} -print-file-name=
+    OUTPUT_VARIABLE _auto_lib_path
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+
+if (NOT "$ENV{TOOLCHAIN_LIB}" STREQUAL "")
+    if (NOT "$ENV{TOOLCHAIN_LIB}" STREQUAL "${_auto_lib_path}")
+        message(WARNING "TOOLCHAIN_LIB mismatch!")
+        message(WARNING "  env:   $ENV{TOOLCHAIN_LIB}")
+        message(WARNING "  auto:  ${_auto_lib_path}")
+        message(WARNING "  Using auto-detected path (correct for ${_arch}/${_float_type})")
+    endif()
+endif()
+
+set(GCC_LIB_PATH "${_auto_lib_path}")
+message(STATUS "GCC_LIB_PATH: ${GCC_LIB_PATH}")
 
 set(CMAKE_C_LINK_EXECUTABLE "${CMAKE_LINKER} <OBJECTS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> --start-group <LINK_LIBRARIES> --end-group -o <TARGET>" CACHE INTERNAL " " FORCE)
 set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_LINKER} <OBJECTS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> --start-group <LINK_LIBRARIES> --end-group -o <TARGET>" CACHE INTERNAL " " FORCE)
-
-
-

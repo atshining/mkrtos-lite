@@ -51,6 +51,11 @@ extern const test_suite_t g_suite_spawn;
 /* pthread 测试套件 */
 extern const test_suite_t g_suite_pthread;
 
+/* FPU 上下文保存测试套件 (仅 FPU 使能时) */
+#ifdef MKRTOS_USE_FPU
+extern const test_suite_t g_suite_fpu;
+#endif
+
 /* ================================================================
  * 主入口
  * ================================================================ */
@@ -80,6 +85,11 @@ int main(int argc, char *argv[])
 
     run_test_suite(&g_suite_regs, &total);
     usleep(50000);
+
+#ifdef MKRTOS_USE_FPU
+    run_test_suite(&g_suite_fpu, &total);
+    usleep(100000);
+#endif
 
     run_test_suite(&g_suite_fs, &total);
     usleep(50000);

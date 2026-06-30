@@ -31,14 +31,8 @@ syscall_exit:
  */
 .type syscall_kernel_entry, %function
 syscall_kernel_entry:
-#ifdef MKRTOS_USE_FPU
-	@ 计算 M0 = SP + 0x4C + fp_flag
-	ldr     r4, [sp, #0]           @ fp_flag (0 = 无预留，0x48 = 有预留)
-	add     r4, sp, r4
-	add     r4, r4, #0x4C          @ r4 = M0
-#else
+
 	add     r4, sp, #0x48          @ r4 = M0
-#endif
 
 	@ r5 = M0 - 0x20 = ef_hard 构造位置（在预留区内）
 	sub     r5, r4, #0x20
@@ -96,14 +90,7 @@ syscall_kernel_entry:
 */
 .type syscall_ret_user, %function
 syscall_ret_user:
-#ifdef MKRTOS_USE_FPU
-	@ 计算 M0 = SP + 0x6C + fp_flag
-	ldr     r3, [sp, #0x20]        @ fp_flag (0 或 0x48)
-	add     r3, sp, r3
-	add     r3, r3, #0x6C          @ r3 = M0
-#else
 	add     r3, sp, #0x68          @ r3 = M0
-#endif
 
 	@ 将返回值写回用户栈帧的 R0 位置
 	sub     r1, r3, #0x20          @ r1 = &ef_hard.rg0[0] (= M0-0x20)
@@ -185,17 +172,6 @@ SYS_CALL:
 	@ 3) 保存 CONTROL 和原始 EXC_RETURN
 	push    {r1, lr}
 
-#ifdef MKRTOS_USE_FPU
-	@ 4) FPU 惰性上下文处理：
-	@    若用户尚未使用 FPU（bit 4 = 0），硬件未压栈扩展帧，
-	@    但我们需要预留 0x48 字节空间以备后续惰性保存。
-	@    将预留量保存为标志字，供返回路径计算 M0 偏移。
-	mov     r3, #0                  @ 默认：无预留
-	tst     lr, #0x10              @ 检查原始 EXC_RETURN bit 4
-	subeq   sp, sp, #0x48          @ 分配 FPU 预留空间
-	moveq   r3, #0x48              @ 记录预留量
-	push    {r3}                   @ 保存 FPU 偏移标志字
-#endif
 
 	@ 5) 从用户栈加载硬件异常帧 (R0-R3, R12, LR, PC, xPSR)
 	ldmfd   r0, {r4-r11}
@@ -219,7 +195,8 @@ SYS_CALL:
 	bic     r1, r1, #0x03           @ 清除 nPRIV 和 SPSEL → 特权 MSP
 	msr     CONTROL, r1
 	orr     lr, lr, #0x08           @ 返回 Thread 模式
-	bic     lr, lr, #0x04           @ 使用标准帧（无 FPU 扩展帧）
+	bic     lr, lr, #0x04           @ 使用标准帧
+	orr     lr, lr, #0x10           @ no fpu
 
 	CPSIE   I
 	dsb

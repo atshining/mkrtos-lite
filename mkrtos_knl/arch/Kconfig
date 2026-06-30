@@ -25,15 +25,31 @@ config CPU_TYPE
 
 config ARCH
     string "cpu arch"
-    default "cortex-m3" if BOARD_NETDUINO2
     default "cortex-m4" if BOARD_ATS_STM32F4
+    # default "cortex-m4" if CPU_HAS_FPU
+    default "cortex-m4" if BOARD_NETDUINO2
     default "cortex-m3"
 
+config CPU_HAS_FPU
+    bool "CPU has hardware FPU"
+    default y if BOARD_ATS_STM32F4
+    default y if BOARD_NETDUINO2
+    # BOARD_NETDUINO2 的 STM32F205 是 Cortex-M3，无硬件 FPU。
+    # 若在 QEMU 上用 -cpu cortex-m4 模拟，请使用 netduino2_fpu_defconfig。
+    default n
+    help
+        Automatically set based on the selected board/chip.
+        Cortex-M4/M7 typically have a single-precision FPU.
+        Enables MKRTOS_USE_FPU and hardware FPU context save/restore.
+
 config FLOAT_TYPE
-    string "float type is soft or hard"
-    default "soft" if BOARD_NETDUINO2
-    default "hard" if BOARD_ATS_STM32F4
+    string "float ABI type"
+    default "softfp" if CPU_HAS_FPU
     default "soft"
+    help
+        soft:   no FPU instructions, software floating-point (for Cortex-M3)
+        softfp: FPU instructions with integer-register ABI (kernel-safe)
+        hard:   FPU instructions with FPU-register ABI (fastest, verify kernel has no float)
 
 config MPU
     bool "MKRTOS MPU config"

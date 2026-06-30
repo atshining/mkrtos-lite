@@ -98,20 +98,28 @@
 #endif
 
 /*!< __FPU_USED to be checked prior to making use of FPU specific registers and functions */
-#define __FPU_USED       0
+#ifndef __FPU_USED
+  #define __FPU_USED       0
+#endif
 
 #if defined ( __CC_ARM )
   #if defined __TARGET_FPU_VFP
-    #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #if (__FPU_USED == 0)
+      #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #endif
   #endif
 #elif defined ( __ICCARM__ )
   #if defined __ARMVFP__
-    #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #if (__FPU_USED == 0)
+      #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #endif
   #endif
 
 #elif defined ( __GNUC__ )
   #if defined (__VFP_FP__) && !defined(__SOFTFP__)
-    #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #if (__FPU_USED == 0)
+      #warning "Compiler generates FPU instructions for a device without an FPU (check __FPU_PRESENT)"
+    #endif
   #endif
 
 #elif defined ( __TASKING__ )

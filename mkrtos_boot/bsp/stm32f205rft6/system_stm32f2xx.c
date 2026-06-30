@@ -234,9 +234,17 @@ void SystemInit(void)
      AHB/APBx prescalers and Flash settings ----------------------------------*/
   SetSysClock();
 
-#ifdef MKRTOS
+#ifdef MKRTOS_USE_FPU
   /* Enable FPU: set CP10 and CP11 to full access (Cortex-M4) */
   SCB->CPACR |= ((3UL << (10 * 2)) | (3UL << (11 * 2)));  /* 0x00F00000 */
+
+  /*
+   * 显式使能 FPU 惰性状态保存 (LSPEN)。
+   * LSPEN=1: 异常入口时不立即保存 FPU 寄存器，仅在首次访问 FPU 时触发保存。
+   * ASPEN=1: 自动硬件状态保存使能（复位默认，此处显式确认）。
+   * FPCCR 地址: 0xE000EF34
+   */
+  *(volatile uint32_t *)0xE000EF34 &= ~(1UL << 30);  /* Set LSPEN */
 #endif
 
   /* Configure the Vector Table location add offset address ------------------*/

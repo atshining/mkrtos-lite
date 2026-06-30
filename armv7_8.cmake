@@ -22,15 +22,29 @@ set(CMAKE_ASM_FLAGS "-mcpu=${CONFIG_ARCH} -O0 -g3 -mfloat-abi=${CONFIG_FLOAT_TYP
 -include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
 " CACHE STRING "" FORCE)
 
-if (${CONFIG_FLOAT_TYPE} STREQUAL "hard")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DMKRTOS_USE_FPU -mfpu=fpv5-sp-d16 ")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DMKRTOS_USE_FPU -mfpu=fpv5-sp-d16 ")
-    set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -DMKRTOS_USE_FPU -mfpu=fpv5-sp-d16 ")
-endif()
+#
+# FPU 编译选项 — 由 Kconfig CONFIG_FLOAT_TYPE 自动控制
+#
+# Kconfig 中 CPU_HAS_FPU 根据芯片型号自动识别：
+#   CPU_HAS_FPU=y → CONFIG_FLOAT_TYPE="softfp" → 启用 FPU 指令 + 惰性上下文
+#   CPU_HAS_FPU=n → CONFIG_FLOAT_TYPE="soft"    → 纯软件浮点
+#
+# MKRTOS_USE_FPU 由 CMake 根据 FLOAT_TYPE 自动定义，无需手动配置。
+#
+if (NOT ${CONFIG_FLOAT_TYPE} STREQUAL "soft")
+    # FPU 类型默认 fpv4-sp-d16（Cortex-M4 单精度 16 寄存器）。
+    # 若芯片使用其他 FPU（如 Cortex-M7 的 fpv5-sp-d16），
+    # 可在 Kconfig 中添加 CONFIG_FPU_TYPE 并在下方使用。
+    if (NOT DEFINED CONFIG_FPU_TYPE)
+        set(CONFIG_FPU_TYPE "fpv4-sp-d16")
+    endif()
 
-if (${CONFIG_FLOAT_TYPE} STREQUAL "softfp")
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}  -DMKRTOS_USE_FPU -mfpu=fpv4-sp-d16 ")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DMKRTOS_USE_FPU -mfpu=fpv4-sp-d16 ")
-    set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -DMKRTOS_USE_FPU  -mfpu=fpv4-sp-d16 ")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DMKRTOS_USE_FPU -mfpu=${CONFIG_FPU_TYPE} ")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DMKRTOS_USE_FPU -mfpu=${CONFIG_FPU_TYPE} ")
+    set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -DMKRTOS_USE_FPU -mfpu=${CONFIG_FPU_TYPE} ")
+
+    # 注意：fpv4-sp-d16 / fpv5-sp-d16 仅有 16 个单精度寄存器（s0-s15），
+    # 无需 MKRTOS_FPU_EXTENDED_REGS。若使用 32 寄存器 FPU（如 fpv5-d16），
+    # 需定义 -DMKRTOS_FPU_EXTENDED_REGS 以启用 PendSV 中 s16-s31 保存/恢复。
 endif()
 

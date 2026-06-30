@@ -11,7 +11,7 @@
 @ 由 mk_thread_schedule() 在 Handler 模式（ISR）中通过写 ICSR 触发。
 @ 利用硬件异常机制自动管理异常帧，BX LR 正确清除 IRQ Active。
 @
-@ sp_info_t 布局（8 字节对齐）：user_sp[0] knl_sp[4] ctrl_reg[8] primask[12]
+@ sp_info_t 布局（8 字节对齐）：user_sp[0] knl_sp[4] ctrl_reg[8]
 @ mk_scheduler_t 布局：next_sche[0] cur_sche[4] ...
 @ =====================================================================
 PendSV_Handler:

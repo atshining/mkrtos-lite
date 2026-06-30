@@ -96,7 +96,6 @@ void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0)
     cur_th->sp.knl_sp = (char *)cur_pf; // 设置内核栈
     cur_th->sp.user_sp = 0;
     cur_th->sp.ctrl_reg = 0xfffffff9; // 特权模式
-    cur_th->sp.primask = 0;           // 新线程中断使能
 }
 
 /**
@@ -174,7 +173,6 @@ void thread_user_ef_set(mk_thread_t *th, void *entry_pc, umword_t ram_base,
     th->sp.user_sp  = ef;                           /* 指向 R4 */
     th->sp.knl_sp   = (char *)th->k_stack + th->k_stack_size; /* 内核栈顶 */
     th->sp.ctrl_reg = 0xFFFFFFFD;                   /* 非特权 PSP */
-    th->sp.primask  = 0;
 }
 
 /**
