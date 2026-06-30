@@ -557,6 +557,94 @@ config KNL_TEST
         Saves approximately 50-200 KB of text depending on which
         subsystems (VFS, littlefs, blkdev, etc.) are enabled.
 
+menu "UART config"
+    config UART
+        bool "Enable UART subsystem"
+        depends on GPIO
+        default y
+        help
+            Enable UART character device support (/dev/uartN).
+            USART1 is the default console port for serial output
+            (printk, shell, Ymodem). Disable to reduce code size
+            if no serial communication is needed.
+
+    config UART_INTERRUPT_TX
+        bool "Enable interrupt-driven TX"
+        depends on UART
+        depends on SEMAPHORE
+        default n
+        help
+            Enable interrupt-driven TX with ring buffer and semaphore
+            completion. When disabled, TX uses busy-wait polling only
+            (compatible with console spinlock usage).
+
+            When enabled, runtime switching between polling and interrupt
+            mode is supported via MK_UART_IOC_SET_TX_MODE ioctl.
+
+            Interrupt mode reduces CPU waste during large writes (e.g.
+            file transfer via Ymodem) but is incompatible with spinlock-
+            holding callers such as the console layer.
+
+    config DRV_UART_STM32
+        bool "STM32F2xx UART driver"
+        depends on UART
+        depends on GPIO
+        default y
+        help
+            UART driver for STM32F2xx on-chip USART peripherals.
+            Each enabled USART is exposed as /dev/uartN (N = 0,1,2).
+            GPIO pin configuration uses the GPIO subsystem (gpio_core)
+            and is deferred to chardev open() time.
+
+    config DRV_UART_STM32_USART1
+        bool "Enable USART1 (/dev/uart0)"
+        depends on DRV_UART_STM32
+        depends on DRV_GPIO_STM32_GPIOA
+        default y
+        help
+            Enable USART1. Default pins: PA9 (TX), PA10 (RX), AF7.
+            USART1 is on APB2 and is the default console port.
+
+    config DRV_UART_STM32_USART2
+        bool "Enable USART2 (/dev/uart1)"
+        depends on DRV_UART_STM32
+        depends on DRV_GPIO_STM32_GPIOA
+        default n
+        help
+            Enable USART2. Default pins: PA2 (TX), PA3 (RX), AF7.
+            USART2 is on APB1.
+
+    config DRV_UART_STM32_USART3
+        bool "Enable USART3 (/dev/uart2)"
+        depends on DRV_UART_STM32
+        depends on DRV_GPIO_STM32_GPIOB
+        default n
+        help
+            Enable USART3. Default pins: PB10 (TX), PB11 (RX), AF7.
+            USART3 is on APB1.
+
+    config UART_RX_BUF_SIZE
+        int "UART RX buffer size per instance (bytes)"
+        depends on UART
+        default 256
+        help
+            Number of bytes each UART can buffer in its RX message queue.
+            Increase for high-throughput applications, decrease to save RAM.
+            Each enabled USART allocates UART_RX_BUF_SIZE bytes for RX.
+
+    config UART_TX_BUF_SIZE
+        int "UART TX ring buffer size per instance (bytes)"
+        depends on UART && UART_INTERRUPT_TX
+        default 256
+        help
+            Size of the TX ring buffer for interrupt-driven transmission.
+            Should be large enough to hold the largest single write
+            (e.g. Ymodem 1K packet = 1029 bytes).
+
+            Each enabled USART in interrupt TX mode allocates
+            UART_TX_BUF_SIZE bytes for the TX ring buffer.
+endmenu
+
 menu "SPI config"
     config SPI
         bool "Enable SPI subsystem"

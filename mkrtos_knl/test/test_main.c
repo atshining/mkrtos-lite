@@ -85,6 +85,9 @@ extern test_suite_t shm_test_suite;
 #if IS_ENABLED(CONFIG_KLOG)
 extern test_suite_t klog_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_UART)
+extern test_suite_t uart_test_suite;
+#endif
 
 
 /**
@@ -108,6 +111,9 @@ static const test_suite_t *test_suites[] = {
     &workqueue_test_suite,
 #if IS_ENABLED(CONFIG_KLOG)
         &klog_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_UART)
+        &uart_test_suite,
 #endif
 #if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,

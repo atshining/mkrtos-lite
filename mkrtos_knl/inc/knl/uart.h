@@ -76,3 +76,29 @@ typedef struct mk_uart_buf_info
  * @arg NULL
  */
 #define MK_UART_IOC_FLUSH_RX 0x11
+
+/**
+ * @brief 设置 TX 模式（需 CONFIG_UART_INTERRUPT_TX）
+ * @arg const int* 0=轮询模式(busy-wait), 1=中断模式(ISR驱动)
+ */
+#define MK_UART_IOC_SET_TX_MODE 0x20
+
+/**
+ * @brief 获取 TX 模式
+ * @arg int* 输出：0=轮询, 1=中断
+ */
+#define MK_UART_IOC_GET_TX_MODE 0x21
+
+/* ================================================================
+ * UART 引脚描述（供驱动内部使用）
+ * ================================================================ */
+
+/**
+ * @brief 单个 UART 引脚的 GPIO 子系统配置描述
+ */
+typedef struct mk_uart_pin_desc
+{
+    uint8_t chip_id;  /**< GPIO 芯片编号 (0=GPIOA, 1=GPIOB, ...) */
+    uint8_t pin;      /**< 引脚编号 (0-15) */
+    uint8_t af;       /**< 复用功能编号 (GPIO_AF_USARTx = 0x07) */
+} mk_uart_pin_desc_t;
