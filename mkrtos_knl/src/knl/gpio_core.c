@@ -9,6 +9,7 @@
  *
  */
 #include <gpio_core.h>
+#include <atomics.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
@@ -632,7 +633,13 @@ static int gpio_chardev_open(void *priv, int flags)
     }
 
     (void)flags;
-    return chip->ops->init(chip);
+
+    {
+        int ret = chip->ops->init(chip);
+        if (ret >= 0)
+            mk_atomic_inc(&chip->open_count);
+        return ret;
+    }
 }
 
 /**
@@ -646,6 +653,9 @@ static int gpio_chardev_close(void *priv)
     {
         return -EINVAL;
     }
+
+    if (mk_atomic_dec_return(&chip->open_count) > 0)
+        return 0;
 
     chip->ops->deinit(chip);
     return 0;

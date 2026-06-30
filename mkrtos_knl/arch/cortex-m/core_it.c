@@ -63,7 +63,7 @@ void MemManage_Handler(void)
     mk_printk("===============================\n");
 
     /* Full CmBacktrace dump: registers, call stack, fault diagnosis */
-    mkrtos_panic(lr_val);
+    mkrtos_fault_handler_finish(lr_val);
 }
 
 /**
@@ -111,7 +111,7 @@ void BusFault_Handler(void)
     /* Clear BusFault flags (bits [15:8]) — write 1 to clear */
     SCB->CFSR |= (cfsr & 0xFF00);
 
-    mkrtos_panic(lr_val);
+    mkrtos_fault_handler_finish(lr_val);
 }
 
 /**
@@ -158,7 +158,7 @@ void UsageFault_Handler(void)
     /* Clear UsageFault flags (bits [25:16]) — write 1 to clear */
     SCB->CFSR |= (cfsr & 0xFFFF0000);
 
-    mkrtos_panic(lr_val);
+    mkrtos_fault_handler_finish(lr_val);
 }
 
 /**
@@ -173,5 +173,5 @@ void DebugMon_Handler(void)
     mk_printk("\n=== DebugMon ===\n");
     mk_printk("  Task: %s\n", mk_task_get_current_name());
 
-    mkrtos_panic(lr_val);
+    mkrtos_fault_handler_finish(lr_val);
 }

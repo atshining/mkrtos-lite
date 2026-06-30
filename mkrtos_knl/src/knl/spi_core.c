@@ -9,6 +9,8 @@
  *
  */
 #include <spi_core.h>
+#include <atomics.h>
+#include <uaccess.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
@@ -434,6 +436,7 @@ static int spi_chardev_open(void *priv, int flags)
     }
 
     (void)flags;
+    mk_atomic_inc(&bus->open_count);
     return 0;
 }
 
@@ -448,6 +451,9 @@ static int spi_chardev_close(void *priv)
     {
         return -EINVAL;
     }
+
+    if (mk_atomic_dec_return(&bus->open_count) > 0)
+        return 0;
 
     bus->ops->deinit(bus);
     return 0;

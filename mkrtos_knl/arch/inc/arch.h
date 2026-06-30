@@ -116,5 +116,11 @@ void mk_arch_init(void);
 /* Unified panic entry — dumps CmBacktrace diagnostics and halts */
 void mkrtos_panic(uint32_t fault_lr);
 
+/*
+ * Unified fault handler finish — diagnose, then either kill user task
+ * (if fault occurred in thread/PSP context) or halt (kernel/ISR context).
+ */
+void mkrtos_fault_handler_finish(uint32_t fault_lr);
+
 extern void *_sstack;
 extern void *_estack;

@@ -25,10 +25,10 @@
 #include <string.h>
 #include <sync_name.h>
 #include <ref.h>
-#if IS_ENABLED(CONFIG_THREAD_STAT)
-#include <wait.h>
 #include <thread.h>
 #include <task.h>
+#if IS_ENABLED(CONFIG_THREAD_STAT)
+#include <wait.h>
 #include <poll.h>
 #endif
 #if IS_ENABLED(CONFIG_YMODEM)
@@ -1074,6 +1074,59 @@ static int cmd_sync(int argc, char *argv[])
 SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
                  sync, cmd_sync,
                  list named sync objects (mutex/sem/mq));
+
+/* ================================================================
+ *  kill 命令 — 按 PID 终止进程
+ * ================================================================ */
+
+static int cmd_kill(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+
+    if (argc < 2)
+    {
+        shellWriteString(s, "usage: kill <pid>\r\n");
+        return -1;
+    }
+
+    /* 解析 PID */
+    int pid = 0;
+    {
+        const char *p = argv[1];
+
+        while (*p >= '0' && *p <= '9')
+        {
+            pid = pid * 10 + (*p - '0');
+            p++;
+        }
+        if (*p != '\0' || p == argv[1])
+        {
+            shellPrint(s, "kill: invalid pid '%s'\r\n", argv[1]);
+            return -1;
+        }
+    }
+
+    mk_task_t *task = mk_task_find_by_pid(pid);
+    if (!task)
+    {
+        shellPrint(s, "kill: task %d not found\r\n", pid);
+        return -1;
+    }
+
+    const char *name = mk_task_get_name(task);
+    shellPrint(s, "kill: terminating task %d (%s)\r\n",
+               pid, name ? name : "?");
+
+    mk_task_kill(task);
+
+    /*
+     * 正常情况下 mk_task_kill 不会返回（若 shell 自身属于 target task）。
+     * 若 shell 不在 target task 中，返回到命令循环。
+     */
+    return 0;
+}
+SHELL_EXPORT_CMD(SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+                 kill, cmd_kill, terminate a task by PID(kill <pid>));
 
 #if IS_ENABLED(CONFIG_THREAD_STAT)
 

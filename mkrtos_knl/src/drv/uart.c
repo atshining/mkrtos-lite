@@ -29,6 +29,7 @@
 #include <poll.h>
 #include <util.h>
 #include <uaccess.h>
+#include <atomics.h>
 
 #include <stm32f2xx_usart.h>
 #include <stm32f2xx_rcc.h>
@@ -65,6 +66,7 @@ typedef struct uart_dev {
     USART_TypeDef *usart;            /**< 硬件基址 */
     int irq_inx;                     /**< NVIC 中断号 */
     mk_uart_config_t cur_config;     /**< 当前配置（与硬件同步） */
+    mk_atomic_t open_count;          /**< 打开计数，0 时才 deinit 硬件 */
 
     /* GPIO 引脚描述（通过 gpio_core 子系统配置） */
     const mk_uart_pin_desc_t *pins;  /**< TX+RX 引脚描述数组 */
@@ -495,6 +497,7 @@ static int uart_open(void *priv, int flags)
             return ret;
         }
     }
+    mk_atomic_inc(&dev->open_count);
 
     return 0;
 }
@@ -516,6 +519,13 @@ static int uart_close(void *priv)
     {
         return -EINVAL;
     }
+
+    /*
+     * 引用计数保护：仅当最后一个使用者关闭时才释放硬件。
+     * 避免多任务共享同一 UART 时，一个任务退出导致硬件被意外关闭。
+     */
+    if (mk_atomic_dec_return(&dev->open_count) > 0)
+        return 0;  /* 仍有其他使用者，不释放硬件 */
 
     usart = dev->usart;
 

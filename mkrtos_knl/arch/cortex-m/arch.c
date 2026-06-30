@@ -13,6 +13,8 @@
 #include <util.h>
 #include <auto_call.h>
 #include <thread.h>
+#include <task.h>
+#include <printk.h>
 #include <asm/sys.h>
 #include <asm/mpu.h>
 #include <boot_info.h>
@@ -166,4 +168,98 @@ void mkrtos_panic(uint32_t fault_lr)
     cm_backtrace_fault(fault_lr, cmb_get_sp());
     while (1)
         ;
+}
+
+/**
+ * @brief Unified fault handler finish — diagnose and recover or halt.
+ *
+ * Calls cm_backtrace_fault() for full diagnostics, then:
+ * - If the fault occurred in user (thread) context (EXC_RETURN bit[2] == 1,
+ *   i.e. PSP was active before the fault): kills the entire user task
+ *   (all threads) and returns. The caller (fault handler) then does BX LR
+ *   to trigger PendSV tail-chain to the next ready thread.
+ * - If the fault occurred in kernel or ISR context (EXC_RETURN bit[2] == 0):
+ *   prints a message and halts the system (while(1)).
+ *
+ * @param fault_lr  The LR register value captured at fault handler entry
+ *                  (EXC_RETURN encoding per ARMv7-M).
+ */
+void mkrtos_fault_handler_finish(uint32_t fault_lr)
+{
+    /*
+     * 栈安全守卫：在调用 cm_backtrace_fault 之前检查内核栈余量。
+     * cm_backtrace_fault 内部有深度调用栈（print_call_stack 最多 8 帧
+     * + fault_diagnosis），若当前内核栈已接近耗尽，跳过诊断直接走
+     * kill/halt 路径，避免二次 fault 导致 Lockup。
+     */
+    {
+        mk_thread_t *cur = mk_thread_get_current();
+        uint32_t sp = (uint32_t)cmb_get_sp();
+        uint32_t safe_min = 0;
+
+        if (cur && cur->k_stack)
+        {
+            /* 内核栈底 + 512 字节安全余量 */
+            safe_min = (uint32_t)cur->k_stack + 512;
+        }
+
+        if (sp >= safe_min && safe_min > 0)
+        {
+            cm_backtrace_fault(fault_lr, sp);
+        }
+        else
+        {
+            mk_printk("\n*** Fault: kernel stack too low (SP=0x%lx), "
+                      "skipping CmBacktrace ***\n", (unsigned long)sp);
+        }
+    }
+
+    if (fault_lr & (1UL << 2))
+    {
+        /* 用户态线程（PSP 活跃）—— 终止整个 task */
+        mk_thread_t *self = mk_thread_get_current();
+        mk_task_t *task = self ? self->tk : NULL;
+
+        /*
+         * 安全检查：若故障线程没有关联的 task，或 task pid 无效，
+         * 则只杀当前线程，避免误杀内核资源。
+         */
+        if (!task || task->pid < 0)
+        {
+            mk_printk("\n*** Killing current thread (no valid task) ***\n");
+            fault_kill_current_thread();
+            return;
+        }
+
+        /*
+         * 遍历 task 的所有线程，对非当前非 IDLE 线程
+         * 调用 mk_thread_delete 设置 deferred_cb。
+         */
+        {
+            mk_thread_t *th;
+
+            mk_slist_foreach(th, &task->thread_list, kobj.task_node)
+            {
+                if (th == self)
+                    continue;
+
+                if (mk_thread_get_status(th) & MK_THREAD_IDLE)
+                    continue;
+
+                mk_thread_delete(th);
+            }
+        }
+
+        mk_printk("\n*** Killing user task (pid=%d) due to fault ***\n",
+                  (int)task->pid);
+
+        fault_kill_current_thread();
+    }
+    else
+    {
+        /* 内核或中断上下文 —— 不可恢复，挂起系统 */
+        mk_printk("\n*** Fault in kernel/ISR context — system halted ***\n");
+        while (1)
+            ;
+    }
 }

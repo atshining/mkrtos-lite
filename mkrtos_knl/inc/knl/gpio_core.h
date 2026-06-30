@@ -224,6 +224,7 @@ struct mk_gpio_chip
     mk_gpio_pin_config_t      pin_cfgs[GPIO_PINS_PER_CHIP]; /**< 引脚配置缓存 */
     uint16_t               intr_pending;  /**< 中断待处理位掩码 */
     mk_chardev_t              dev;           /**< 嵌入式字符设备 */
+    mk_atomic_t               open_count;    /**< 打开计数，0 时才 deinit */
 };
 
 /** @brief flags 位定义 */

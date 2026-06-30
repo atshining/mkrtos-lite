@@ -77,6 +77,7 @@ void thread_sche_arch(void);
 void thread_sche_arch_direct(void);
 void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0);
 void thread_exit_arch(void);
+void fault_kill_current_thread(void);
 void sched_defer_cleanup(mk_thread_t *dying);
 
 /**

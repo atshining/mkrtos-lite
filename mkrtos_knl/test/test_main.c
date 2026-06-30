@@ -24,6 +24,7 @@ void ramblk_reset(void);
  */
 extern test_suite_t chardev_test_suite;
 extern test_suite_t thread_test_suite;
+extern test_suite_t task_test_suite;
 extern test_suite_t mm_chain_test_suite;
 extern test_suite_t mutex_test_suite;
 extern test_suite_t semaphore_test_suite;
@@ -97,6 +98,7 @@ static const test_suite_t *test_suites[] = {
     &mpu_mem_test_suite,
     &chardev_test_suite,
     &thread_test_suite,
+//     &task_test_suite,
     &mm_chain_test_suite,
     &timer_test_suite,
     &posix_timer_test_suite,

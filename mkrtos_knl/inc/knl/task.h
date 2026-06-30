@@ -59,6 +59,9 @@ static inline char *mk_task_get_name(mk_task_t *task)
     return mk_kobject_get_name(&task->kobj);
 }
 
+/* PID 管理器早期初始化（幂等，必须在 mk_knl_task_init 之前调用） */
+void mk_pid_manager_init(void);
+
 void mk_task_attach_thread(mk_task_t *task, mk_thread_t *th);
 
 /**
@@ -94,3 +97,7 @@ void mk_task_sync_cleanup(mk_task_t *task);
 /* dead task 回收（由 idle 线程调用） */
 void mk_task_mark_dead(mk_task_t *task);
 void mk_task_reap_dead(void);
+
+/* Task 查找与终止 */
+mk_task_t *mk_task_find_by_pid(pid_t pid);
+void mk_task_kill(mk_task_t *task);

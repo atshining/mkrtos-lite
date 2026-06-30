@@ -29,16 +29,17 @@ void thread_sche_arch(void)
     preemption();
 }
 /**
- * @brief 架构相关的线程退出处理函数
+ * @brief 线程退出的公共逻辑
  *
- * 在线程退出时执行架构特定的清理操作。
- * 线程的内存不在此时释放，而是延迟到 schde_to() 中
- * （线程上下文已完全保存后）安全释放，避免 use-after-free。
+ * 标记当前线程为 DYING、从就绪队列移除、加入僵尸队列、触发 PendSV。
+ * 线程的 TCB 和内核栈由 idle 线程通过 sched_reap_zombies 延迟回收。
  *
- * @param 无x
- * @return 无（永远不返回）
+ * 调用者根据上下文选择返回或死循环：
+ * - thread_exit_arch:  调用后 while(1) 兜底（线程正常退出路径）
+ * - fault_kill_current_thread: 调用后 return（fault handler ISR 路径，
+ *   由 BX LR 异常返回尾链 PendSV）
  */
-void thread_exit_arch(void)
+static void thread_exit_common(void)
 {
     mword_t status;
     mk_thread_t *cur_th = mk_thread_get_current();
@@ -64,12 +65,28 @@ void thread_exit_arch(void)
      */
     sched_defer_cleanup(cur_th);
 
-    /* 触发上下文切换，不会返回 */
+    /* 触发上下文切换 */
     mk_thread_schedule();
     mk_cpulock_set(status);
+}
+
+/**
+ * @brief 架构相关的线程退出处理函数（正常退出路径）
+ *
+ * 在线程的入口函数返回或被 mk_thread_delete 调用时执行。
+ * 调用 thread_exit_common() 完成退出标记和 PendSV 触发，
+ * 然后进入死循环兜底 — PendSV 应在 mk_thread_schedule()
+ * 返回后立即触发，正常不会到达 while(1)。
+ *
+ * @return 无（永远不返回）
+ */
+void thread_exit_arch(void)
+{
+    thread_exit_common();
 
     /*
-     * 正常情况下 PendSV 在此处立即触发，永远不会到达下面的代码。
+     * 正常情况下 PendSV 在 mk_thread_schedule() 返回后立即触发
+     * （尾链或抢占），永远不会到达下面的代码。
      * 如果因任何原因 PendSV 未能触发（如就绪队列为空），
      * 死循环防止当前函数返回后递归重入自身导致栈溢出 HardFault。
      */
@@ -78,6 +95,20 @@ void thread_exit_arch(void)
         /* PendSV 触发前不应到达此处 */
         cpu_sleep();
     }
+}
+
+/**
+ * @brief 从 fault handler (ISR/Handler 模式) 中强制终止当前线程
+ *
+ * 与 thread_exit_arch 逻辑相同但不死循环 — 调用后返回 fault handler，
+ * 由 BX LR 异常返回触发 PendSV 尾链接管下一线程。
+ *
+ * 仅在 mkrtos_fault_handler_finish 确认故障发生在用户态 (PSP) 后调用。
+ */
+void fault_kill_current_thread(void)
+{
+    thread_exit_common();
+    /* 返回 fault handler → BX LR 异常返回 → PendSV 尾链 */
 }
 void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0)
 {

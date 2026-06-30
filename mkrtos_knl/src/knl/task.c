@@ -8,6 +8,7 @@
 #include <util.h>
 #include <auto_call.h>
 #include <err.h>
+#include <cpulock.h>
 #if IS_ENABLED(CONFIG_VFS)
 #include <vfs.h>
 #endif
@@ -18,6 +19,30 @@
 #include <mpu_mem.h>
 
 static mk_pid_m_t pid_manager;
+static bool_t pid_manager_inited = FALSE;
+
+static void pid_m_init(mk_pid_m_t *pid_m);
+
+/**
+ * @brief PID 管理器早期初始化（幂等）
+ *
+ * 必须在 mk_knl_task_init() 使用 pid_m_alloc_unlock 之前调用。
+ * 通过 mk_sys_auto_call_init() 的二次调用由 pid_manager_inited 守卫保护，
+ * 避免 memset 清除已分配给 knl_task 的 bit[0]。
+ */
+void mk_pid_manager_init(void)
+{
+    if (pid_manager_inited)
+        return;
+    pid_m_init(&pid_manager);
+    pid_manager_inited = TRUE;
+}
+
+static void pid_manager_auto_init(void)
+{
+    mk_pid_manager_init();
+}
+MK_INIT_KOBJ(pid_manager_auto_init);
 
 /* ================================================================
  * 已死亡 task 列表 — 由 idle 线程统一回收
@@ -76,11 +101,6 @@ void pid_m_init(mk_pid_m_t *pid_m)
     mk_mutex_init(&pid_m->lock);
 }
 
-static void pid_manager_init(void)
-{
-    pid_m_init(&pid_manager);
-}
-MK_INIT_KOBJ(pid_manager_init);
 pid_t pid_m_alloc_unlock(mk_pid_m_t *pid_m, mk_task_t *tk)
 {
     for (size_t i = 0; i < MK_SYS_PID_MAX; i++)
@@ -418,5 +438,87 @@ void mk_task_sync_cleanup(mk_task_t *task)
 
             mk_kobject_release_dec_and_check(kobj);
         }
+    }
+}
+
+/* ================================================================
+ * Task 查找与终止
+ * ================================================================ */
+
+struct find_task_by_pid_ctx {
+    pid_t pid;
+    mk_task_t *result;
+};
+
+static bool_t task_find_by_pid_cb(mk_kobject_t *kobj, void *arg)
+{
+    struct find_task_by_pid_ctx *ctx = (struct find_task_by_pid_ctx *)arg;
+    mk_task_t *task = container_of(kobj, mk_task_t, kobj);
+
+    if (task->pid == ctx->pid)
+    {
+        ctx->result = task;
+        return FALSE; /* 停止遍历 */
+    }
+    return TRUE;
+}
+
+/**
+ * @brief 按 PID 查找 task
+ *
+ * 遍历全局 MK_TASK_KOBJ_TYPE 列表匹配 pid。
+ *
+ * @param pid 进程 ID
+ * @return 找到返回 mk_task_t*，未找到返回 NULL
+ */
+mk_task_t *mk_task_find_by_pid(pid_t pid)
+{
+    struct find_task_by_pid_ctx ctx = { .pid = pid, .result = NULL };
+
+    mk_kobject_foreach(MK_TASK_KOBJ_TYPE, task_find_by_pid_cb, &ctx);
+    return ctx.result;
+}
+
+/**
+ * @brief 杀死指定 task 中的所有线程
+ *
+ * 遍历 task->thread_list，对每个非当前、非 IDLE 的线程调用
+ * mk_thread_delete（设置 deferred_cb + 必要时 force_wakeup）。
+ *
+ * 若当前线程属于此 task，最后调用 mk_thread_delete(self)
+ * 触发 thread_exit_arch，永不返回。
+ *
+ * cpulock 保护遍历期间 thread_list 不被并发修改。
+ *
+ * @param task 目标 task
+ */
+void mk_task_kill(mk_task_t *task)
+{
+    if (!task)
+        return;
+
+    mk_thread_t *th;
+    mk_thread_t *self = mk_thread_get_current();
+
+    mword_t s = mk_cpulock_lock();
+
+    mk_slist_foreach(th, &task->thread_list, kobj.task_node)
+    {
+        if (th == self)
+            continue;
+
+        if (mk_thread_get_status(th) & MK_THREAD_IDLE)
+            continue;
+
+        mk_thread_delete(th);
+    }
+
+    mk_cpulock_set(s);
+
+    /* 若当前线程属于此 task，最后自杀（永不返回） */
+    if (self->tk == task)
+    {
+        mk_thread_delete(self);
+        __builtin_unreachable();
     }
 }
