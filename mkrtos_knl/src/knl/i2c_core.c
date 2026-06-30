@@ -9,6 +9,7 @@
  *
  */
 #include <i2c_core.h>
+#include <uaccess.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
@@ -653,7 +654,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         const mk_i2c_config_t *cfg;
 
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_i2c_config_t))) return -EFAULT;
         cfg = (const mk_i2c_config_t *)arg;
 
         if (cfg->speed != I2C_SPEED_STANDARD &&
@@ -679,7 +680,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case MK_I2C_IOC_GET_CONFIG:
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_i2c_config_t))) return -EFAULT;
         *(mk_i2c_config_t *)arg = bus->config;
         return 0;
 
@@ -688,16 +689,38 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         mk_i2c_transfer_t *xfer;
         int i;
+        int num;   /* 局部拷贝，防止 TOCTOU */
 
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_i2c_transfer_t))) return -EFAULT;
         xfer = (mk_i2c_transfer_t *)arg;
-        if (!xfer->msgs || xfer->num <= 0) return -EINVAL;
+        num  = xfer->num;  /* 拷贝到局部变量，防止同 task 其他线程篡改 */
+        if (!xfer->msgs || num <= 0) return -EINVAL;
 
-        for (i = 0; i < xfer->num; i++)
+        /* 校验消息数组本身，防止 num * sizeof 整数溢出 */
+        if ((size_t)num > (size_t)(-1) / sizeof(mk_i2c_msg_t))
+            return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, xfer->msgs, (size_t)num * sizeof(mk_i2c_msg_t)))
+            return -EFAULT;
+
+        for (i = 0; i < num; i++)
+        {
             if (!xfer->msgs[i].buf || xfer->msgs[i].len == 0)
                 return -EINVAL;
 
-        return mk_i2c_transfer(bus, xfer->msgs, xfer->num, bus->dev.flags);
+            /* 校验每个消息的数据缓冲区 */
+            if (xfer->msgs[i].flags & I2C_M_RD)
+            {
+                if (mk_access_ok(VERIFY_WRITE, xfer->msgs[i].buf, xfer->msgs[i].len))
+                    return -EFAULT;
+            }
+            else
+            {
+                if (mk_access_ok(VERIFY_READ, xfer->msgs[i].buf, xfer->msgs[i].len))
+                    return -EFAULT;
+            }
+        }
+
+        return mk_i2c_transfer(bus, xfer->msgs, num, bus->dev.flags);
     }
 
     /* ---- 中断/轮询模式 ---- */
@@ -705,7 +728,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         int mode;
 
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(int))) return -EFAULT;
         mode = *(const int *)arg;
         if (mode != 0 && mode != 1) return -EINVAL;
 
@@ -729,7 +752,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case MK_I2C_IOC_GET_MODE:
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int))) return -EFAULT;
         *(int *)arg = bus->irq_mode;
         return 0;
 
@@ -737,7 +760,7 @@ static int i2c_chardev_ioctl(void *priv, int cmd, void *arg)
     case MK_I2C_IOC_GET_BUS_INFO:
     {
         mk_i2c_bus_info_t *info;
-        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_i2c_bus_info_t))) return -EFAULT;
         info = (mk_i2c_bus_info_t *)arg;
         info->is_busy = bus->in_progress;
         info->irq_enabled = bus->irq_mode;

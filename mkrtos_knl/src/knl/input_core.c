@@ -9,6 +9,7 @@
  *
  */
 #include <input_core.h>
+#include <uaccess.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
@@ -453,9 +454,9 @@ static int input_chardev_ioctl(void *priv, int cmd, void *arg)
     switch (cmd)
     {
     case MK_INPUT_IOC_GET_INFO:
-        if (!arg)
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_input_info_t)))
         {
-            return -EINVAL;
+            return -EFAULT;
         }
         memcpy(arg, &dev->info, sizeof(mk_input_info_t));
         return 0;
@@ -464,9 +465,9 @@ static int input_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         const uint16_t *range;
 
-        if (!arg)
+        if (mk_access_ok(VERIFY_READ, arg, 4 * sizeof(uint16_t)))
         {
-            return -EINVAL;
+            return -EFAULT;
         }
         range = (const uint16_t *)arg;
 

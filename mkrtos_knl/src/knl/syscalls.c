@@ -15,6 +15,7 @@
 #include <sync_name.h>
 #include <ref.h>
 #include <task.h>
+#include <uaccess.h>
 #include <app.h>
 #include <thread.h>
 #include <wait.h>
@@ -47,6 +48,10 @@ static long sys_open(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     int flags = (int)SYSCALL_ARG1(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+
     return mk_vfs_open(path, flags);
 }
 
@@ -61,6 +66,10 @@ static long sys_read(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     uint8_t *buf = (uint8_t *)(umword_t)SYSCALL_ARG1(entry);
     size_t len = (size_t)SYSCALL_ARG2(entry);
+
+    if (mk_access_ok(VERIFY_WRITE, buf, len))
+        return -EFAULT;
+
     return mk_vfs_read(fd, buf, len);
 }
 
@@ -69,6 +78,10 @@ static long sys_write(entry_frame_t *entry)
     int fd = (int)SYSCALL_ARG0(entry);
     const uint8_t *buf = (const uint8_t *)(umword_t)SYSCALL_ARG1(entry);
     size_t len = (size_t)SYSCALL_ARG2(entry);
+
+    if (mk_access_ok(VERIFY_READ, buf, len))
+        return -EFAULT;
+
     return mk_vfs_write(fd, buf, len);
 }
 
@@ -92,6 +105,12 @@ static long sys_stat(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+    if (mk_access_ok(VERIFY_WRITE, buf, sizeof(struct stat)))
+        return -EFAULT;
+
     return mk_vfs_stat(path, buf);
 }
 
@@ -99,6 +118,10 @@ static long sys_fstat(entry_frame_t *entry)
 {
     int fd = (int)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (mk_access_ok(VERIFY_WRITE, buf, sizeof(struct stat)))
+        return -EFAULT;
+
     return mk_vfs_fstat(fd, buf);
 }
 
@@ -106,24 +129,42 @@ static long sys_lstat(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
     struct stat *buf = (struct stat *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+    if (mk_access_ok(VERIFY_WRITE, buf, sizeof(struct stat)))
+        return -EFAULT;
+
     return mk_vfs_stat(path, buf);
 }
 
 static long sys_mkdir(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+
     return mk_vfs_mkdir(path);
 }
 
 static long sys_rmdir(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+
     return mk_vfs_rmdir(path);
 }
 
 static long sys_unlink(entry_frame_t *entry)
 {
     const char *path = (const char *)(umword_t)SYSCALL_ARG0(entry);
+
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+
     return mk_vfs_unlink(path);
 }
 
@@ -131,6 +172,12 @@ static long sys_rename(entry_frame_t *entry)
 {
     const char *oldpath = (const char *)(umword_t)SYSCALL_ARG0(entry);
     const char *newpath = (const char *)(umword_t)SYSCALL_ARG1(entry);
+
+    if (mk_access_str_ok(oldpath, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+    if (mk_access_str_ok(newpath, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+
     return mk_vfs_rename(oldpath, newpath);
 }
 
@@ -139,6 +186,16 @@ static long sys_poll(entry_frame_t *entry)
     struct pollfd *fds = (struct pollfd *)(umword_t)SYSCALL_ARG0(entry);
     nfds_t nfds = (nfds_t)SYSCALL_ARG1(entry);
     int timeout_ms = (int)SYSCALL_ARG2(entry);
+
+    /* 校验 fds 数组：防止 nfds * sizeof(struct pollfd) 整数溢出 */
+    if (nfds > 0)
+    {
+        if (nfds > (size_t)(-1) / sizeof(struct pollfd))
+            return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, fds, nfds * sizeof(struct pollfd)))
+            return -EFAULT;
+    }
+
     return mk_vfs_poll(fds, nfds, timeout_ms);
 }
 #else
@@ -457,6 +514,9 @@ static long sys_sync_create_named(entry_frame_t *entry)
     if (!name)
         return -EINVAL;
 
+    if (mk_access_str_ok(name, MK_SYNC_NAME_MAX_LEN) < 0)
+        return -EFAULT;
+
     switch (type) {
     case 0: { /* mutex */
         mk_mutex_t *m = mk_mutex_create_named(name, &existed);
@@ -544,6 +604,9 @@ static long sys_sync_open_named(entry_frame_t *entry)
     if (!name)
         return -EINVAL;
 
+    if (mk_access_str_ok(name, MK_SYNC_NAME_MAX_LEN) < 0)
+        return -EFAULT;
+
     switch (type) {
     case 0: ktype = MK_MUTEX_KOBJ_TYPE;        break;
     case 1: ktype = MK_SEMAPHORE_KOBJ_TYPE;    break;
@@ -618,6 +681,10 @@ static long sys_mq_send(entry_frame_t *entry)
         return -EINVAL;
 
     mq = container_of(kobj, mk_message_queue_t, kobj);
+
+    if (mk_access_ok(VERIFY_READ, data, mq->msg_size))
+        return -EFAULT;
+
     return mk_mq_send_timeout_ns(mq, data, timeout_ns);
 }
 
@@ -636,6 +703,10 @@ static long sys_mq_recv(entry_frame_t *entry)
         return -EINVAL;
 
     mq = container_of(kobj, mk_message_queue_t, kobj);
+
+    if (mk_access_ok(VERIFY_WRITE, buf, mq->msg_size))
+        return -EFAULT;
+
     ssize_t ret = mk_mq_recv_timeout_ns(mq, buf, timeout_ns);
     return (long)ret;
 }
@@ -706,6 +777,13 @@ static long sys_thread_create(entry_frame_t *entry)
     /* 参数校验 */
     if (!stack || stack_size < 256)
         return -EINVAL;
+
+    if (mk_access_ok(VERIFY_WRITE, stack, stack_size))
+        return -EFAULT;
+
+    /* 校验入口地址（允许 RAM 或 FLASH 中的代码） */
+    if (!entry_pc || mk_access_ok(VERIFY_READ, entry_pc, 1))
+        return -EFAULT;
 
     tk  = mk_task_get_current();
     cur = mk_thread_get_current();
@@ -1009,14 +1087,10 @@ static long sys_tls_register_slot(entry_frame_t *entry)
     if (!tk->mem.usp_ram)
         return -ENOTSUP;
 
-    umword_t addr = (umword_t)slot_addr;
-    umword_t base = (umword_t)tk->mem.usp_ram;
-    umword_t end  = base + tk->mem.usp_ram_size;
-
-    if (addr < base || addr + 8 > end)
+    if (mk_access_ok(VERIFY_WRITE, slot_addr, sizeof(umword_t)))
         return -EFAULT;
 
-    tk->tls_header_addr = addr;
+    tk->tls_header_addr = (umword_t)slot_addr;
     return 0;
 }
 
@@ -1188,7 +1262,7 @@ static long sys_clock_gettime(entry_frame_t *entry)
     int clk_id = (int)SYSCALL_ARG0(entry);
     struct timespec *ts = (struct timespec *)(umword_t)SYSCALL_ARG1(entry);
 
-    if (!ts)
+    if (mk_access_ok(VERIFY_WRITE, ts, sizeof(struct timespec)))
         return -EFAULT;
 
     if (clk_id == CLOCK_REALTIME)
@@ -1225,7 +1299,7 @@ static long sys_clock_settime(entry_frame_t *entry)
     int clk_id = (int)SYSCALL_ARG0(entry);
     const struct timespec *ts = (const struct timespec *)(umword_t)SYSCALL_ARG1(entry);
 
-    if (!ts)
+    if (mk_access_ok(VERIFY_READ, ts, sizeof(struct timespec)))
         return -EFAULT;
 
     if (clk_id != CLOCK_REALTIME)
@@ -1294,6 +1368,11 @@ static long sys_timer_settime(entry_frame_t *entry)
     mk_kobject_t *kobj;
     mk_posix_timer_t *pt;
 
+    if (mk_access_ok(VERIFY_READ, value, sizeof(struct itimerspec)))
+        return -EFAULT;
+    if (ovalue && mk_access_ok(VERIFY_WRITE, ovalue, sizeof(struct itimerspec)))
+        return -EFAULT;
+
     kobj = mk_task_sync_get(task, handle);
     if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
         return -EINVAL;
@@ -1315,6 +1394,9 @@ static long sys_timer_gettime(entry_frame_t *entry)
     mk_task_t *task = mk_task_get_current();
     mk_kobject_t *kobj;
     mk_posix_timer_t *pt;
+
+    if (mk_access_ok(VERIFY_WRITE, curr, sizeof(struct itimerspec)))
+        return -EFAULT;
 
     kobj = mk_task_sync_get(task, handle);
     if (!kobj || kobj->kobj_type != MK_POSIX_TIMER_KOBJ_TYPE)
@@ -1413,6 +1495,9 @@ static long sys_shm_open(entry_frame_t *entry)
     if (!name)
         return -EINVAL;
 
+    if (mk_access_str_ok(name, MK_SYNC_NAME_MAX_LEN) < 0)
+        return -EFAULT;
+
     return mk_shm_open_by_name(mk_task_get_current(), name, size);
 }
 
@@ -1428,6 +1513,9 @@ static long sys_shm_unlink(entry_frame_t *entry)
 
     if (!name)
         return -EINVAL;
+
+    if (mk_access_str_ok(name, MK_SYNC_NAME_MAX_LEN) < 0)
+        return -EFAULT;
 
     return mk_shm_unlink(name);
 }
@@ -1489,6 +1577,12 @@ static long sys_klog_write(entry_frame_t *entry)
         return -EINVAL;
     if (level < MK_KLOG_ERROR || level > MK_KLOG_VERBOSE)
         return -EINVAL;
+
+    if (mk_access_str_ok(msg, CONFIG_KLOG_LINE_MAX) < 0)
+        return -EFAULT;
+    if (tag && mk_access_str_ok(tag, CONFIG_KLOG_LINE_MAX) < 0)
+        return -EFAULT;
+
     if (!tag)
         tag = "USER";
 
@@ -1779,11 +1873,34 @@ static long sys_posix_spawn(entry_frame_t *entry)
     if (!path)
         return -EINVAL;
 
+#if IS_ENABLED(CONFIG_VFS)
+    if (mk_access_str_ok(path, MK_VFS_MOUNT_PATH_MAX) < 0)
+        return -EFAULT;
+#endif
+
     if (argv)
     {
+        int i;
+
+        /* 先验证 argv 指针数组（最多 32 个参数 + NULL 终止符） */
+        if (mk_access_ok(VERIFY_READ, argv, 33 * sizeof(char *)))
+            return -EFAULT;
+
         for (argc = 0; argv[argc] != NULL; argc++)
             ;
+
+        /* 验证每个参数字符串（在 mk_app_lunch_ext 使用 strlen/memcpy 前） */
+#if IS_ENABLED(CONFIG_VFS)
+        for (i = 0; i < argc; i++)
+        {
+            if (mk_access_str_ok(argv[i], MK_VFS_MOUNT_PATH_MAX) < 0)
+                return -EFAULT;
+        }
+#endif
     }
+
+    if (fa && mk_access_ok(VERIFY_READ, fa, sizeof(mk_spawn_factions_t)))
+        return -EFAULT;
 
     ret = mk_app_lunch_ext(path, argc, argv, fa, &pid);
     if (ret < 0)

@@ -9,6 +9,7 @@
  *
  */
 #include <disp_core.h>
+#include <uaccess.h>
 #include <err.h>
 #include <string.h>
 #include <poll.h>
@@ -368,18 +369,18 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
     switch (cmd)
     {
     case MK_DISP_IOC_GET_INFO:
-        if (!arg)
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_disp_info_t)))
         {
-            ret = -EINVAL;
+            ret = -EFAULT;
             break;
         }
         memcpy(arg, &dev->info, sizeof(mk_disp_info_t));
         break;
 
     case MK_DISP_IOC_SEEK:
-        if (!arg)
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(uint32_t)))
         {
-            ret = -EINVAL;
+            ret = -EFAULT;
             break;
         }
         {

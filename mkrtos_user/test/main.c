@@ -48,6 +48,9 @@ extern const test_suite_t g_suite_shm;
 /* posix_spawn 测试套件 */
 extern const test_suite_t g_suite_spawn;
 
+/* uaccess 系统调用数据校验测试 */
+extern const test_suite_t g_suite_uaccess;
+
 /* pthread 测试套件 */
 extern const test_suite_t g_suite_pthread;
 
@@ -113,6 +116,9 @@ int main(int argc, char *argv[])
     usleep(50000);
 
     run_test_suite(&g_suite_poll, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_uaccess, &total);
     usleep(50000);
 
     run_test_suite(&g_suite_disp, &total);
