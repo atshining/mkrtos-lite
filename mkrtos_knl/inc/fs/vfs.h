@@ -58,6 +58,15 @@ typedef struct mk_vfs_fs_ops
     int (*format)(void *fs_priv, const char *drv_name,
                   int argc, char *argv[]);
     int (*truncate)(void *fs_priv, struct mk_vfs_node *node, off_t size);
+
+    /**
+     * @brief 同步文件数据和元数据到存储设备（可选）
+     *
+     * 若文件系统未实现此回调（NULL），mk_vfs_fsync 返回 0（静默成功）。
+     * littlefs 通过 lfs_file_sync 实现，将缓存数据和元数据 commit 到
+     * 块设备，等效于 close 的刷盘效果但保持文件打开。
+     */
+    int (*sync)(void *fs_priv, struct mk_vfs_file *file);
 } mk_vfs_fs_ops_t;
 
 /* ================================================================
@@ -233,6 +242,7 @@ int mk_vfs_unlink(const char *path);
 int mk_vfs_rename(const char *oldpath, const char *newpath);
 int mk_vfs_truncate(const char *path, off_t size);
 int mk_vfs_ftruncate(int fd, off_t size);
+int mk_vfs_fsync(int fd);
 
 /* 初始化 */
 int mk_vfs_init(void);

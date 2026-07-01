@@ -270,11 +270,19 @@ static void klog_do_flush(void)
 {
     uint8_t buf[128];
     size_t count;
+    size_t flushed_bytes = 0;   /* 本次 flush 实际写入的字节数 */
     umword_t state;
     int ret;
 
-    if (klog_file.fd < 0)
-        return;
+    /*
+     * 若文件描述符无效，尝试恢复（可能是上一次 rotate 或 close/reopen
+     * 时 open 失败导致）。恢复失败则跳过本次 flush，等待下次重试。
+     */
+    if (klog_file.fd < 0) {
+        klog_open_file(klog_file.file_index);
+        if (klog_file.fd < 0)
+            return;
+    }
 
     for (;;) {
         /* 在 spinlock 保护下读取数据 */
@@ -296,6 +304,7 @@ static void klog_do_flush(void)
             break;
         }
 
+        flushed_bytes += (size_t)ret;
         klog_file.current_size += (size_t)ret;
 
         /* 当前文件写满 → 循环到下一个槽位 */
@@ -307,21 +316,24 @@ static void klog_do_flush(void)
     }
 
     /*
-     * 关闭并重新打开文件以强制 littlefs 将缓存 commit 到 SPI Flash。
+     * 仅在有数据被刷出时才通过 fsync 强制 littlefs 将缓存 commit
+     * 到 SPI Flash。与 close/reopen 不同，fsync 保持文件打开，
+     * 避免了 reopen 失败导致 fd 永久失效的风险。
+     * 未实现 fsync 的文件系统（ramfs/devfs）fsync 为 no-op。
      */
-    if (klog_file.fd >= 0)
+    if (flushed_bytes > 0 && klog_file.fd >= 0)
     {
-        int fd = klog_file.fd;
-        klog_file.fd = -1;
-        mk_vfs_close(fd);
-
-        /* 重新以追加模式打开 */
-        klog_open_file(klog_file.file_index);
+        mk_vfs_fsync(klog_file.fd);
     }
 
-    /* 唤醒因 ring buffer 满而阻塞的 mk_klog_write 调用者 */
-    if (mk_wake_up_all(&klog_write_wq)) {
-        mk_thread_schedule();
+    /*
+     * 仅在有数据被刷出（释放了 ring buffer 空间）时才唤醒等待者。
+     * 若 flushed_bytes == 0 则 ring 为空，不可能有写入者阻塞等待。
+     */
+    if (flushed_bytes > 0) {
+        if (mk_wake_up_all(&klog_write_wq)) {
+            mk_thread_schedule();
+        }
     }
 }
 

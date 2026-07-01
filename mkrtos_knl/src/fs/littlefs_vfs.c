@@ -930,6 +930,30 @@ static int littlefs_poll(void *fs_priv, mk_vfs_file_t *file, int events)
     return events & (POLLIN | POLLOUT);
 }
 
+/**
+ * @brief 同步文件数据和元数据到存储设备
+ *
+ * 调用 lfs_file_sync 将 littlefs 内部缓存中的数据 commit 到块设备，
+ * 等效于 close 的持久化效果，但保持文件打开状态。
+ * 目录不支持同步，返回 -EISDIR。
+ */
+static int littlefs_sync(void *fs_priv, mk_vfs_file_t *file)
+{
+    if (!fs_priv || !file || !file->node)
+        return -EINVAL;
+
+    if (file->node->type == MK_VFS_NODE_DIR)
+        return -EISDIR;
+
+    if (!file->priv)
+        return -EIO;
+
+    lfs_t *lfs = littlefs_get_lfs(fs_priv);
+    littlefs_file_priv_t *fp = (littlefs_file_priv_t *)file->priv;
+
+    return lfs_file_sync(lfs, &fp->lf);
+}
+
 static const mk_vfs_fs_ops_t littlefs_ops = {
     .open         = littlefs_open,
     .close        = littlefs_close,
@@ -939,6 +963,7 @@ static const mk_vfs_fs_ops_t littlefs_ops = {
     .lseek        = littlefs_lseek,
     .ioctl        = littlefs_ioctl,
     .poll         = littlefs_poll,
+    .sync         = littlefs_sync,
     .stat         = littlefs_stat,
     .mkdir        = littlefs_mkdir,
     .rmdir        = littlefs_rmdir,

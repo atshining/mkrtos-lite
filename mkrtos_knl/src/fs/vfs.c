@@ -1314,6 +1314,36 @@ int mk_vfs_ftruncate(int fd, off_t size)
     return file->node->ops->truncate(file->node->fs_priv, file->node, size);
 }
 
+int mk_vfs_fsync(int fd)
+{
+    mk_vfs_file_t *file = mk_vfs_fd_get(fd);
+
+    if (!file || !file->node)
+    {
+        return -EBADF;
+    }
+
+    if (!file->node->ops)
+    {
+        return -ENOSYS;
+    }
+
+    /*
+     * fsync 是可选的 — 若文件系统未实现则静默返回成功。
+     * 对于 RAM 文件系统（ramfs/devfs），数据本就在 RAM 中，无需同步。
+     */
+    if (!file->node->ops->sync)
+    {
+        return 0;
+    }
+
+    mk_mutex_lock(&file->lock);
+    int ret = file->node->ops->sync(file->node->fs_priv, file);
+    mk_mutex_unlock(&file->lock);
+
+    return ret;
+}
+
 int mk_vfs_truncate(const char *path, off_t size)
 {
     mk_vfs_node_t *node;
