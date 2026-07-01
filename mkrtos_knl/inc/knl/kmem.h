@@ -70,6 +70,12 @@ struct mk_mem_heap *mk_kmem_get_free_next_locked(struct mk_mem_heap *next,
 void *mk_kmem_alloc_align_locked(size_t size, size_t align);
 
 /**
+ * @brief 从指定空闲块按偏移量分配（调用者已持锁）
+ */
+void *mk_kmem_alloc_from_block_offset_locked(uint32_t block_data_addr,
+                                              size_t size, uint32_t offset);
+
+/**
  * @brief 统计默认堆空闲内存总大小（调用者已持锁）
  */
 size_t mk_kmem_get_free_size_locked(void);

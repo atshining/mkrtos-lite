@@ -882,7 +882,6 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
     void *ptr = NULL;
     int free_slots;
     uint8_t i;
-    umword_t opt_align;
 
     /* ---- 参数校验 ---- */
     if (!task || size == 0 || max_regions == 0 || !regions_out || !count_out)
@@ -904,78 +903,80 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
     }
 
     /*
-     * 计算最优对齐值：取最小覆盖 region 的 sub-region 粒度。
-     * 分配地址对齐到此粒度时，单 region 即可精确覆盖（waste ≤ sub_sz-1）。
-     * 例如 22KB → min_region=32KB → sub_sz=4KB → opt_align=4KB。
-     */
-    {
-        umword_t min_region = align_power_of_2((umword_t)size);
-
-        opt_align = 32;
-        if (min_region >= 256)
-        {
-            opt_align = min_region >> 3; /* sub-region 粒度 */
-        }
-        else if (min_region > 32)
-        {
-            opt_align = min_region;
-        }
-        if (opt_align < 32)
-        {
-            opt_align = 32;
-        }
-    }
-
-    /*
-     * 扫描空闲块 → 实际分配 → MPU 覆盖验证。
+     * 扫描空闲块 → 靶向分配 → MPU 覆盖验证。
      *
-     * 策略：按指定对齐值遍历空闲块，预测 MPU 覆盖 waste，
-     * 选 waste 最小者。扫描与分配在持锁状态下原子完成，
-     * 消除原实现中 scan-allocate 之间的 TOCTOU 竞态窗口。
-     * TOCTOU 验证（mk_mpu_decompose）在锁外进行（纯数学运算）。
+     * 策略：遍历空闲块，每个块以 2 的幂次 offset 步进
+     * （0, 32, 64, 128, 256, ...），尝试不同的 predict_addr
+     * = data_addr + offset。选取 waste 最小的 (块, offset) 组合，
+     * 通过 mk_kmem_alloc_from_block_offset_locked 精确分配。
+     *
+     * 为什么用 offset 而非 ALIGN(data, align)：
+     * 当 data_addr 高度对齐时（如 0x20000000），ALIGN(data, any_align)
+     * 恒等于 data_addr，所有位置退化同一个。而 offset 步进显式地
+     * 移动 predict_addr，打破对齐退化，使多 region 分解的拆分点
+     * 得以暴露。
+     *
+     * 扫描与分配在持锁状态下原子完成。
      */
     {
-        umword_t align;
-        int alloc_ok = 0;
+        struct mk_mem_heap *heap_iter = NULL;
+        uint32_t best_waste = 0xFFFFFFFFUL;
+        mk_mpu_cover_t best_cover;
+        uint32_t best_data_addr = 0;
+        umword_t best_predict_addr = 0;
+        uint32_t best_offset = 0;
+        uint32_t min_alloc_size;
+        int found = 0;
 
         /*
-         * 尝试两级对齐：优先 sub-region 粒度，失败则回退 32 字节。
-         * 两级使用完全相同的扫描-分配-验证流程。
+         * min_alloc_size: offset=0 时的最小需求，
+         * 用作 hope_size 过滤块。更大 offset 需要更多空间，
+         * 在内层循环中单独校验。
          */
-        for (align = opt_align; ; align = 32)
+        min_alloc_size = (uint32_t)ALIGN((umword_t)size + sizeof(size_t), 4);
+
+        /* ---- 持锁：扫描 → 分配（原子操作）---- */
+        mk_kmem_lock();
+
+        /* ---- 扫描：遍历所有空闲块，每块以 offset 步进 ---- */
+        while (1)
         {
-            struct mk_mem_heap *heap_iter = NULL;
-            uint32_t best_waste = 0xFFFFFFFFUL;
-            mk_mpu_cover_t best_cover;
-            int found = 0;
+            struct mk_mem_heap *next_iter = NULL;
+            uint32_t data_addr, blk_size;
+            umword_t offset;
 
-            /* ---- 持锁：扫描 → 分配（原子操作）---- */
-            mk_kmem_lock();
-
-            /* ---- 扫描：选取预测 waste 最小的空闲块 ---- */
-            while (1)
+            heap_iter = mk_kmem_get_free_next_locked(heap_iter,
+                                (int32_t)min_alloc_size,
+                                &data_addr, &blk_size, &next_iter);
+            if (!heap_iter)
             {
-                struct mk_mem_heap *next_iter = NULL;
-                uint32_t data_addr, blk_size;
+                break;
+            }
+
+            /*
+             * 对当前块，以 2 的幂次 offset 步进尝试不同位置。
+             * offset = 0, 32, 64, 128, 256, 512, ...
+             */
+            for (offset = 0;
+                 offset + (umword_t)size <= blk_size;
+                 offset = (offset == 0) ? 32 : (offset << 1))
+            {
                 umword_t predict_addr;
                 int ret;
 
-                heap_iter = mk_kmem_get_free_next_locked(heap_iter, (int32_t)size,
-                                               &data_addr, &blk_size, &next_iter);
-                if (!heap_iter)
-                {
-                    break;
-                }
+                predict_addr = (umword_t)data_addr + offset;
 
-                predict_addr = ALIGN((umword_t)data_addr, align);
                 /*
-                 * 使用持锁时输出的 blk_size，而非在锁外访问
-                 * heap_iter->size，消除 TOCTOU 陈旧数据风险。
+                 * offset > 0 时分配器需切出前缀，要求额外空间。
+                 * offset == 0 时只需 min_alloc_size。
                  */
-                if (predict_addr + size > (umword_t)data_addr + blk_size)
+                if (offset > 0)
                 {
-                    heap_iter = next_iter;
-                    continue;
+                    if (offset < MK_MEM_HEAP_STRUCT_SIZE ||
+                        blk_size < offset + min_alloc_size)
+                    {
+                        continue;
+                    }
                 }
 
                 ret = mk_mpu_decompose(predict_addr, (umword_t)size,
@@ -985,88 +986,94 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
 #endif
                 if (ret <= 0)
                 {
-                    heap_iter = next_iter;
                     continue;
                 }
 
                 if (cover.waste < best_waste)
                 {
-                    best_waste = cover.waste;
-                    best_cover = cover;
-                    found      = 1;
+                    best_waste       = cover.waste;
+                    best_cover       = cover;
+                    best_data_addr   = data_addr;
+                    best_predict_addr = predict_addr;
+                    best_offset      = (uint32_t)offset;
+                    found            = 1;
 
                     if (best_waste == 0)
                     {
-                        break;
+                        goto allocate;
                     }
                 }
-                heap_iter = next_iter;
             }
+            heap_iter = next_iter;
+        }
 
-            if (!found)
-            {
-                mk_kmem_unlock();
-                goto next_align;
-            }
-
-            /* ---- 分配（持锁中，与扫描原子完成）---- */
-            ptr = mk_kmem_alloc_align_locked((size_t)size, align);
-
-            /* ---- 解锁（分配完成）---- */
+        if (!found)
+        {
             mk_kmem_unlock();
+            return NULL;
+        }
 
-            if (!ptr)
-            {
-                goto next_align;
-            }
+    allocate:
+        /*
+         * ---- 从最优块以最优 offset 精确分配 ----
+         *
+         * mk_kmem_alloc_from_block_offset_locked 在 data_addr+offset
+         * 处切分块，释放前缀，返回 predict_addr。
+         */
+        ptr = mk_kmem_alloc_from_block_offset_locked(best_data_addr,
+                                                      (size_t)size,
+                                                      best_offset);
 
-            /* ---- asserts: 分配后基础检查 ---- */
-            assert((umword_t)ptr % 32 == 0);
-            assert((umword_t)ptr + (umword_t)size > (umword_t)ptr);
+        /* ---- 解锁（分配完成）---- */
+        mk_kmem_unlock();
 
-            /* ---- TOCTOU 验证：实际地址的分解方案 ---- */
-            {
-                mk_mpu_cover_t actual_cover;
-                int ret2;
+        if (!ptr)
+        {
+            return NULL;
+        }
 
-                ret2 = mk_mpu_decompose((umword_t)ptr, (umword_t)size,
-                                     max_regions, &actual_cover);
+        /* ---- asserts: 分配后基础检查 ---- */
+        assert((umword_t)ptr + (umword_t)size > (umword_t)ptr);
+        /* ptr == best_predict_addr: offset 分配保证地址一致性 */
+        assert((umword_t)ptr == best_predict_addr);
+        /* 注：ptr 不保证 32 字节对齐，MPU 通过 sub-region 处理 */
+
+        /*
+         * 防御性 TOCTOU 验证 + 一致性断言。
+         * 由于 ptr == best_predict_addr，结果必须匹配 best_cover。
+         */
+        {
+            mk_mpu_cover_t actual_cover;
+            int ret2;
+
+            ret2 = mk_mpu_decompose((umword_t)ptr, (umword_t)size,
+                                 max_regions, &actual_cover);
 #if MPU_MEM_DEBUG
-                mpu_mem_dump_scan(0, (umword_t)ptr, (umword_t)size, ret2);
+            mpu_mem_dump_scan(0, (umword_t)ptr, (umword_t)size, ret2);
 #endif
-                if (ret2 <= 0 || (uint8_t)ret2 > max_regions)
-                {
-                    /* 实际地址不可覆盖，释放并尝试回退对齐 */
-                    mk_kmem_free_align(ptr);
-                    ptr = NULL;
-                    goto next_align;
-                }
-                cover = actual_cover;
-
-                /* ---- asserts: 覆盖方案验证 ---- */
-                assert(cover.count > 0 && cover.count <= max_regions);
-                {
-                    uint8_t ck;
-                    for (ck = 0; ck < cover.count; ck++)
-                    {
-                        const mk_mpu_cover_region_t *cr = &cover.regions[ck];
-                        assert(is_power_of_2(cr->size));
-                        assert(cr->base % cr->size == 0);
-                        assert(cr->srd <= 0xFF);
-                        assert(cr->base + cr->size > (umword_t)ptr);
-                        assert(cr->base < (umword_t)ptr + (umword_t)size);
-                        assert(cr->base + cr->size > cr->base);
-                    }
-                }
-            }
-            break; /* 成功 */
-
-        next_align:
-            if (align == 32)
+            if (ret2 <= 0 || (uint8_t)ret2 > max_regions)
             {
-                return NULL; /* 两级对齐均已尝试，失败 */
+                mk_kmem_free_align(ptr);
+                return NULL;
             }
-            /* 否则继续循环，回退到 32 字节对齐 */
+            cover = actual_cover;
+
+            assert(cover.count == best_cover.count);
+            assert(cover.waste == best_cover.waste);
+            assert(cover.count > 0 && cover.count <= max_regions);
+            {
+                uint8_t ck;
+                for (ck = 0; ck < cover.count; ck++)
+                {
+                    const mk_mpu_cover_region_t *cr = &cover.regions[ck];
+                    assert(is_power_of_2(cr->size));
+                    assert(cr->base % cr->size == 0);
+                    assert(cr->srd <= 0xFF);
+                    assert(cr->base + cr->size > (umword_t)ptr);
+                    assert(cr->base < (umword_t)ptr + (umword_t)size);
+                    assert(cr->base + cr->size > cr->base);
+                }
+            }
         }
     }
 
@@ -1117,7 +1124,6 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
 
     /* ---- asserts: 最终完整性校验 ---- */
     assert(ptr != NULL);
-    assert((umword_t)ptr % 32 == 0);
     assert(*count_out > 0 && *count_out <= max_regions);
     {
         uint8_t ck;

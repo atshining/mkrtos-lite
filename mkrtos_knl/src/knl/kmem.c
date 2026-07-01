@@ -83,6 +83,13 @@ void *mk_kmem_alloc_align_locked(size_t size, size_t align)
     return mk_mem_alloc_align_locked(&mem_manage[0], (uint32_t)size, (uint32_t)align);
 }
 
+void *mk_kmem_alloc_from_block_offset_locked(uint32_t block_data_addr,
+                                              size_t size, uint32_t offset)
+{
+    return mk_mem_alloc_from_block_offset_locked(&mem_manage[0], block_data_addr,
+                                                  (uint32_t)size, offset);
+}
+
 size_t mk_kmem_get_free_size_locked(void)
 {
     return mk_mem_get_free_size_locked(&mem_manage[0]);

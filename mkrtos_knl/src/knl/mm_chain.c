@@ -302,7 +302,138 @@ again_alloc:
 }
 
 /**
- * @brief申请一块对齐内存
+ * @brief 从指定空闲块按偏移量分配（调用者已持锁）
+ *
+ * 显式指定 data_addr 内的偏移量，分裂块为 [前缀:free] [后缀:used]，
+ * 返回 data_addr + offset。用于 MPU 扫描中的 offset 步进：
+ * 当 ALIGN(data_addr, align) 恒等于 data_addr 时，通过显式 offset
+ * 生成不同的 predict_addr，避免位置退化。
+ *
+ * @param[in] _this           内存管理结构
+ * @param[in] block_data_addr 目标空闲块的数据区起始地址
+ * @param[in] size            请求字节数
+ * @param[in] offset          从 data_addr 起的偏移（0 或 ≥ MK_MEM_HEAP_STRUCT_SIZE）
+ * @return data_addr + offset，失败返回 NULL
+ */
+void *mk_mem_alloc_from_block_offset_locked(mk_mem_t *_this,
+                                             uint32_t block_data_addr,
+                                             uint32_t size, uint32_t offset)
+{
+    struct mk_mem_heap *heap;
+    void *mem;
+    uint32_t min_size;
+
+    min_size = ALIGN(size + sizeof(size_t), 4);
+
+    heap = (struct mk_mem_heap *)(block_data_addr - MK_MEM_HEAP_STRUCT_SIZE);
+    mem  = (void *)block_data_addr;
+
+    if (heap->magic != MK_MEM_MAGIC_NUM || heap->used)
+    {
+        return NULL;
+    }
+
+    if (offset == 0)
+    {
+        /* offset = 0: 标准分配（无对齐），返回 data_addr */
+        if (heap->size < min_size)
+        {
+            return NULL;
+        }
+        heap->used = 1;
+
+        /* 可选：切分尾部多余空间 */
+        if (heap->size - min_size > MK_MEM_HEAP_STRUCT_SIZE)
+        {
+            struct mk_mem_heap *r = (struct mk_mem_heap *)((ptr_t)heap
+                + MK_MEM_HEAP_STRUCT_SIZE + min_size);
+            r->next  = heap->next;
+            r->prev  = heap;
+            r->used  = 0;
+            r->magic = MK_MEM_MAGIC_NUM;
+            r->size  = heap->size - min_size - MK_MEM_HEAP_STRUCT_SIZE;
+            r->name[0] = '\0';
+            heap->size = min_size;
+            heap->next->prev = r;
+            heap->next = r;
+            if ((ptr_t)_this->l_heap >= (ptr_t)heap)
+            {
+                _this->l_heap = r;
+            }
+        }
+        else
+        {
+            if ((ptr_t)_this->l_heap >= (ptr_t)heap)
+            {
+                _this->l_heap = heap->next;
+            }
+        }
+
+        strncpy(heap->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
+        heap->name[MK_MEM_HEAP_NAME - 1] = '\0';
+        assert(heap->size >= size);
+        return mem;
+    }
+
+    /* offset > 0: 先标记已用，再切分前缀，最后释放前缀 */
+    if (offset < MK_MEM_HEAP_STRUCT_SIZE ||
+        heap->size < offset + min_size)
+    {
+        return NULL;
+    }
+
+    /*
+     * 标记已用（mem_split_locked 要求 used=1）。
+     * 暂不更新 l_heap — 后续 mem_free_locked(前缀) 会处理。
+     */
+    heap->used = 1;
+    strncpy(heap->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
+    heap->name[MK_MEM_HEAP_NAME - 1] = '\0';
+
+    /*
+     * mem_split_locked(mem, offset) 在 mem + offset 处切分:
+     *   左块: user data = [mem, mem+offset-MK_MEM_HEAP_STRUCT_SIZE) → 随后释放
+     *   右块 (split_addr): user data 从 mem+offset 开始 → 返回给用户
+     */
+    {
+        void *split_addr;
+        struct mk_mem_heap *right;
+
+        split_addr = mem_split_locked(_this, mem, offset);
+        if (split_addr == NULL)
+        {
+            /* split 失败，整体释放（回退 mark-used） */
+            mem_free_locked(_this, mem);
+            return NULL;
+        }
+
+        /* 释放前缀（mem_merge 会更新 l_heap） */
+        mem_free_locked(_this, mem);
+
+        right = (struct mk_mem_heap *)(split_addr - MK_MEM_HEAP_STRUCT_SIZE);
+        if (right->size < size)
+        {
+            mem_free_locked(_this, split_addr);
+            return NULL;
+        }
+
+        /* 可选：从后缀切分尾部多余空间 */
+        if (right->size - min_size > MK_MEM_HEAP_STRUCT_SIZE)
+        {
+            void *tail = mem_split_locked(_this, split_addr,
+                            min_size + MK_MEM_HEAP_STRUCT_SIZE);
+            if (tail)
+            {
+                mem_free_locked(_this, tail);
+            }
+        }
+
+        return split_addr;
+    }
+}
+
+/**
+ * @brief 申请一块对齐内存
  *
  * 公共包装：加锁 → 分配 → 解锁。
  */

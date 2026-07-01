@@ -68,6 +68,16 @@ struct mk_mem_heap *mk_mem_get_free_next_locked(mk_mem_t *_this, struct mk_mem_h
 void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align);
 
 /**
+ * @brief 从指定空闲块按偏移量分配（调用者已持锁）
+ *
+ * 显式指定 data_addr 内的偏移量，分裂块后返回 data_addr + offset。
+ * offset=0 时为标准分配（返回 data_addr）。
+ */
+void *mk_mem_alloc_from_block_offset_locked(mk_mem_t *_this,
+                                             uint32_t block_data_addr,
+                                             uint32_t size, uint32_t offset);
+
+/**
  * @brief 释放内存（调用者已持锁）
  */
 void mem_free_locked(mk_mem_t *_this, void *mem);
