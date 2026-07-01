@@ -204,8 +204,16 @@ static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
 {
     mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
+    int result;
 
     status = mk_cpulock_lock();
+
+    /* 检查互斥锁是否已被销毁（kobj_type 哨兵） */
+    if (mutex->kobj.kobj_type != MK_MUTEX_KOBJ_TYPE)
+    {
+        mk_cpulock_set(status);
+        return -EIDRM;
+    }
 
     /* 快速路径：互斥锁空闲 */
     if (mutex->holder == NULL)
@@ -240,6 +248,13 @@ static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
     }
 
     /* 慢速路径：需要阻塞等待 */
+
+    /*
+     * 增加引用计数防止等待期间互斥锁被 mk_mutex_destroy 释放内存。
+     * 与 condvar/rwlock 保持一致。所有返回路径通过 goto out 释放引用。
+     */
+    mk_kobject_ref_inc(&mutex->kobj);
+
     mutex_add_waiter_sorted(&mutex->wait_list, cur);
 
     /* 优先级继承：提升持有者优先级 */
@@ -248,14 +263,21 @@ static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
     {
         int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
-        /* 异常唤醒：从等待队列移除，降级 holder 优先级，直接返回 */
+        /*
+         * 异常唤醒：检测 kobj_type 哨兵以区分销毁唤醒。
+         * 与 condvar/rwlock/semaphore 保持一致。
+         */
         if (__ret < 0)
         {
             mk_slist_del(&cur->wait_node);
             mk_slist_init(&cur->wait_node);
             mutex_demote_priority(mutex, mutex->holder);
             mk_cpulock_set(status);
-            return (int)__ret;
+            if (mutex->kobj.kobj_type != MK_MUTEX_KOBJ_TYPE)
+                result = -EIDRM;
+            else
+                result = (int)__ret;
+            goto out_release;
         }
     }
 
@@ -264,13 +286,26 @@ static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
      * 可以安全地检查 mutex->holder 判断唤醒原因：
      * - unlock 路径将 mutex->holder 设为当前线程
      * - 超时路径不会
+     * - destroy 路径已将 kobj_type 设为哨兵，此时应返回 -EIDRM
      */
+
+    /* 检查互斥锁是否在等待期间被销毁（哨兵检测） */
+    if (mutex->kobj.kobj_type != MK_MUTEX_KOBJ_TYPE)
+    {
+        mk_slist_del(&cur->wait_node);
+        mk_slist_init(&cur->wait_node);
+        mutex_demote_priority(mutex, mutex->holder);
+        mk_cpulock_set(status);
+        result = -EIDRM;
+        goto out_release;
+    }
 
     if (mutex->holder == cur)
     {
         /* 被 unlock 成功唤醒，已获得互斥锁（已从 wait_list 移除） */
         mk_cpulock_set(status);
-        return 0;
+        result = 0;
+        goto out_release;
     }
 
     /* 超时唤醒：从等待队列中移除自身，降级 holder 优先级 */
@@ -279,7 +314,11 @@ static int mutex_lock_inner(mk_mutex_t *mutex, uint64_t timeout_ns)
     mutex_demote_priority(mutex, mutex->holder);
 
     mk_cpulock_set(status);
-    return -ETIMEDOUT;
+    result = -ETIMEDOUT;
+
+out_release:
+    mk_kobject_release_dec_and_check(&mutex->kobj);
+    return result;
 }
 
 /**
@@ -442,44 +481,68 @@ void mk_mutex_destroy(mk_mutex_t *mutex)
     mk_thread_t *cur = mk_thread_get_current();
     bool_t need_resched = FALSE;
     mword_t status;
+    mk_thread_t *th;
+    int refs;
 
     status = mk_cpulock_lock();
 
-    /* 如果有线程正在等待，唤醒所有等待者 */
-    while (!mk_slist_is_empty(&mutex->wait_list))
-    {
-        mk_slist_head_t *first = mk_slist_first(&mutex->wait_list);
-        mk_thread_t *waiter = container_of(first, mk_thread_t, wait_node);
-
-        mk_slist_del(&waiter->wait_node);
-        mk_slist_init(&waiter->wait_node);
-        mk_timer_stop(&waiter->sleep_timer);
-        mk_thread_set_state(waiter, MK_THREAD_READY);
-        if (mk_scheduler_add(&waiter->sche))
-        {
-            need_resched = TRUE;
-        }
-        if (!need_resched && mk_thread_get_prio(waiter) > mk_thread_get_prio(cur))
-        {
-            need_resched = TRUE;
-        }
-    }
-
-    /* 销毁后若持有者是当前线程，恢复其原始优先级 */
-    if (mutex->holder == cur)
-    {
-        mutex_restore_priority(cur);
-    }
-    mutex->holder = NULL;
-    mk_cpulock_set(status);
-
     /*
-     * 让出 CPU 使被唤醒的等待者有机会运行，
-     * 确保它们在互斥锁内存被释放前安全退出。
+     * 仅在最后一个 handle 被释放（handle_refs == 0，即 mk_task_sync_free
+     * 已将当前 handle 的引用移除且无其他 task 持有 handle）时标记对象
+     * 为已销毁。临时引用（如线程阻塞期间通过 mk_kobject_ref_inc 持有）
+     * 不影响此判断，因为它们不经过 mk_task_sync_alloc/mk_task_sync_free。
      */
-    if (need_resched)
+    refs = mk_kobject_handle_ref_val(&mutex->kobj);
+    if (refs == 0)
     {
-        mk_thread_schedule();
+        /*
+         * 设置 kobj_type 哨兵，确保 mutex_lock_inner 中所有检查点
+         * 都能检测到互斥锁已被销毁。与 mk_condvar_destroy / mk_rwlock_destroy
+         * 保持一致的销毁语义。
+         */
+        mutex->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
+
+        /* 强制唤醒所有等待者 */
+        while (!mk_slist_is_empty(&mutex->wait_list))
+        {
+            th = container_of(mk_slist_first(&mutex->wait_list), mk_thread_t, wait_node);
+            /*
+             * mk_thread_force_wakeup 始终调用 __thread_wakeup_common，
+             * 无条件摘除 wait_node 并设置 MK_THREAD_WAKEUP_FORCE 标志。
+             *
+             * 被唤醒的线程在 mk_schedule_timeout_ns 中检测 FORCE 标志，
+             * 返回 -ECANCELED，经由 mutex_lock_inner 的 ret < 0 路径
+             * 传播给调用者。
+             */
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
+
+        /* 销毁后若持有者是当前线程，恢复其原始优先级 */
+        if (mutex->holder == cur)
+        {
+            mutex_restore_priority(cur);
+        }
+        mutex->holder = NULL;
+
+        mk_cpulock_set(status);
+
+        /*
+         * 让出 CPU 使被唤醒的等待者有机会运行，
+         * 确保它们在互斥锁内存被释放前安全退出。
+         */
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
+    }
+    else
+    {
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 
     /*

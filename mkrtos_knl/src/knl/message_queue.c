@@ -107,39 +107,54 @@ void mk_mq_deinit(mk_message_queue_t *mq)
 {
     bool_t need_resched = FALSE;
     mword_t status;
+    int refs;
 
     status = mk_cpulock_lock();
 
-    /* 唤醒所有接收者 */
-    while (!mk_slist_is_empty(&mq->recv_wait))
+    /*
+     * 仅在最后一个 handle 被释放（handle_refs == 0）时标记对象
+     * 为已销毁。若存在其他 handle，跳过哨兵设置和等待者唤醒。
+     */
+    refs = mk_kobject_handle_ref_val(&mq->kobj);
+    if (refs == 0)
     {
-        bool_t nr = FALSE;
+        /* 强制唤醒所有接收者 */
+        while (!mk_slist_is_empty(&mq->recv_wait))
+        {
+            mk_thread_t *th = container_of(mk_slist_first(&mq->recv_wait), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
 
-        mk_wait_wake_highest_prio(&mq->recv_wait, &nr);
-        need_resched |= nr;
+        /* 强制唤醒所有发送者 */
+        while (!mk_slist_is_empty(&mq->send_wait))
+        {
+            mk_thread_t *th = container_of(mk_slist_first(&mq->send_wait), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
+
+        /* 重置环形缓冲区 */
+        mq->head = 0;
+        mq->tail = 0;
+
+        /* 销毁哨兵 */
+        mq->msg_count = (size_t)-1;
+
+        mk_cpulock_set(status);
+
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
     }
-
-    /* 唤醒所有发送者 */
-    while (!mk_slist_is_empty(&mq->send_wait))
+    else
     {
-        bool_t nr = FALSE;
-
-        mk_wait_wake_highest_prio(&mq->send_wait, &nr);
-        need_resched |= nr;
-    }
-
-    /* 重置环形缓冲区 */
-    mq->head = 0;
-    mq->tail = 0;
-
-    /* 销毁哨兵 */
-    mq->msg_count = (size_t)-1;
-
-    mk_cpulock_set(status);
-
-    if (need_resched)
-    {
-        mk_thread_schedule();
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 }
 
@@ -266,6 +281,7 @@ static int mq_send_inner(mk_message_queue_t *mq, const void *data,
     mword_t status;
     bool_t need_resched = FALSE;
     uint8_t *dst;
+    int result;
 
     status = mk_cpulock_lock();
 
@@ -274,6 +290,13 @@ static int mq_send_inner(mk_message_queue_t *mq, const void *data,
         mk_cpulock_set(status);
         return -EIDRM;
     }
+
+    /*
+     * 增加引用计数防止操作期间消息队列被 mk_mq_destroy 释放内存。
+     * 快慢路径均持有引用，在 out_release 统一释放。
+     * 与 condvar/rwlock/mutex/semaphore 保持一致。
+     */
+    mk_kobject_ref_inc(&mq->kobj);
 
     /* 快速路径：队列未满 */
     if (!mq_is_full(mq))
@@ -285,7 +308,8 @@ static int mq_send_inner(mk_message_queue_t *mq, const void *data,
     if (timeout_ns == 0)
     {
         mk_cpulock_set(status);
-        return -ETIMEDOUT;
+        result = -ETIMEDOUT;
+        goto out_release;
     }
 
     /* 慢速路径：队列满，阻塞等待 */
@@ -294,17 +318,27 @@ static int mq_send_inner(mk_message_queue_t *mq, const void *data,
     {
         int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
+        /*
+         * 异常唤醒：检测哨兵以区分销毁唤醒。
+         * 与 mutex/condvar/rwlock/semaphore 保持一致。
+         */
         if (__ret < 0)
         {
             mk_cpulock_set(status);
-            return (int)__ret;
+            if (mq->msg_count == (size_t)-1)
+                result = -EIDRM;
+            else
+                result = (int)__ret;
+            goto out_release;
         }
     }
 
+    /* 销毁哨兵检测（ret >= 0 路径） */
     if (mq->msg_count == (size_t)-1)
     {
         mk_cpulock_set(status);
-        return -EIDRM;
+        result = -EIDRM;
+        goto out_release;
     }
 
     if (!mq_is_full(mq))
@@ -313,7 +347,8 @@ static int mq_send_inner(mk_message_queue_t *mq, const void *data,
     }
 
     mk_cpulock_set(status);
-    return -ETIMEDOUT;
+    result = -ETIMEDOUT;
+    goto out_release;
 
 do_send:
     /* 环形写入：将 msg_size 字节拷贝到 tail 位置 */
@@ -338,7 +373,11 @@ do_send:
         mk_thread_schedule();
     }
 
-    return 0;
+    result = 0;
+
+out_release:
+    mk_kobject_release_dec_and_check(&mq->kobj);
+    return result;
 }
 
 int mk_mq_send(mk_message_queue_t *mq, const void *data)
@@ -442,13 +481,9 @@ static ssize_t mq_recv_inner(mk_message_queue_t *mq, void *buf,
     mword_t status;
     bool_t need_resched = FALSE;
     ssize_t msg_size;
+    ssize_t result;
 
     status = mk_cpulock_lock();
-
-    if (mq->msg_count > 0 && mq->msg_count != (size_t)-1)
-    {
-        goto do_recv;
-    }
 
     if (mq->msg_count == (size_t)-1)
     {
@@ -456,11 +491,23 @@ static ssize_t mq_recv_inner(mk_message_queue_t *mq, void *buf,
         return -EIDRM;
     }
 
+    /*
+     * 增加引用计数防止操作期间消息队列被 mk_mq_destroy 释放内存。
+     * 快慢路径均持有引用，在 out_release 统一释放。
+     */
+    mk_kobject_ref_inc(&mq->kobj);
+
+    if (mq->msg_count > 0)
+    {
+        goto do_recv;
+    }
+
     /* 非阻塞：队列空，立即返回 */
     if (timeout_ns == 0)
     {
         mk_cpulock_set(status);
-        return -ETIMEDOUT;
+        result = -ETIMEDOUT;
+        goto out_release;
     }
 
     /* 慢速路径：队列空，阻塞等待 */
@@ -469,10 +516,17 @@ static ssize_t mq_recv_inner(mk_message_queue_t *mq, void *buf,
     {
         int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
+        /*
+         * 异常唤醒：检测哨兵以区分销毁唤醒。
+         */
         if (__ret < 0)
         {
             mk_cpulock_set(status);
-            return (ssize_t)__ret;
+            if (mq->msg_count == (size_t)-1)
+                result = -EIDRM;
+            else
+                result = (ssize_t)__ret;
+            goto out_release;
         }
     }
 
@@ -484,11 +538,13 @@ static ssize_t mq_recv_inner(mk_message_queue_t *mq, void *buf,
     if (mq->msg_count == (size_t)-1)
     {
         mk_cpulock_set(status);
-        return -EIDRM;
+        result = -EIDRM;
+        goto out_release;
     }
 
     mk_cpulock_set(status);
-    return -ETIMEDOUT;
+    result = -ETIMEDOUT;
+    goto out_release;
 
 do_recv:
     msg_size = (ssize_t)mq->msg_size;
@@ -515,7 +571,11 @@ do_recv:
         mk_thread_schedule();
     }
 
-    return msg_size;
+    result = msg_size;
+
+out_release:
+    mk_kobject_release_dec_and_check(&mq->kobj);
+    return result;
 }
 
 ssize_t mk_mq_recv(mk_message_queue_t *mq, void *buf)

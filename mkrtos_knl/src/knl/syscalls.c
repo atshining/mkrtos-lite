@@ -561,18 +561,25 @@ static long sys_sync_create_named(entry_frame_t *entry)
     }
 
     handle = mk_task_sync_alloc(task, kobj);
+
+    /*
+     * 释放对象创建/查找时获取的临时引用：
+     * - 已存在：释放 mk_sync_name_lookup 的 lookup 引用
+     * - 新创建：已通过 mk_kobject_list_add 持有引用，无需额外释放
+     */
+    if (existed)
+    {
+        mk_kobject_release_dec_and_check(kobj);
+    }
+
     if (handle < 0)
     {
         /*
-         * 清理策略取决于对象来源：
-         * - 已存在：仅释放 lookup 时增加的引用
+         * alloc 失败时的清理策略：
+         * - 已存在：lookup 引用已在上面释放，无需额外清理
          * - 新创建：移除名称注册 + 全局列表条目
          */
-        if (existed)
-        {
-            mk_kobject_release_dec_and_check(kobj);
-        }
-        else
+        if (!existed)
         {
             mk_sync_name_unregister_for_kobj(kobj);
             mk_kobject_list_remove(kobj);
@@ -622,12 +629,12 @@ static long sys_sync_open_named(entry_frame_t *entry)
         return -ENOENT;
 
     handle = mk_task_sync_alloc(task, kobj);
+
+    /* 释放 mk_sync_name_lookup 获取的引用，无论 alloc 成功与否 */
+    mk_kobject_release_dec_and_check(kobj);
+
     if (handle < 0)
-    {
-        /* 释放 lookup 时获取的引用 */
-        mk_kobject_release_dec_and_check(kobj);
         return handle;
-    }
 
     return handle;
 }

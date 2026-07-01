@@ -53,6 +53,7 @@ typedef struct mk_kobject
     mk_slist_head_t node;   //!< 链表节点，kobject_list使用
     mk_slist_head_t task_node; //!< 线程链表节点，进程使用
     mk_ref_counter_t inc;
+    mk_ref_counter_t handle_refs; //!< task handle 引用计数（不含临时引用）
     mk_kobj_release_t release; //!< 释放函数
     enum mk_knl_obj_type kobj_type; //!< 当前对象类型
 } mk_kobject_t;
@@ -61,6 +62,18 @@ typedef struct mk_kobject
 static inline void mk_kobject_ref_inc(mk_kobject_t *kobj)
 {
     mk_ref_counter_inc(&kobj->inc);
+}
+static inline void mk_kobject_handle_ref_inc(mk_kobject_t *kobj)
+{
+    mk_ref_counter_inc(&kobj->handle_refs);
+}
+static inline void mk_kobject_handle_ref_dec(mk_kobject_t *kobj)
+{
+    mk_ref_counter_dec(&kobj->handle_refs);
+}
+static inline int mk_kobject_handle_ref_val(mk_kobject_t *kobj)
+{
+    return mk_ref_counter_val(&kobj->handle_refs);
 }
 bool_t mk_kobject_release_dec_and_check(mk_kobject_t *kobj);
 
@@ -71,6 +84,7 @@ static inline void mk_kobject_init(mk_kobject_t *kobj, enum mk_knl_obj_type type
 {
     mk_spinlock_init(&kobj->lock);
     mk_ref_counter_init(&kobj->inc);
+    mk_ref_counter_init(&kobj->handle_refs);
     kobj->release = NULL;
     mk_slist_init(&kobj->node);
     mk_slist_init(&kobj->task_node);

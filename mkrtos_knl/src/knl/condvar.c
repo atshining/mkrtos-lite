@@ -264,15 +264,21 @@ static int condvar_wait_inner(mk_condvar_t *cv, mk_mutex_t *mtx, uint64_t timeou
     {
         /*
          * 异常唤醒路径：
-         * - -ECANCELED: 线程被 force_wakeup（线程退出/任务销毁等）
-         * - -EINTR:     线程被 signal_wakeup
+         * - force_wakeup + kobj_type 哨兵 → -EIDRM（销毁唤醒）
+         * - force_wakeup 无哨兵          → -ECANCELED（线程退出等）
+         * - signal_wakeup               → -EINTR
+         *
+         * 与 rwlock/semaphore 保持一致：检测哨兵以区分销毁唤醒。
          */
         mk_slist_del(&cur->wait_node);   /* no-op 若已自循环 */
         mk_slist_init(&cur->wait_node);
 
         mk_cpulock_set(status);
         mk_mutex_lock(mtx);
-        result = (int)ret;
+        if (cv->kobj.kobj_type != MK_CONDVAR_KOBJ_TYPE)
+            result = -EIDRM;
+        else
+            result = (int)ret;
         goto out_release;
     }
 
@@ -280,10 +286,31 @@ static int condvar_wait_inner(mk_condvar_t *cv, mk_mutex_t *mtx, uint64_t timeou
     {
         /*
          * 超时唤醒：mk_schedule_timeout_ns 返回 0 表示超时到期。
-         * 等待者仍在 wait_list 中，需要自行移除。
+         *
+         * wait_node 已被 timeout_wake_cb → __thread_wakeup_common
+         * 从 wait_list 移除并自循环，mk_slist_del / mk_slist_init
+         * 在此为防御性 no-op（处理未来可能更改的唤醒路径）。
+         *
+         * 必须检查 kobj_type 哨兵，因为超时到期与 destroy 之间
+         * 可能存在窗口：thread 被定时器唤醒、加入就绪队列后，
+         * destroy 可在 thread 被调度前发生。
          */
         mk_slist_del(&cur->wait_node);
         mk_slist_init(&cur->wait_node);
+
+        /*
+         * 在开中断重获取 mutex 前检查 destroy 哨兵。
+         * 若 mk_condvar_destroy 已设置 kobj_type = MK_BASE_KOBJ_TYPE，
+         * 返回 -EIDRM 而非 -ETIMEDOUT，保持与 broadcast/signal
+         * 唤醒路径一致的 destroy 检测语义。
+         */
+        if (cv->kobj.kobj_type != MK_CONDVAR_KOBJ_TYPE)
+        {
+            mk_cpulock_set(status);
+            mk_mutex_lock(mtx);
+            result = -EIDRM;
+            goto out_release;
+        }
 
         mk_cpulock_set(status);
         mk_mutex_lock(mtx);
@@ -466,43 +493,60 @@ void mk_condvar_destroy(mk_condvar_t *cv)
     bool_t need_resched = FALSE;
     mword_t status;
     mk_thread_t *th;
+    int refs;
 
     status = mk_cpulock_lock();
 
     /*
-     * 首先设置 kobj_type 哨兵，确保 condvar_wait_inner 中所有
-     * 检查点（包括"已提前唤醒"路径和 mk_schedule_timeout_ns
-     * 返回后的路径）都能检测到条件变量已被销毁。
-     *
-     * 必须在唤醒等待者之前设置，否则在"已提前唤醒"路径中
-     * 可能漏检并返回 0（成功），而非 -EIDRM。
+     * 仅在最后一个 handle 被释放（handle_refs == 0）时标记对象。
+     * 临时引用（如 mk_kobject_ref_inc 持有的线程引用）不影响此判断。
      */
-    cv->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
-
-    /* 唤醒所有等待者 */
-    while (!mk_slist_is_empty(&cv->wait_list))
+    refs = mk_kobject_handle_ref_val(&cv->kobj);
+    if (refs == 0)
     {
-        th = container_of(mk_slist_first(&cv->wait_list), mk_thread_t, wait_node);
         /*
-         * mk_thread_force_wakeup 始终调用 __thread_wakeup_common，
-         * 无条件摘除 wait_node。对非 SUSPEND（RUNNING）线程也安全：
-         * 摘除 wait_node 但跳过就绪队列插入（READY 已置位）。
-         * 被摘除的线程通过 is_wait_node_removed 检测并进入
-         * "已提前唤醒"路径，检查 kobj_type 哨兵后返回 -EIDRM。
+         * 首先设置 kobj_type 哨兵，确保 condvar_wait_inner 中所有
+         * 检查点（包括"已提前唤醒"路径和 mk_schedule_timeout_ns
+         * 返回后的路径）都能检测到条件变量已被销毁。
+         *
+         * 必须在唤醒等待者之前设置，否则在"已提前唤醒"路径中
+         * 可能漏检并返回 0（成功），而非 -EIDRM。
          */
-        if (mk_thread_force_wakeup(th))
-            need_resched |= TRUE;
+        cv->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
+
+        /* 唤醒所有等待者 */
+        while (!mk_slist_is_empty(&cv->wait_list))
+        {
+            th = container_of(mk_slist_first(&cv->wait_list), mk_thread_t, wait_node);
+            /*
+             * mk_thread_force_wakeup 始终调用 __thread_wakeup_common，
+             * 无条件摘除 wait_node。对非 SUSPEND（RUNNING）线程也安全：
+             * 摘除 wait_node 但跳过就绪队列插入（READY 已置位）。
+             * 被摘除的线程通过 is_wait_node_removed 检测并进入
+             * "已提前唤醒"路径，检查 kobj_type 哨兵后返回 -EIDRM。
+             */
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
+
+        mk_cpulock_set(status);
+
+        /*
+         * 让出 CPU 使被唤醒的等待者有机会运行，
+         * 确保它们在条件变量内存被释放前安全退出。
+         */
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
     }
-
-    mk_cpulock_set(status);
-
-    /*
-     * 让出 CPU 使被唤醒的等待者有机会运行，
-     * 确保它们在条件变量内存被释放前安全退出。
-     */
-    if (need_resched)
+    else
     {
-        mk_thread_schedule();
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 
     /*

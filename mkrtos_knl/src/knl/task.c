@@ -15,6 +15,13 @@
 #include <mutex.h>
 #include <semaphore.h>
 #include <message_queue.h>
+#if IS_ENABLED(CONFIG_CONDVAR)
+#include <condvar.h>
+#endif
+#if IS_ENABLED(CONFIG_RWLOCK)
+#include <rwlock.h>
+#endif
+#include <posix_timer.h>
 #include <sync_name.h>
 #include <mpu_mem.h>
 
@@ -304,6 +311,7 @@ int mk_task_sync_alloc(mk_task_t *task, mk_kobject_t *kobj)
                        i % (sizeof(umword_t) * 8));
             task->sync_table[i] = kobj;
             mk_kobject_ref_inc(kobj);
+            mk_kobject_handle_ref_inc(kobj);
             mk_kobject_unlock(&task->kobj, status);
             return i;
         }
@@ -340,7 +348,8 @@ void mk_task_sync_free(mk_task_t *task, int handle)
 
     mk_kobject_unlock(&task->kobj, status);
 
-    /* 释放 mk_task_sync_alloc 时加的引用计数 */
+    /* 释放 mk_task_sync_alloc 时增加的引用计数 */
+    mk_kobject_handle_ref_dec(kobj);
     mk_kobject_release_dec_and_check(kobj);
 }
 
@@ -427,7 +436,7 @@ void mk_task_sync_cleanup(mk_task_t *task)
 
             /*
              * 销毁内核对象（唤醒等待者 + mk_kobject_list_remove 减引用）
-             * 再减一次对应 mk_task_sync_alloc 中的 mk_kobject_ref_inc
+             * 再释放 mk_task_sync_alloc 中的 handle 引用
              */
             if (type == MK_MUTEX_KOBJ_TYPE)
                 mk_mutex_destroy((mk_mutex_t *)kobj);
@@ -435,7 +444,18 @@ void mk_task_sync_cleanup(mk_task_t *task)
                 mk_sem_destroy((mk_semaphore_t *)kobj);
             else if (type == MK_MESSAGE_QUEUE_KOBJ_TYPE)
                 mk_mq_destroy((mk_message_queue_t *)kobj);
+#if IS_ENABLED(CONFIG_CONDVAR)
+            else if (type == MK_CONDVAR_KOBJ_TYPE)
+                mk_condvar_destroy((mk_condvar_t *)kobj);
+#endif
+#if IS_ENABLED(CONFIG_RWLOCK)
+            else if (type == MK_RWLOCK_KOBJ_TYPE)
+                mk_rwlock_destroy((mk_rwlock_t *)kobj);
+#endif
+            else if (type == MK_POSIX_TIMER_KOBJ_TYPE)
+                mk_posix_timer_delete((mk_posix_timer_t *)kobj);
 
+            mk_kobject_handle_ref_dec(kobj);
             mk_kobject_release_dec_and_check(kobj);
         }
     }

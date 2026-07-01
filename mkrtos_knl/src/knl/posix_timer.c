@@ -414,26 +414,48 @@ int mk_posix_timer_delete(mk_posix_timer_t *pt)
 {
     bool_t need_resched = FALSE;
     mword_t status;
+    int refs;
 
     status = mk_cpulock_lock();
 
-    /* 1. 停止内核定时器，保证无后续回调 */
-    mk_timer_stop(&pt->timer);
-
-    /* 2. 设置哨兵值，唤醒所有等待者 */
-    pt->sem_count = -1;
-
-    while (!mk_slist_is_empty(&pt->wait_list))
+    /*
+     * 仅在最后一个 handle 被释放（handle_refs == 0）时标记对象
+     * 为已销毁。若存在其他 handle，跳过定时器停止、哨兵设置和等待者唤醒。
+     */
+    refs = mk_kobject_handle_ref_val(&pt->kobj);
+    if (refs == 0)
     {
-        mk_wait_wake_highest_prio(&pt->wait_list, &need_resched);
+        /* 1. 停止内核定时器，保证无后续回调 */
+        mk_timer_stop(&pt->timer);
+
+        /*
+         * 2. 先设哨兵再强制唤醒，与 condvar/rwlock 的 kobj_type
+         *    哨兵模式一致。等待者在 ret < 0 路径检测 sem_count < 0。
+         */
+        pt->sem_count = -1;
+
+        while (!mk_slist_is_empty(&pt->wait_list))
+        {
+            mk_thread_t *th = container_of(mk_slist_first(&pt->wait_list), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
+
+        mk_cpulock_set(status);
+
+        /* 3. 让出 CPU 使被唤醒的等待者有机会运行 */
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
     }
-
-    mk_cpulock_set(status);
-
-    /* 3. 让出 CPU 使被唤醒的等待者有机会运行 */
-    if (need_resched)
+    else
     {
-        mk_thread_schedule();
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 
     /* 4. 从全局 kobject 列表移除，引用计数归零时自动释放 */
@@ -478,6 +500,7 @@ int mk_posix_timer_wait(mk_posix_timer_t *pt, uint64_t timeout_ns)
 {
     mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
+    int result;
 
     status = mk_cpulock_lock();
 
@@ -496,19 +519,32 @@ int mk_posix_timer_wait(mk_posix_timer_t *pt, uint64_t timeout_ns)
         return -ETIMEDOUT;
     }
 
+    /*
+     * 增加引用计数防止等待期间定时器被 mk_posix_timer_delete 释放内存。
+     * 与 condvar/rwlock/mutex/semaphore 保持一致。
+     */
+    mk_kobject_ref_inc(&pt->kobj);
+
     /* 慢速路径: 加入等待队列，阻塞 */
     mk_wait_add_waiter_prio(&pt->wait_list, cur);
 
     {
         int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
-        /* 异常唤醒: 从等待队列移除 */
+        /*
+         * 异常唤醒：检测哨兵以区分销毁唤醒。
+         * 与 mutex/condvar/rwlock/semaphore 保持一致。
+         */
         if (__ret < 0)
         {
             mk_slist_del(&cur->wait_node);
             mk_slist_init(&cur->wait_node);
             mk_cpulock_set(status);
-            return (int)__ret;
+            if (pt->sem_count < 0)
+                result = -EIDRM;
+            else
+                result = (int)__ret;
+            goto out_release;
         }
     }
 
@@ -526,19 +562,25 @@ int mk_posix_timer_wait(mk_posix_timer_t *pt, uint64_t timeout_ns)
         mk_slist_del(&cur->wait_node);
         mk_slist_init(&cur->wait_node);
         mk_cpulock_set(status);
-        return 0;
+        result = 0;
+        goto out_release;
     }
 
     if (pt->sem_count < 0)
     {
         /* 定时器已被删除 */
         mk_cpulock_set(status);
-        return -EIDRM;
+        result = -EIDRM;
+        goto out_release;
     }
 
     /* 超时唤醒 */
     mk_slist_del(&cur->wait_node);
     mk_slist_init(&cur->wait_node);
     mk_cpulock_set(status);
-    return -ETIMEDOUT;
+    result = -ETIMEDOUT;
+
+out_release:
+    mk_kobject_release_dec_and_check(&pt->kobj);
+    return result;
 }

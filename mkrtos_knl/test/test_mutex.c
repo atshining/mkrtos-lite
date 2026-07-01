@@ -419,6 +419,60 @@ static int test_mutex_named_reopen(void)
 }
 
 /* ================================================================
+ * 测试 L: destroy 唤醒等待者 — 返回 -EIDRM
+ *
+ * waiter 永久等待 mutex，主线程 mk_mutex_destroy 应唤醒
+ * waiter 并返回 -EIDRM。与 condvar/semaphore/rwlock 一致的销毁语义。
+ * ================================================================ */
+
+static mk_mutex_t g_destroy_mtx;
+static volatile int g_destroy_waiter_result;
+static volatile int g_destroy_waiter_done;
+
+static void mtx_destroy_waiter_entry(void *arg)
+{
+    (void)arg;
+    int ret = mk_mutex_lock(&g_destroy_mtx);
+    g_destroy_waiter_result = ret;
+    g_destroy_waiter_done = 1;
+}
+
+static int test_mutex_destroy_wakes_waiters(void)
+{
+    mk_thread_t *waiter;
+
+    mk_mutex_init(&g_destroy_mtx);
+
+    /* 主线程先持有 mutex */
+    mk_mutex_lock(&g_destroy_mtx);
+    g_destroy_waiter_result = 999;
+    g_destroy_waiter_done = 0;
+
+    /* waiter (prio 2) 尝试获取已持有的 mutex → 阻塞 */
+    waiter = mk_thread_create_run(1024, 2, mtx_destroy_waiter_entry, NULL);
+    TEST_ASSERT(waiter != NULL, "waiter thread creation");
+
+    /* 等待 waiter 进入阻塞 */
+    for (volatile int i = 0; i < 1000; i++)
+    {
+        mk_thread_schedule();
+    }
+
+    /* 销毁互斥锁 — waiter 应被唤醒并返回 -EIDRM */
+    mk_mutex_destroy(&g_destroy_mtx);
+
+    while (!g_destroy_waiter_done)
+    {
+        mk_thread_schedule();
+    }
+
+    TEST_ASSERT(g_destroy_waiter_result == -EIDRM,
+                "mk_mutex_destroy should wake waiters with -EIDRM");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件注册
  * ================================================================ */
 
@@ -434,6 +488,7 @@ static test_case_t mutex_tests[] = {
     {"contention", test_mutex_contention},
     {"named_create", test_mutex_named_create},
     {"named_reopen", test_mutex_named_reopen},
+    {"destroy_wakes_waiters", test_mutex_destroy_wakes_waiters},
 };
 
 test_suite_t mutex_test_suite = {

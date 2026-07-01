@@ -1201,6 +1201,102 @@ static int test_named_handle_exhaustion(void)
  * 测试用例和套件
  * ================================================================ */
 
+static int test_sem_destroy_named_cleans_name(void)
+{
+    int sem = sem_create_named("ut_sem_destroy", 0, 5);
+    TEST_ASSERT_OK(sem, "sem_create_named");
+
+    int sem2 = sem_open_named("ut_sem_destroy");
+    TEST_ASSERT_OK(sem2, "second handle");
+
+    TEST_ASSERT_EQ(sem_destroy(sem), 0, "sem_destroy named");
+    TEST_ASSERT_ERRNO(sem_open_named("ut_sem_destroy"), ENOENT, "open after destroy");
+
+    TEST_ASSERT_EQ(sem_post(sem2), 0, "post to sem2 still valid");
+    TEST_ASSERT_EQ(sem_wait(sem2, 100), 0, "wait on sem2 still valid");
+    TEST_ASSERT_EQ(sync_close(sem2), 0, "sync_close sem2");
+
+    return 0;
+}
+
+static int test_condvar_destroy_named_cleans_name(void)
+{
+    int cv = condvar_create_named("ut_cv_destroy");
+    TEST_ASSERT_OK(cv, "condvar_create_named");
+
+    int cv2 = condvar_open_named("ut_cv_destroy");
+    TEST_ASSERT_OK(cv2, "second handle");
+
+    int mtx = mutex_create();
+    TEST_ASSERT_OK(mtx, "mutex_create");
+
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "lock mtx");
+    TEST_ASSERT_EQ(condvar_wait(cv2, mtx, 0), -1, "wait cv2 timeout");
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "unlock mtx");
+
+    TEST_ASSERT_EQ(condvar_destroy(cv), 0, "condvar_destroy named");
+    TEST_ASSERT_ERRNO(condvar_open_named("ut_cv_destroy"), ENOENT, "open after destroy");
+
+    TEST_ASSERT_EQ(mutex_lock(mtx, WAIT_FOREVER), 0, "lock mtx for cv2");
+    TEST_ASSERT_EQ(condvar_wait(cv2, mtx, 0), -1, "wait cv2 still valid");
+    TEST_ASSERT_EQ(mutex_unlock(mtx), 0, "unlock mtx for cv2");
+
+    TEST_ASSERT_EQ(sync_close(cv2), 0, "sync_close cv2");
+    TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
+
+    return 0;
+}
+
+static int test_rwlock_destroy_named_cleans_name(void)
+{
+    int rw = rwlock_create_named("ut_rw_destroy");
+    TEST_ASSERT_OK(rw, "rwlock_create_named");
+
+    int rw2 = rwlock_open_named("ut_rw_destroy");
+    TEST_ASSERT_OK(rw2, "second handle");
+
+    TEST_ASSERT_EQ(rwlock_read_lock(rw2, WAIT_FOREVER), 0, "readlock rw2");
+    TEST_ASSERT_EQ(rwlock_read_unlock(rw2), 0, "readunlock rw2");
+
+    TEST_ASSERT_EQ(rwlock_destroy(rw), 0, "rwlock_destroy named");
+    TEST_ASSERT_ERRNO(rwlock_open_named("ut_rw_destroy"), ENOENT, "open after destroy");
+
+    TEST_ASSERT_EQ(rwlock_read_lock(rw2, WAIT_FOREVER), 0, "readlock rw2 still valid");
+    TEST_ASSERT_EQ(rwlock_read_unlock(rw2), 0, "readunlock rw2 still valid");
+    TEST_ASSERT_EQ(sync_close(rw2), 0, "sync_close rw2");
+
+    return 0;
+}
+
+static int test_mq_destroy_named_cleans_name(void)
+{
+    int mq = mq_create_named("ut_mq_destroy", 2, 4);
+    TEST_ASSERT_OK(mq, "mq_create_named");
+
+    int mq2 = mq_open_named("ut_mq_destroy");
+    TEST_ASSERT_OK(mq2, "second handle");
+
+    /* 通过两个 handle 都能收发消息 */
+    uint32_t val = 42;
+    TEST_ASSERT_EQ(mq_send(mq, &val, WAIT_FOREVER), 0, "send via mq");
+    uint32_t recv;
+    TEST_ASSERT_EQ(mq_recv(mq2, &recv, WAIT_FOREVER), 4, "recv via mq2");
+    TEST_ASSERT_EQ(recv, 42, "data integrity");
+
+    /* sync_close 第一个 handle — 底层对象因 mq2 的引用而继续存活 */
+    TEST_ASSERT_EQ(sync_close(mq), 0, "sync_close mq (first handle)");
+
+    /* mq2 仍持有引用，handle 仍然有效 */
+    val = 99;
+    TEST_ASSERT_EQ(mq_send(mq2, &val, WAIT_FOREVER), 0, "send via mq2 after close");
+    TEST_ASSERT_EQ(mq_recv(mq2, &recv, WAIT_FOREVER), 4, "recv via mq2 after close");
+    TEST_ASSERT_EQ(recv, 99, "data integrity via mq2 after close");
+    TEST_ASSERT_EQ(sync_close(mq2), 0, "sync_close mq2");
+
+    return 0;
+}
+
+
 static const test_case_t sync_tests[] = {
     /* Mutex */
     TEST_CASE(test_mutex_create_destroy),
@@ -1249,6 +1345,10 @@ static const test_case_t sync_tests[] = {
     /* close / destroy 语义 */
     TEST_CASE(test_sync_close_invalidates_handle),
     TEST_CASE(test_mutex_destroy_named_cleans_name),
+    TEST_CASE(test_sem_destroy_named_cleans_name),
+    TEST_CASE(test_condvar_destroy_named_cleans_name),
+    TEST_CASE(test_rwlock_destroy_named_cleans_name),
+    TEST_CASE(test_mq_destroy_named_cleans_name),
     /* 多线程命名对象 */
     TEST_CASE(test_named_mutex_multithread_shared),
     TEST_CASE(test_named_mq_multithread_producer_consumer),

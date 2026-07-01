@@ -109,6 +109,7 @@ static int sem_wait_inner(mk_semaphore_t *sem, uint64_t timeout_ns)
 {
     mk_thread_t *cur = mk_thread_get_current();
     mword_t status;
+    int result;
 
     status = mk_cpulock_lock();
 
@@ -128,18 +129,32 @@ static int sem_wait_inner(mk_semaphore_t *sem, uint64_t timeout_ns)
     }
 
     /* 慢速路径：资源不足，需要阻塞等待 */
+
+    /*
+     * 增加引用计数防止等待期间信号量被 mk_sem_destroy 释放内存。
+     * 与 condvar/rwlock/mutex 保持一致。
+     */
+    mk_kobject_ref_inc(&sem->kobj);
+
     mk_wait_add_waiter_prio(&sem->wait_list, cur);
 
     {
         int64_t __ret = mk_schedule_timeout_ns(timeout_ns);
 
-        /* 异常唤醒：从等待队列移除，直接返回错误 */
+        /*
+         * 异常唤醒：检测哨兵以区分「销毁唤醒」与「线程退出」。
+         * 与 rwlock/condvar 的 kobj_type 哨兵模式一致。
+         */
         if (__ret < 0)
         {
             mk_slist_del(&cur->wait_node);
             mk_slist_init(&cur->wait_node);
             mk_cpulock_set(status);
-            return (int)__ret;
+            if (sem->count < 0)
+                result = -EIDRM;
+            else
+                result = (int)__ret;
+            goto out_release;
         }
     }
 
@@ -154,16 +169,12 @@ static int sem_wait_inner(mk_semaphore_t *sem, uint64_t timeout_ns)
     {
         /* 有可用资源：被 post 唤醒（或超时期间恰好有 post 到达） */
         sem->count--;
-        /*
-         * 安全地从等待队列移除自身：
-         * - 若 mk_sem_post 已移除 → wait_node 为 self-looping → mk_slist_del 是 no-op
-         * - 若超时唤醒但刚好有 post → wait_node 仍在链表中 → 正常移除
-         */
         mk_slist_del(&cur->wait_node);
         mk_slist_init(&cur->wait_node);
 
         mk_cpulock_set(status);
-        return 0;
+        result = 0;
+        goto out_release;
     }
 
     if (sem->count < 0)
@@ -173,7 +184,8 @@ static int sem_wait_inner(mk_semaphore_t *sem, uint64_t timeout_ns)
          * 等待者已被 mk_sem_destroy 从 wait_list 移除，直接返回 -EIDRM。
          */
         mk_cpulock_set(status);
-        return -EIDRM;
+        result = -EIDRM;
+        goto out_release;
     }
 
     /* 超时唤醒：从等待队列中移除自身 */
@@ -181,7 +193,11 @@ static int sem_wait_inner(mk_semaphore_t *sem, uint64_t timeout_ns)
     mk_slist_init(&cur->wait_node);
 
     mk_cpulock_set(status);
-    return -ETIMEDOUT;
+    result = -ETIMEDOUT;
+
+out_release:
+    mk_kobject_release_dec_and_check(&sem->kobj);
+    return result;
 }
 
 /**
@@ -333,31 +349,46 @@ void mk_sem_destroy(mk_semaphore_t *sem)
     bool_t need_resched = FALSE;
     mword_t status;
     mk_thread_t *th;
+    int refs;
 
     status = mk_cpulock_lock();
 
-    /* 如果有线程正在等待，唤醒所有等待者 */
-    while (!mk_slist_is_empty(&sem->wait_list))
+    /*
+     * 仅在最后一个 handle 被释放（handle_refs == 0）时标记对象
+     * 为已销毁。若存在其他 handle（如命名信号量被多个进程打开），
+     * 跳过哨兵设置和等待者唤醒——底层对象仍然有效。
+     */
+    refs = mk_kobject_handle_ref_val(&sem->kobj);
+    if (refs == 0)
     {
-        th = container_of(mk_slist_first(&sem->wait_list), mk_thread_t, wait_node);
-        if (mk_thread_force_wakeup(th))
-            need_resched |= TRUE;
+        /* 强制唤醒所有等待者 */
+        while (!mk_slist_is_empty(&sem->wait_list))
+        {
+            th = container_of(mk_slist_first(&sem->wait_list), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched |= TRUE;
+        }
+
+        /*
+         * 设置 count 为负数作为哨兵，使被唤醒的等待者
+         * 在 sem_wait_inner 中能检测到信号量已被销毁并返回 -EIDRM。
+         */
+        sem->count = -1;
+
+        mk_cpulock_set(status);
+
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
     }
-
-    /*
-     * 设置 count 为负数作为哨兵，使被唤醒的等待者
-     * 在 sem_wait_inner 中能检测到信号量已被销毁并返回 -EIDRM。
-     */
-    sem->count = -1;
-    mk_cpulock_set(status);
-
-    /*
-     * 让出 CPU 使被唤醒的等待者有机会运行，
-     * 确保它们在信号量内存被释放前安全退出。
-     */
-    if (need_resched)
+    else
     {
-        mk_thread_schedule();
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 
     /*

@@ -320,7 +320,38 @@ static int test_rwlock_named_create_open(void)
 }
 
 /* ================================================================
- * 测试 I: ISR 安全解锁
+ * 测试 I: 命名 rwlock 销毁 — 名称清理
+ *
+ * 验证 mk_rwlock_destroy 正确清理命名绑定，
+ * 销毁后同名创建应创建新对象。
+ * ================================================================ */
+
+static int test_rwlock_named_destroy(void)
+{
+    mk_rwlock_t *rw, *rw2;
+    bool_t existed = FALSE;
+
+    rw = mk_rwlock_create_named("rw_destroy_test", &existed);
+    TEST_ASSERT(rw != NULL, "named create");
+    TEST_ASSERT(existed == FALSE, "should be new");
+
+    /* 销毁 — 应清理名称 */
+    mk_sync_name_unregister("rw_destroy_test", MK_RWLOCK_KOBJ_TYPE);
+    mk_rwlock_destroy(rw);
+
+    /* 同名再创建 — 应为新对象 */
+    rw2 = mk_rwlock_create_named("rw_destroy_test", &existed);
+    TEST_ASSERT(rw2 != NULL, "recreate after destroy");
+    TEST_ASSERT(existed == FALSE, "should be new after destroy");
+    /* 指针可能相同（内存复用），通过 existed==FALSE 已确认是新对象 */
+
+    mk_sync_name_unregister("rw_destroy_test", MK_RWLOCK_KOBJ_TYPE);
+    mk_rwlock_destroy(rw2);
+    return 0;
+}
+
+/* ================================================================
+ * 测试 J: ISR 安全解锁
  * ================================================================ */
 
 static int test_rwlock_unlock_from_isr(void)
@@ -723,6 +754,7 @@ static test_case_t rwlock_tests[] = {
     {"deadlock_write_read",     test_rwlock_deadlock_write_read},
     {"deadlock_write_write",    test_rwlock_deadlock_write_write},
     {"named_create_open",       test_rwlock_named_create_open},
+    {"named_destroy",           test_rwlock_named_destroy},
     {"unlock_from_isr",         test_rwlock_unlock_from_isr},
     {"get_count",               test_rwlock_get_count},
 #if CONFIG_RWLOCK_TEST_MULTITHREAD

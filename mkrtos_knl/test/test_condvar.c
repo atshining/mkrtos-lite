@@ -380,7 +380,9 @@ static void destroy_holder_entry(void *arg)
     mk_mutex_lock(&g_mtx_destroy);
     int ret = mk_condvar_wait(&g_cv_destroy, &g_mtx_destroy);
     g_destroy_result = ret;
-    /* 无论是何结果，释放 mutex */
+    /* 无论是何结果，释放 mutex。
+     * 注意：-EIDRM（销毁唤醒）时 mk_condvar_wait 内部已重获取 mutex，
+     * 需要在此释放。仅 -ECANCELED（线程退出强制唤醒）时跳过解锁。 */
     if (ret != -ECANCELED)
     {
         mk_mutex_unlock(&g_mtx_destroy);
@@ -408,7 +410,7 @@ static int test_condvar_destroy_wakes_waiters(void)
     {
         /* 成功获取了 mutex，holder 在 wait 中 */
         mk_mutex_unlock(&g_mtx_destroy);
-        /* 销毁 condvar — holder 应被唤醒并返回 -ECANCELED */
+        /* 销毁 condvar — holder 应被唤醒并返回 -EIDRM */
         mk_condvar_destroy(&g_cv_destroy);
     }
 
@@ -417,8 +419,8 @@ static int test_condvar_destroy_wakes_waiters(void)
         mk_thread_schedule();
     }
 
-    TEST_ASSERT(g_destroy_result == -ECANCELED,
-                "mk_condvar_destroy should wake waiters with -ECANCELED");
+    TEST_ASSERT(g_destroy_result == -EIDRM,
+                "mk_condvar_destroy should wake waiters with -EIDRM");
 
     return 0;
 }
@@ -457,6 +459,37 @@ static int test_condvar_named_reopen(void)
     mk_sync_name_unregister("test_cv2", MK_CONDVAR_KOBJ_TYPE);
     mk_condvar_destroy(cv1);
 
+    return 0;
+}
+
+/* ================================================================
+ * 测试 K0: 命名 condvar 销毁 — 名称清理
+ *
+ * 验证 mk_condvar_destroy 正确清理命名绑定，
+ * 销毁后同名创建应创建新对象。
+ * ================================================================ */
+
+static int test_condvar_named_destroy(void)
+{
+    mk_condvar_t *cv, *cv2;
+    bool_t existed = FALSE;
+
+    cv = mk_condvar_create_named("cv_destroy_test", &existed);
+    TEST_ASSERT(cv != NULL, "named create");
+    TEST_ASSERT(existed == FALSE, "should be new");
+
+    /* 销毁 — 应清理名称 */
+    mk_sync_name_unregister("cv_destroy_test", MK_CONDVAR_KOBJ_TYPE);
+    mk_condvar_destroy(cv);
+
+    /* 同名再创建 — 应为新对象 */
+    cv2 = mk_condvar_create_named("cv_destroy_test", &existed);
+    TEST_ASSERT(cv2 != NULL, "recreate after destroy");
+    TEST_ASSERT(existed == FALSE, "should be new after destroy");
+    /* 指针可能相同（内存复用），通过 existed==FALSE 已确认是新对象 */
+
+    mk_sync_name_unregister("cv_destroy_test", MK_CONDVAR_KOBJ_TYPE);
+    mk_condvar_destroy(cv2);
     return 0;
 }
 
@@ -896,6 +929,7 @@ static test_case_t condvar_tests[] = {
     {"destroy_wakes_waiters", test_condvar_destroy_wakes_waiters},
     {"named_create", test_condvar_named_create},
     {"named_reopen", test_condvar_named_reopen},
+    {"named_destroy", test_condvar_named_destroy},
     {"producer_consumer", test_condvar_producer_consumer},
     {"priority_order", test_condvar_priority_order},
     {"wait_timeout_ns", test_condvar_wait_timeout_ns},

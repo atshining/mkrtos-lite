@@ -602,37 +602,54 @@ void mk_rwlock_destroy(mk_rwlock_t *rw)
     bool_t need_resched = FALSE;
     mword_t status;
     mk_thread_t *th;
+    int refs;
 
     status = mk_cpulock_lock();
 
     /*
-     * 先设置哨兵，使被强制唤醒的线程在 ret < 0 路径中能检测到
-     * kobj_type 已变为 MK_BASE_KOBJ_TYPE 并返回 -EIDRM。
+     * 仅在最后一个 handle 被释放（handle_refs == 0）时标记对象。
+     * 临时引用（如 mk_kobject_ref_inc 持有的线程引用）不影响此判断。
      */
-    rw->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
-
-    /* 异常唤醒所有等待的读者 */
-    while (!mk_slist_is_empty(&rw->read_wait))
+    refs = mk_kobject_handle_ref_val(&rw->kobj);
+    if (refs == 0)
     {
-        th = container_of(mk_slist_first(&rw->read_wait), mk_thread_t, wait_node);
-        if (mk_thread_force_wakeup(th))
-            need_resched = TRUE;
+        /*
+         * 先设置哨兵，使被强制唤醒的线程在 ret < 0 路径中能检测到
+         * kobj_type 已变为 MK_BASE_KOBJ_TYPE 并返回 -EIDRM。
+         */
+        rw->kobj.kobj_type = MK_BASE_KOBJ_TYPE;
+
+        /* 异常唤醒所有等待的读者 */
+        while (!mk_slist_is_empty(&rw->read_wait))
+        {
+            th = container_of(mk_slist_first(&rw->read_wait), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched = TRUE;
+        }
+
+        /* 异常唤醒所有等待的写者 */
+        while (!mk_slist_is_empty(&rw->write_wait))
+        {
+            th = container_of(mk_slist_first(&rw->write_wait), mk_thread_t, wait_node);
+            if (mk_thread_force_wakeup(th))
+                need_resched = TRUE;
+        }
+
+        mk_cpulock_set(status);
+
+        /* 让出 CPU 使被唤醒的等待者有机会运行 */
+        if (need_resched)
+        {
+            mk_thread_schedule();
+        }
     }
-
-    /* 异常唤醒所有等待的写者 */
-    while (!mk_slist_is_empty(&rw->write_wait))
+    else
     {
-        th = container_of(mk_slist_first(&rw->write_wait), mk_thread_t, wait_node);
-        if (mk_thread_force_wakeup(th))
-            need_resched = TRUE;
-    }
-
-    mk_cpulock_set(status);
-
-    /* 让出 CPU 使被唤醒的等待者有机会运行 */
-    if (need_resched)
-    {
-        mk_thread_schedule();
+        /*
+         * 仍有其他 handle 引用此对象：不标记销毁，
+         * 不唤醒等待者。底层对象保持正常运行。
+         */
+        mk_cpulock_set(status);
     }
 
     /* 从全局对象列表移除，引用计数归零时自动释放内存 */
