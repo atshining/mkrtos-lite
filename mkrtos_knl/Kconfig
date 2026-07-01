@@ -113,6 +113,28 @@ config RWLOCK
         deadlock detection (writer cannot re-acquire as reader or
         writer recursively).
 
+config SIGNAL
+    bool "Enable POSIX signal support"
+    default n
+    help
+        Enable POSIX-style signal mechanism (per-task).
+        Supports kill(), sigaction(), sigprocmask(), and sigreturn().
+
+        Signals 1-31 are supported as a 32-bit pending bitmap.  Each
+        task has a signal handler table; each thread has a signal mask.
+        Default actions include task termination for most fatal signals
+        (SIGHUP, SIGINT, SIGKILL, SIGTERM, etc.) and ignore for harmless
+        ones (SIGCHLD, SIGCONT, etc.).  SIGKILL cannot be caught or ignored.
+
+        Signal delivery occurs at the syscall return path (safe point),
+        and the interrupted context is saved in kernel memory rather
+        than on the user stack.
+
+        Adds ~128 bytes per task (sig_pending + sig_handlers[]) and
+        ~92 bytes per thread (sig_mask + saved_signal_ef + ancillary).
+
+        If unsure, say N.
+
 config SYS_SCHE_HZ
     int "System time slice size"
     default 1000

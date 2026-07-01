@@ -89,6 +89,9 @@ extern test_suite_t klog_test_suite;
 #if IS_ENABLED(CONFIG_UART)
 extern test_suite_t uart_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_SIGNAL)
+extern test_suite_t signal_test_suite;
+#endif
 
 
 /**
@@ -161,6 +164,9 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_RTC)
         &rtc_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_SIGNAL)
+        &signal_test_suite,
 #endif
 };
 

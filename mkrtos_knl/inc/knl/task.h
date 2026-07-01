@@ -52,6 +52,11 @@ typedef struct mk_task
 #endif
     mk_kobject_t *sync_table[MK_TASK_SYNC_MAX];                       //!< handle → kobject 映射
     umword_t sync_bitmap[ROUND_UP(MK_TASK_SYNC_MAX, sizeof(umword_t) * 8)]; //!< handle bitmap
+#if IS_ENABLED(CONFIG_SIGNAL)
+    uint32_t sig_pending;                     //!< 待处理信号位图 (bit 1-31)
+    void (*sig_handlers[32])(int);            //!< 信号处理函数指针数组 (idx 0 unused)
+    void (*sig_restorer)(void);               //!< sigreturn 蹦床地址（用户态，所有信号共享）
+#endif
 } mk_task_t;
 
 static inline char *mk_task_get_name(mk_task_t *task)

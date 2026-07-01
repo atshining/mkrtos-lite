@@ -161,6 +161,12 @@ static void thread_init_inner(mk_thread_t *th)
     th->last_sched_ns = 0;
     th->sched_count = 0;
     mk_timer_init(&th->sleep_timer, NULL, NULL);
+#if IS_ENABLED(CONFIG_SIGNAL)
+    th->sig_mask = 0;
+    th->saved_signal_psp = 0;
+    th->current_signal = -1;
+    memset(&th->saved_signal_ef, 0, sizeof(th->saved_signal_ef));
+#endif
 }
 int mk_thread_init(mk_thread_t *th, int prio, int is_lock)
 {
@@ -342,20 +348,22 @@ static bool_t thread_find_by_tid_cb(mk_kobject_t *kobj, void *arg)
     mk_thread_t *th = container_of(kobj, mk_thread_t, kobj);
     if (th->tid == ctx->tid)
     {
+        /* kobject_foreach 锁保护下递增引用，无竞争窗口 */
+        mk_kobject_ref_inc(&th->kobj);
         ctx->result = th;
-        return FALSE; /* 找到，终止遍历 */
+        return FALSE;
     }
-    return TRUE; /* 继续 */
+    return TRUE;
 }
 
 /**
- * @brief 通过全局 TID 查找线程
+ * @brief 通过全局 TID 查找线程（返回已持有引用的指针）
  *
- * 遍历 mk_kobject_foreach(MK_THREAD_KOBJ_TYPE) 查找匹配 tid。
- * 内部持锁，返回的指针在调用者释放锁后可能失效。
+ * 调用者使用完毕后必须调用 mk_kobject_release_dec_and_check(&th->kobj)。
+ * 若需在持有引用期间阻塞（如 pthread_join），应先释放引用再阻塞。
  *
  * @param tid 线程 ID
- * @return 找到返回 mk_thread_t*，未找到返回 NULL
+ * @return 找到返回 mk_thread_t*（已引用），未找到返回 NULL
  */
 mk_thread_t *mk_thread_find_by_tid(int tid)
 {

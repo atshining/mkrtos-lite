@@ -94,6 +94,10 @@
 #define SYS_thread_set_prio    SYSCALL_THREAD_SET_PRIO
 #define SYS_tls_register_slot  SYSCALL_TLS_REGISTER_SLOT
 #define SYS_posix_spawn        SYSCALL_POSIX_SPAWN
+#define SYS_kill               SYSCALL_KILL
+#define SYS_sigaction          SYSCALL_SIGACTION
+#define SYS_sigprocmask        SYSCALL_SIGPROCMASK
+#define SYS_sigreturn          SYSCALL_SIGRETURN
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

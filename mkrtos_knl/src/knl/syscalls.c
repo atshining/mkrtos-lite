@@ -30,6 +30,9 @@
 #include <rtc.h>
 #include <arch.h>
 #endif
+#if IS_ENABLED(CONFIG_SIGNAL)
+#include <signal.h>
+#endif
 
 typedef long (syscall_t)(entry_frame_t *entry);
 
@@ -906,6 +909,7 @@ static long sys_thread_join(entry_frame_t *entry)
     uint64_t timeout_ns = (uint64_t)SYSCALL_ARG1(entry)
                         | ((uint64_t)SYSCALL_ARG2(entry) << 32);
     mk_thread_t *target;
+    mk_semaphore_t *sem;
     int ret;
 
     target = mk_thread_find_by_tid(tid);
@@ -914,25 +918,34 @@ static long sys_thread_join(entry_frame_t *entry)
         return 0;
 
     /* 若目标已死, 无论是否 detached 都返回成功 */
-    if (target->status & MK_THREAD_DEAD)
+    if (target->status & MK_THREAD_DEAD) {
+        mk_kobject_release_dec_and_check(&target->kobj);
         return 0;
+    }
 
-    if (target->detachstate == 1)  /* 存活中的 detached 线程不可 join */
+    if (target->detachstate == 1) {  /* 存活中的 detached 线程不可 join */
+        mk_kobject_release_dec_and_check(&target->kobj);
         return -EINVAL;
+    }
 
-    if (!target->join_sem)
+    sem = target->join_sem;
+    if (!sem) {
+        mk_kobject_release_dec_and_check(&target->kobj);
         return -EINVAL;
+    }
+
+    /*
+     * 阻塞前释放线程引用：目标线程退出后 idle 才能正常回收
+     * 并 post join_sem。sem 本身由目标线程在 thread_release 中
+     * destroy，但 mk_sem_wait_timeout_ns 在 post 之后返回，
+     * 不存在 use-after-free。
+     */
+    mk_kobject_release_dec_and_check(&target->kobj);
+    target = NULL;
 
     /* 阻塞等待目标退出 */
-    ret = mk_sem_wait_timeout_ns(target->join_sem, timeout_ns);
-    if (ret < 0)
-        return ret;
-
-    /* 检查是否被 cancel */
-    if (target->cancel_requested)
-        return -ECANCELED;
-
-    return 0;
+    ret = mk_sem_wait_timeout_ns(sem, timeout_ns);
+    return ret;
 }
 
 /**
@@ -955,6 +968,7 @@ static long sys_thread_detach(entry_frame_t *entry)
 
     if (target->detachstate == 1) {
         mk_cpulock_set(status);
+        mk_kobject_release_dec_and_check(&target->kobj);
         return -EINVAL;
     }
 
@@ -971,6 +985,7 @@ static long sys_thread_detach(entry_frame_t *entry)
     if (sem_to_destroy)
         mk_sem_destroy(sem_to_destroy);
 
+    mk_kobject_release_dec_and_check(&target->kobj);
     return 0;
 }
 
@@ -994,17 +1009,22 @@ static long sys_tls_set_pthread(entry_frame_t *entry)
     int tid = (int)SYSCALL_ARG0(entry);
     void *pthread_ptr = (void *)(umword_t)SYSCALL_ARG1(entry);
     mk_thread_t *target;
+    int took_ref = 0;
 
-    if (tid == 0)
+    if (tid == 0) {
         target = mk_thread_get_current();
-    else
+    } else {
         target = mk_thread_find_by_tid(tid);
+        took_ref = 1;
+    }
 
     if (!target)
         return -ESRCH;
 
     target->pthread_ptr = pthread_ptr;
-    /* TLS 槽由 schde_to 在上下文切换时统一写入 */
+
+    if (took_ref)
+        mk_kobject_release_dec_and_check(&target->kobj);
     return 0;
 }
 
@@ -1018,16 +1038,24 @@ static long sys_tls_get_pthread(entry_frame_t *entry)
 {
     int tid = (int)SYSCALL_ARG0(entry);
     mk_thread_t *target;
+    int took_ref = 0;
+    long ret;
 
-    if (tid == 0)
+    if (tid == 0) {
         target = mk_thread_get_current();
-    else
+    } else {
         target = mk_thread_find_by_tid(tid);
+        took_ref = 1;
+    }
 
     if (!target)
         return -ESRCH;
 
-    return (long)(umword_t)target->pthread_ptr;
+    ret = (long)(umword_t)target->pthread_ptr;
+
+    if (took_ref)
+        mk_kobject_release_dec_and_check(&target->kobj);
+    return ret;
 }
 
 /**
@@ -1049,6 +1077,7 @@ static long sys_thread_cancel(entry_frame_t *entry)
      * __thread_wakeup_common 摘除 wait_node，无论目标是否 SUSPEND) */
     mk_thread_force_wakeup(target);
 
+    mk_kobject_release_dec_and_check(&target->kobj);
     return 0;
 }
 
@@ -1060,16 +1089,24 @@ static long sys_thread_set_prio(entry_frame_t *entry)
     int tid = (int)SYSCALL_ARG0(entry);
     int prio = (int)SYSCALL_ARG1(entry);
     mk_thread_t *target;
+    int took_ref = 0;
+    int ret;
 
-    if (tid == 0)
+    if (tid == 0) {
         target = mk_thread_get_current();
-    else
+    } else {
         target = mk_thread_find_by_tid(tid);
+        took_ref = 1;
+    }
 
     if (!target)
         return -ESRCH;
 
-    return mk_thread_change_prio(target, prio);
+    ret = mk_thread_change_prio(target, prio);
+
+    if (took_ref)
+        mk_kobject_release_dec_and_check(&target->kobj);
+    return ret;
 }
 
 /**
@@ -1901,6 +1938,174 @@ static long sys_posix_spawn(entry_frame_t *entry)
 }
 
 /* ================================================================
+ * POSIX 信号系统调用 (CONFIG_SIGNAL)
+ * ================================================================ */
+
+#if IS_ENABLED(CONFIG_SIGNAL)
+
+/**
+ * @brief kill(pid, sig) — 向进程发送信号
+ */
+static long sys_kill(entry_frame_t *entry)
+{
+    int pid = (int)SYSCALL_ARG0(entry);
+    int sig = (int)SYSCALL_ARG1(entry);
+    mk_task_t *task;
+    int took_ref = 0;
+    int ret;
+
+    if (sig < 1 || sig >= 32)
+        return -EINVAL;
+
+    if (pid == 0 || pid == (int)mk_task_get_current()->pid) {
+        /* 发给自身：当前线程持有引用，不额外取 ref */
+        task = mk_task_get_current();
+    } else {
+        task = mk_task_find_by_pid((pid_t)pid);
+        took_ref = 1;
+    }
+
+    if (!task)
+        return -ESRCH;
+
+    ret = signal_send(task, sig);
+
+    if (took_ref)
+        mk_kobject_release_dec_and_check(&task->kobj);
+    return ret;
+}
+
+/**
+ * @brief sigaction(sig, act, oact) — 设置/获取信号处理动作
+ */
+static long sys_sigaction(entry_frame_t *entry)
+{
+    int sig = (int)SYSCALL_ARG0(entry);
+    const struct sigaction *act = (const struct sigaction *)(umword_t)SYSCALL_ARG1(entry);
+    struct sigaction *oact = (struct sigaction *)(umword_t)SYSCALL_ARG2(entry);
+    mk_task_t *task = mk_task_get_current();
+    struct sigaction kern_act;
+
+    if (sig < 1 || sig >= 32)
+        return -EINVAL;
+
+    /* SIGKILL(9) 的 handler 不可被修改 */
+    if (act && sig == 9)
+        return -EINVAL;
+
+    /* 读取旧值 */
+    if (oact) {
+        if (mk_access_ok(VERIFY_WRITE, oact, sizeof(*oact)) < 0)
+            return -EFAULT;
+
+        oact->sa_handler = task->sig_handlers[sig];
+        oact->sa_flags = 0;
+        oact->sa_restorer = task->sig_restorer;
+    }
+
+    /* 设置新值 */
+    if (act) {
+        if (mk_access_ok(VERIFY_READ, act, sizeof(*act)) < 0)
+            return -EFAULT;
+
+        kern_act = *act;
+        task->sig_handlers[sig] = kern_act.sa_handler;
+
+        /* 若提供了 restorer，更新 task 级 restorer */
+        if (kern_act.sa_restorer)
+            task->sig_restorer = kern_act.sa_restorer;
+    }
+
+    return 0;
+}
+
+/**
+ * @brief sigprocmask(how, set, oset) — 操作线程信号屏蔽字
+ */
+static long sys_sigprocmask(entry_frame_t *entry)
+{
+    int how = (int)SYSCALL_ARG0(entry);
+    uint32_t set = (uint32_t)SYSCALL_ARG1(entry);
+    uint32_t *oset = (uint32_t *)(umword_t)SYSCALL_ARG2(entry);
+    mk_thread_t *cur = mk_thread_get_current();
+
+    /* 读取旧值 */
+    if (oset) {
+        if (mk_access_ok(VERIFY_WRITE, oset, sizeof(uint32_t)) < 0)
+            return -EFAULT;
+        *oset = cur->sig_mask;
+    }
+
+    /* 应用新屏蔽字 */
+    switch (how) {
+    case SIG_BLOCK:
+        cur->sig_mask |= set;
+        break;
+    case SIG_UNBLOCK:
+        cur->sig_mask &= ~set;
+        break;
+    case SIG_SETMASK:
+        cur->sig_mask = set;
+        break;
+    default:
+        return -EINVAL;
+    }
+
+    /* SIGKILL(9) 始终不可屏蔽 */
+    cur->sig_mask &= ~(1UL << 9);
+
+    return 0;
+}
+
+/**
+ * @brief sigreturn() — 从信号 handler 返回，恢复中断前的上下文
+ */
+static long sys_sigreturn(entry_frame_t *entry)
+{
+    mk_thread_t *cur = mk_thread_get_current();
+    uint32_t psp;
+    uint32_t *psp_hw;
+    long saved_r0;
+
+    if (cur->current_signal < 0)
+        return -EINVAL;
+
+    psp = cur->saved_signal_psp;
+    psp_hw = (uint32_t *)psp;
+
+    /*
+     * 恢复用户 PSP 硬件帧：
+     * 将保存的 ef_hard 写回 PSP 栈帧，
+     * 供 syscall_ret_user 的 BX LR 硬件弹出。
+     */
+    psp_hw[0] = cur->saved_signal_ef.ef_hard.rg0[0];  /* r0 */
+    psp_hw[1] = cur->saved_signal_ef.ef_hard.rg0[1];  /* r1 */
+    psp_hw[2] = cur->saved_signal_ef.ef_hard.rg0[2];  /* r2 */
+    psp_hw[3] = cur->saved_signal_ef.ef_hard.rg0[3];  /* r3 */
+    psp_hw[4] = cur->saved_signal_ef.ef_hard.r12;
+    psp_hw[5] = cur->saved_signal_ef.ef_hard.lr;
+    psp_hw[6] = cur->saved_signal_ef.ef_hard.pc;
+    psp_hw[7] = cur->saved_signal_ef.ef_hard.xpsr;
+
+    /* 恢复 MSP entry_frame_t：包含 r4-r11 和 ef_hard */
+    *entry = cur->saved_signal_ef;
+    saved_r0 = (long)cur->saved_signal_ef.ef_hard.rg0[0];
+
+    /* 恢复 PSP */
+    arch_set_user_sp(psp);
+
+    /* 清除当前信号屏蔽位，退出 handler 状态 */
+    if (cur->current_signal > 0)
+        cur->sig_mask &= ~(1UL << cur->current_signal);
+    cur->current_signal = -1;
+
+    /* 返回保存的 r0，syscall_entry 会写入 entry->ef_hard.rg0[0] */
+    return saved_r0;
+}
+
+#endif /* CONFIG_SIGNAL */
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -1984,6 +2189,12 @@ syscall_t *syscall_table[] = {
     sys_thread_set_prio,     // 71 SYSCALL_THREAD_SET_PRIO
     sys_tls_register_slot,   // 72 SYSCALL_TLS_REGISTER_SLOT
     sys_posix_spawn,         // 73 SYSCALL_POSIX_SPAWN
+#if IS_ENABLED(CONFIG_SIGNAL)
+    sys_kill,                // 74 SYSCALL_KILL
+    sys_sigaction,           // 75 SYSCALL_SIGACTION
+    sys_sigprocmask,         // 76 SYSCALL_SIGPROCMASK
+    sys_sigreturn,           // 77 SYSCALL_SIGRETURN
+#endif
 };
 
 /* ================================================================
@@ -2027,6 +2238,17 @@ void syscall_entry(entry_frame_t *entry)
         _dmb(ish);
         cb(cur);
     }
+
+    /*
+     * 信号递送检查点：
+     * 在 deferred_cb 之后执行，确保线程未被终止。
+     * 仅在线程不在信号 handler 中时递送（避免嵌套）。
+     */
+#if IS_ENABLED(CONFIG_SIGNAL)
+    if (cur && cur->tk && cur->current_signal < 0) {
+        signal_deliver_pending(cur, cur->tk, entry);
+    }
+#endif
 
     /* 离开系统调用：允许 PendSV 重定向路径再次生效 */
     if (cur)

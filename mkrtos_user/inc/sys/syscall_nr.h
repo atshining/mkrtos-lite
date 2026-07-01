@@ -84,3 +84,9 @@
 #define SYSCALL_THREAD_SET_PRIO    71  /** arg0=tid(0=self), arg1=new_prio */
 #define SYSCALL_TLS_REGISTER_SLOT  72  /** arg0=用户态 tls_header 变量地址 (task 级) */
 #define SYSCALL_POSIX_SPAWN       73  /** arg0=path, arg1=argv, arg2=file_actions, arg3=attr */
+
+/* ---- POSIX 信号 ---- */
+#define SYSCALL_KILL              74  /** arg0=pid, arg1=sig */
+#define SYSCALL_SIGACTION         75  /** arg0=sig, arg1=act_ptr, arg2=oact_ptr */
+#define SYSCALL_SIGPROCMASK       76  /** arg0=how, arg1=set, arg2=oset_ptr */
+#define SYSCALL_SIGRETURN         77  /** 恢复信号中断前的上下文 */

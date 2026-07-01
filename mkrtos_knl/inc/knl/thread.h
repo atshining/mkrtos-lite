@@ -95,6 +95,14 @@ typedef struct mk_thread
     uint64_t runtime_ns;    /* 累计 CPU 运行时间（纳秒） */
     uint64_t last_sched_ns; /* 最近一次被调度切入的时间戳（纳秒） */
     uint32_t sched_count;   /* 调度切入次数 */
+    
+    #if IS_ENABLED(CONFIG_SIGNAL)
+    uint32_t sig_mask;              //!< 每线程信号屏蔽字
+    uint32_t saved_signal_psp;      //!< 信号中断时的 PSP 值
+    entry_frame_t saved_signal_ef;  //!< 保存的完整上下文 (r4-r11 + ef_hard)
+    int current_signal;             //!< 当前正在处理的信号号 (-1 = 无)
+    #endif
+
     umword_t magic;         /* magic — 8字节对齐：sched_count(4B)+magic(4B)=8B */
 } mk_thread_t;
 

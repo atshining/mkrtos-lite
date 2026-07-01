@@ -59,6 +59,7 @@ file(GLOB MALLOC_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/malloc/*.c)
 file(GLOB STDIO_SRCS   ${CMAKE_CURRENT_LIST_DIR}/src/stdio/*.c)
 file(GLOB TIME_SRCS     ${CMAKE_CURRENT_LIST_DIR}/src/time/*.c)
 file(GLOB PTHREAD_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/pthread/*.c)
+file(GLOB SIGNAL_SRCS  ${CMAKE_CURRENT_LIST_DIR}/src/signal/*.c)
 
 # ================================================================
 # 用户态 libc 静态库
@@ -75,6 +76,7 @@ add_library(c STATIC
     ${STDIO_SRCS}
     ${TIME_SRCS}
     ${PTHREAD_SRCS}
+    ${SIGNAL_SRCS}
 )
 
 # 编译前先拷贝头文件

@@ -193,6 +193,11 @@ static void task_init_inner(mk_task_t *task)
 #if IS_ENABLED(CONFIG_VFS)
     vfs_fdtable_init(&task->fdtable);
 #endif
+#if IS_ENABLED(CONFIG_SIGNAL)
+    task->sig_pending = 0;
+    memset(task->sig_handlers, 0, sizeof(task->sig_handlers));
+    task->sig_restorer = NULL;
+#endif
     task->kobj.release = task_release;
     task->pid = -1;
 }
@@ -477,24 +482,24 @@ static bool_t task_find_by_pid_cb(mk_kobject_t *kobj, void *arg)
 
     if (task->pid == ctx->pid)
     {
+        /* kobject_foreach 锁保护下递增引用，无竞争窗口 */
+        mk_kobject_ref_inc(&task->kobj);
         ctx->result = task;
-        return FALSE; /* 停止遍历 */
+        return FALSE;
     }
     return TRUE;
 }
 
 /**
- * @brief 按 PID 查找 task
- *
- * 遍历全局 MK_TASK_KOBJ_TYPE 列表匹配 pid。
+ * @brief 按 PID 查找 task（返回已持有引用的指针）
  *
  * @param pid 进程 ID
- * @return 找到返回 mk_task_t*，未找到返回 NULL
+ * @return task 指针（已引用），或 NULL 未找到
+ * @note 调用者使用完毕后必须 mk_kobject_release_dec_and_check(&task->kobj)
  */
 mk_task_t *mk_task_find_by_pid(pid_t pid)
 {
     struct find_task_by_pid_ctx ctx = { .pid = pid, .result = NULL };
-
     mk_kobject_foreach(MK_TASK_KOBJ_TYPE, task_find_by_pid_cb, &ctx);
     return ctx.result;
 }

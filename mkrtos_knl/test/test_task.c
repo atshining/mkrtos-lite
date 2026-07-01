@@ -44,6 +44,7 @@ static int task_find_by_pid_test(void)
     mk_task_t *found = mk_task_find_by_pid(cur_pid);
     TEST_ASSERT(found == cur,
                 "find_by_pid(cur_pid) should return current task");
+    mk_kobject_release_dec_and_check(&found->kobj);
 
     /* 查找不存在的 PID — 应返回 NULL */
     TEST_ASSERT(mk_task_find_by_pid(-1) == NULL,
@@ -103,6 +104,7 @@ static int task_kill_deferred_cb_test(void)
         mk_task_t *found = mk_task_find_by_pid(target_pid);
         TEST_ASSERT(found == target,
                     "should find task by pid before kill");
+        mk_kobject_release_dec_and_check(&found->kobj);
     }
 
     /* ---- 杀死 target task ---- */

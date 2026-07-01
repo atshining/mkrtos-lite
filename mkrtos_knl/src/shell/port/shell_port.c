@@ -1117,6 +1117,11 @@ static int cmd_kill(int argc, char *argv[])
     shellPrint(s, "kill: terminating task %d (%s)\r\n",
                pid, name ? name : "?");
 
+    /*
+     * mk_task_kill 可能自杀（若 shell 在 target task 中），
+     * 因此调用前释放 find_by_pid 取的引用。
+     */
+    mk_kobject_release_dec_and_check(&task->kobj);
     mk_task_kill(task);
 
     /*
