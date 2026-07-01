@@ -310,6 +310,7 @@ static int gpio_ioctl_set_pin_config(mk_gpio_chip_t *chip, void *arg)
     const mk_gpio_pin_config_t *cfg;
     int ret;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_gpio_pin_config_t)))
         return -EFAULT;
 
@@ -343,8 +344,8 @@ static int gpio_ioctl_get_pin_config(mk_gpio_chip_t *chip, void *arg)
 {
     mk_gpio_pin_config_t *cfg;
 
-    /* VERIFY_WRITE: 内核需要写入结果。用户 RAM 对 task 可读写，
-     * 因此后续 cfg->pin 的读取也在已校验范围内，安全。 */
+    if (!arg) return -EINVAL;
+    /* VERIFY_WRITE 隐含可读 */
     if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_gpio_pin_config_t)))
         return -EFAULT;
 
@@ -368,6 +369,7 @@ static int gpio_ioctl_write_pin(mk_gpio_chip_t *chip, void *arg)
 {
     const mk_gpio_pin_value_t *pv;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_gpio_pin_value_t)))
         return -EFAULT;
 
@@ -395,8 +397,8 @@ static int gpio_ioctl_read_pin(mk_gpio_chip_t *chip, void *arg)
     uint8_t read_val;
     int ret;
 
-    /* VERIFY_WRITE: 内核需要写入 pv->value；对用户 RAM 可读写，
-     * 因此后续 pv->pin 的读取也在已校验范围内，安全。 */
+    if (!arg) return -EINVAL;
+    /* VERIFY_WRITE 隐含可读 */
     if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_gpio_pin_value_t)))
         return -EFAULT;
 
@@ -429,6 +431,7 @@ static int gpio_ioctl_toggle_pin(mk_gpio_chip_t *chip, void *arg)
 {
     const uint8_t *pin;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(uint8_t)))
         return -EFAULT;
 
@@ -454,6 +457,7 @@ static int gpio_ioctl_write_port(mk_gpio_chip_t *chip, void *arg)
 {
     const mk_gpio_port_value_t *pv;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_gpio_port_value_t)))
         return -EFAULT;
 
@@ -476,6 +480,7 @@ static int gpio_ioctl_read_port(mk_gpio_chip_t *chip, void *arg)
     uint16_t val;
     int ret;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_gpio_port_value_t)))
         return -EFAULT;
 
@@ -503,6 +508,7 @@ static int gpio_ioctl_intr_enable(mk_gpio_chip_t *chip, void *arg)
 {
     const mk_gpio_intr_config_t *icfg;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_gpio_intr_config_t)))
         return -EFAULT;
 
@@ -533,6 +539,7 @@ static int gpio_ioctl_intr_disable(mk_gpio_chip_t *chip, void *arg)
 {
     const uint8_t *pin;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(uint8_t)))
         return -EFAULT;
 
@@ -558,6 +565,7 @@ static int gpio_ioctl_intr_get_pending(mk_gpio_chip_t *chip, void *arg)
 {
     uint16_t *pval;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_WRITE, arg, sizeof(uint16_t)))
         return -EFAULT;
 
@@ -576,6 +584,7 @@ static int gpio_ioctl_set_fast(mk_gpio_chip_t *chip, void *arg)
     int enabled;
     int ret;
 
+    if (!arg) return -EINVAL;
     if (mk_access_ok(VERIFY_READ, arg, sizeof(int)))
         return -EFAULT;
 
@@ -806,6 +815,7 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
         break;
 
     case MK_GPIO_IOC_GET_FAST:
+        if (!arg) { ret = -EINVAL; break; }
         if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int)))
         {
             ret = -EFAULT;

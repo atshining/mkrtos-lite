@@ -351,7 +351,7 @@ static int test_poll_null_fds(void)
     errno = 0;
     int ret = poll(NULL, 1, 0);
     TEST_ASSERT_EQ(ret, -1, "poll with NULL fds should return -1");
-    TEST_ASSERT_EQ(errno, EFAULT, "errno should be EINVAL");
+    TEST_ASSERT_EQ(errno, EFAULT, "errno should be EFAULT");
 
     return 0;
 }

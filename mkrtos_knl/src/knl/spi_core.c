@@ -9,7 +9,6 @@
  *
  */
 #include <spi_core.h>
-#include <uaccess.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
@@ -17,6 +16,7 @@
 #include <thread.h>
 #include <util.h>
 #include <auto_call.h>
+#include <uaccess.h>
 
 /**
  * @brief 全局 SPI 总线链表（由 spi_bus_list_lock 保护）
@@ -498,7 +498,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         const mk_spi_config_t *cfg;
 
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_spi_config_t))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_spi_config_t)))
+            return -EFAULT;
         cfg = (const mk_spi_config_t *)arg;
 
         if (cfg->mode != 0x0104) return -EINVAL; /* SPI_Mode_Master */
@@ -518,7 +520,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case MK_SPI_IOC_GET_CONFIG:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_spi_config_t))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_spi_config_t)))
+            return -EFAULT;
         *(mk_spi_config_t *)arg = bus->config;
         return 0;
 
@@ -526,27 +530,25 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     case MK_SPI_IOC_TRANSFER:
     {
         mk_spi_transfer_t *xfer;
-        const uint8_t *tx_buf;
-        uint8_t *rx_buf;
         size_t len;
 
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_spi_transfer_t))) return -EFAULT;
-        xfer   = (mk_spi_transfer_t *)arg;
-        /* 拷贝关键字段到局部变量，防止同 task 其他线程篡改（TOCTOU） */
-        tx_buf = xfer->tx_buf;
-        rx_buf = xfer->rx_buf;
-        len    = xfer->len;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_spi_transfer_t)))
+            return -EFAULT;
+        xfer = (mk_spi_transfer_t *)arg;
+        if (!xfer->tx_buf && !xfer->rx_buf) return -EINVAL;
 
-        if (!tx_buf && !rx_buf) return -EINVAL;
+        /* 拷贝 len 到局部变量，防 TOCTOU */
+        len = xfer->len;
         if (len == 0) return -EINVAL;
 
-        /* 校验传输缓冲区（二级指针） */
-        if (tx_buf && mk_access_ok(VERIFY_READ, tx_buf, len))
+        if (xfer->tx_buf && mk_access_ok(VERIFY_READ, xfer->tx_buf, len))
             return -EFAULT;
-        if (rx_buf && mk_access_ok(VERIFY_WRITE, rx_buf, len))
+        if (xfer->rx_buf && mk_access_ok(VERIFY_WRITE, xfer->rx_buf, len))
             return -EFAULT;
 
-        return mk_spi_transfer(bus, tx_buf, rx_buf, len, bus->dev.flags);
+        return mk_spi_transfer(bus, xfer->tx_buf, xfer->rx_buf,
+                            len, bus->dev.flags);
     }
 
     /* ---- 中断/轮询模式 ---- */
@@ -554,7 +556,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         int mode;
 
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(int))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(int)))
+            return -EFAULT;
         mode = *(const int *)arg;
         if (mode != 0 && mode != 1) return -EINVAL;
 
@@ -578,7 +582,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case MK_SPI_IOC_GET_MODE:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int)))
+            return -EFAULT;
         *(int *)arg = bus->irq_mode;
         return 0;
 
@@ -587,7 +593,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         mk_spi_bus_info_t *info;
 
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_spi_bus_info_t))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_spi_bus_info_t)))
+            return -EFAULT;
         info = (mk_spi_bus_info_t *)arg;
         info->is_busy = bus->in_progress;
         info->irq_enabled = bus->irq_mode;
@@ -606,7 +614,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         mk_spi_config_t new_cfg;
 
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(uint16_t))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(uint16_t)))
+            return -EFAULT;
 
         if (mk_mutex_trylock(&bus->lock))
             return -EBUSY;
@@ -626,7 +636,9 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
     }
 
     case MK_SPI_IOC_GET_SPEED:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(uint16_t))) return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(uint16_t)))
+            return -EFAULT;
         *(uint16_t *)arg = bus->config.prescaler;
         return 0;
 

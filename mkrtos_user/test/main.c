@@ -48,7 +48,7 @@ extern const test_suite_t g_suite_shm;
 /* posix_spawn 测试套件 */
 extern const test_suite_t g_suite_spawn;
 
-/* uaccess 系统调用数据校验测试 */
+/* uaccess 测试套件 */
 extern const test_suite_t g_suite_uaccess;
 
 /* pthread 测试套件 */

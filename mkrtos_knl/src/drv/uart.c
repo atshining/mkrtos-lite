@@ -814,8 +814,8 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     {
     /* ---- 波特率 ---- */
     case MK_UART_IOC_SET_BAUDRATE:
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(uint32_t)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(uint32_t))) return -EFAULT;
         {
             mk_uart_config_t new_cfg = dev->cur_config;
             new_cfg.baudrate = *(const uint32_t *)arg;
@@ -824,22 +824,22 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
         return 0;
 
     case MK_UART_IOC_GET_BAUDRATE:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(uint32_t)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(uint32_t))) return -EFAULT;
         *(uint32_t *)arg = dev->cur_config.baudrate;
         return 0;
 
     /* ---- 完整配置 ---- */
     case MK_UART_IOC_SET_CONFIG:
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_uart_config_t)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(mk_uart_config_t))) return -EFAULT;
         uart_apply_config(dev,
                          (const mk_uart_config_t *)arg);
         return 0;
 
     case MK_UART_IOC_GET_CONFIG:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_uart_config_t)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_uart_config_t))) return -EFAULT;
         *(mk_uart_config_t *)arg = dev->cur_config;
         return 0;
 
@@ -848,9 +848,8 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     {
         mk_uart_buf_info_t *info;
 
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_uart_buf_info_t)))
-            return -EFAULT;
-
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_uart_buf_info_t))) return -EFAULT;
         info = (mk_uart_buf_info_t *)arg;
         info->rx_count = (int)mk_mq_get_count(&dev->rx_mq);
         info->rx_size = CONFIG_UART_RX_BUF_SIZE;
@@ -869,8 +868,8 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     /* ---- TX 模式切换 ---- */
 #if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
     case MK_UART_IOC_SET_TX_MODE:
-        if (mk_access_ok(VERIFY_READ, arg, sizeof(int)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_READ, arg, sizeof(int))) return -EFAULT;
         {
             int mode = *(const int *)arg;
             if (mode != 0 && mode != 1)
@@ -901,8 +900,8 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
         return 0;
 
     case MK_UART_IOC_GET_TX_MODE:
-        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int)))
-            return -EFAULT;
+        if (!arg) return -EINVAL;
+        if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int))) return -EFAULT;
         *(int *)arg = dev->irq_mode ? 1 : 0;
         return 0;
 #endif /* CONFIG_UART_INTERRUPT_TX */

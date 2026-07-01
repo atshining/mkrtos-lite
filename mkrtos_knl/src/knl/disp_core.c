@@ -9,12 +9,12 @@
  *
  */
 #include <disp_core.h>
-#include <uaccess.h>
 #include <err.h>
 #include <string.h>
 #include <poll.h>
 #include <auto_call.h>
 #include <mutex.h>
+#include <uaccess.h>
 
 /**
  * @brief 全局显示设备链表（由 disp_dev_list_lock 保护）
@@ -369,6 +369,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
     switch (cmd)
     {
     case MK_DISP_IOC_GET_INFO:
+        if (!arg) return -EINVAL;
         if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_disp_info_t)))
         {
             ret = -EFAULT;
@@ -378,6 +379,7 @@ static int disp_chardev_ioctl(void *priv, int cmd, void *arg)
         break;
 
     case MK_DISP_IOC_SEEK:
+        if (!arg) return -EINVAL;
         if (mk_access_ok(VERIFY_READ, arg, sizeof(uint32_t)))
         {
             ret = -EFAULT;

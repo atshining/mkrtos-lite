@@ -9,13 +9,13 @@
  *
  */
 #include <input_core.h>
-#include <uaccess.h>
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
 #include <string.h>
 #include <auto_call.h>
 #include <mutex.h>
+#include <uaccess.h>
 
 /**
  * @brief 全局输入设备链表（由 input_dev_list_lock 保护）
@@ -454,10 +454,9 @@ static int input_chardev_ioctl(void *priv, int cmd, void *arg)
     switch (cmd)
     {
     case MK_INPUT_IOC_GET_INFO:
+        if (!arg) return -EINVAL;
         if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_input_info_t)))
-        {
             return -EFAULT;
-        }
         memcpy(arg, &dev->info, sizeof(mk_input_info_t));
         return 0;
 
@@ -465,10 +464,9 @@ static int input_chardev_ioctl(void *priv, int cmd, void *arg)
     {
         const uint16_t *range;
 
+        if (!arg) return -EINVAL;
         if (mk_access_ok(VERIFY_READ, arg, 4 * sizeof(uint16_t)))
-        {
             return -EFAULT;
-        }
         range = (const uint16_t *)arg;
 
         /*
