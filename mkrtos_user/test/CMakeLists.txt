@@ -24,7 +24,7 @@ target_link_directories(
 target_link_libraries(
     test.elf
     PUBLIC
-    gcc
+    ${GCC_LIB_PATH}/libgcc.a
 )
 target_include_directories(
     test.elf

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.13)
 file(GLOB deps *.c)
 
 add_executable(fault_test.elf ${deps} ${START_SRC})
-target_link_libraries(fault_test.elf PUBLIC c gcc)
+target_link_libraries(fault_test.elf PUBLIC c  ${GCC_LIB_PATH}/libgcc.a)
 target_link_directories(fault_test.elf PUBLIC ${GCC_LIB_PATH})
 
 add_dependencies(fault_test.elf c)

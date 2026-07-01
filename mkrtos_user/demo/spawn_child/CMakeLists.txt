@@ -4,7 +4,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ")
 file(GLOB deps *.c)
 
 add_executable(spawn_child.elf ${deps} ${START_SRC})
-target_link_libraries(spawn_child.elf PUBLIC c gcc)
+target_link_libraries(spawn_child.elf PUBLIC c ${GCC_LIB_PATH}/libgcc.a)
 target_link_directories(spawn_child.elf PUBLIC ${GCC_LIB_PATH})
 target_include_directories(spawn_child.elf PUBLIC)
 
