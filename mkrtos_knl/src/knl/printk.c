@@ -77,7 +77,7 @@ void mk_printk(const char *fmt, ...)
 
     /* 格式化用户消息 */
     va_start(args, fmt);
-    xvsprintf(buf, fmt, args);
+    xvsnprintf(buf, CONFIG_PRINTK_CACHE_SIZE, fmt, args);
     va_end(args);
 
     /* 通过控制台输出（控制台自动附加时间戳前缀） */
@@ -112,7 +112,7 @@ void mk_printkln(const char *fmt, ...)
 
     /* 格式化用户消息 */
     va_start(args, fmt);
-    xvsprintf(buf, fmt, args);
+    xvsnprintf(buf, CONFIG_PRINTK_CACHE_SIZE, fmt, args);
     va_end(args);
 
     /* 追加 \n */

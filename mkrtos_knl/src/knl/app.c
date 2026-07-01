@@ -449,8 +449,8 @@ fail_thread:
         /* 回退 mk_task_attach_thread: 摘除 task_node，递减 task 引用 */
         {
             mword_t status = mk_cpulock_lock();
-            mk_slist_del(&th->kobj.task_node);
-            mk_slist_init(&th->kobj.task_node);
+            mk_slist_del(&th->task_node);
+            mk_slist_init(&th->task_node);
             mk_cpulock_set(status);
         }
         th->tk = NULL;

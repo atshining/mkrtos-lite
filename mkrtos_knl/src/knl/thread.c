@@ -137,6 +137,7 @@ static void thread_init_inner(mk_thread_t *th)
     mk_kobject_init(&th->kobj, MK_THREAD_KOBJ_TYPE);
     mk_sched_init(&th->sche);
     mk_slist_init(&th->del_node);
+    mk_slist_init(&th->task_node);
     th->magic = MK_THREAD_MAGIC;
     th->status = MK_THREAD_IDLE;
     th->kobj.release = thread_release;

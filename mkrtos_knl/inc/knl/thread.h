@@ -43,6 +43,7 @@ enum mk_thread_state
 typedef struct mk_thread
 {
     mk_kobject_t kobj; //!< 线程对象
+    mk_slist_head_t task_node; //!< 线程链表节点，用于链入 task->thread_list
     mk_sched_t sche;   //!< 调度节点
     sp_info_t sp;   //!< sp信息
 

@@ -210,7 +210,7 @@ void mk_task_attach_thread(mk_task_t *task, mk_thread_t *th)
     status = mk_kobject_lock(&task->kobj);
     mk_kobject_ref_inc(&task->kobj);
     th->tk = task;
-    mk_slist_add_append(&task->thread_list, &th->kobj.task_node);
+    mk_slist_add_append(&task->thread_list, &th->task_node);
     mk_kobject_unlock(&task->kobj, status);
 }
 
@@ -222,8 +222,8 @@ void mk_task_attach_thread(mk_task_t *task, mk_thread_t *th)
 void mk_task_detach_thread(mk_task_t *task, mk_thread_t *th)
 {
     (void)task;
-    mk_slist_del(&th->kobj.task_node);
-    mk_slist_init(&th->kobj.task_node);
+    mk_slist_del(&th->task_node);
+    mk_slist_init(&th->task_node);
 }
 
 /**
@@ -527,7 +527,7 @@ void mk_task_kill(mk_task_t *task)
 
     mword_t s = mk_cpulock_lock();
 
-    mk_slist_foreach(th, &task->thread_list, kobj.task_node)
+    mk_slist_foreach(th, &task->thread_list, task_node)
     {
         if (th == self)
             continue;

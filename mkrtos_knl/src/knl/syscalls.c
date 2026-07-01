@@ -871,7 +871,7 @@ static long sys_thread_exit(entry_frame_t *entry)
         mk_thread_t *other;
         mword_t s = mk_cpulock_lock();
 
-        mk_slist_foreach(other, &tk->thread_list, kobj.task_node)
+        mk_slist_foreach(other, &tk->thread_list, task_node)
         {
             if (other == cur)
                 continue;
@@ -1984,36 +1984,51 @@ static long sys_sigaction(entry_frame_t *entry)
     const struct sigaction *act = (const struct sigaction *)(umword_t)SYSCALL_ARG1(entry);
     struct sigaction *oact = (struct sigaction *)(umword_t)SYSCALL_ARG2(entry);
     mk_task_t *task = mk_task_get_current();
-    struct sigaction kern_act;
+    struct sigaction kern_actmp, oact_tmp;
+    int have_oact = 0;
 
     if (sig < 1 || sig >= 32)
         return -EINVAL;
 
-    /* SIGKILL(9) 的 handler 不可被修改 */
-    if (act && sig == 9)
+    /* SIGKILL 的 handler 不可被修改 */
+    if (act && sig == SIGKILL)
         return -EINVAL;
 
-    /* 读取旧值 */
-    if (oact) {
-        if (mk_access_ok(VERIFY_WRITE, oact, sizeof(*oact)) < 0)
-            return -EFAULT;
-
-        oact->sa_handler = task->sig_handlers[sig];
-        oact->sa_flags = 0;
-        oact->sa_restorer = task->sig_restorer;
-    }
-
-    /* 设置新值 */
+    /* 校验并拷贝用户态 act */
     if (act) {
         if (mk_access_ok(VERIFY_READ, act, sizeof(*act)) < 0)
             return -EFAULT;
+        kern_actmp = *act;
+    }
 
-        kern_act = *act;
-        task->sig_handlers[sig] = kern_act.sa_handler;
+    /*
+     * cpulock 保护 sig_handlers/restorer 的读写原子性，
+     * 与 signal_deliver_pending 互斥。
+     */
+    {
+        mword_t s = mk_cpulock_lock();
 
-        /* 若提供了 restorer，更新 task 级 restorer */
-        if (kern_act.sa_restorer)
-            task->sig_restorer = kern_act.sa_restorer;
+        if (oact) {
+            oact_tmp.sa_handler  = task->sig_handlers[sig];
+            oact_tmp.sa_flags    = 0;
+            oact_tmp.sa_restorer = task->sig_restorer;
+            have_oact = 1;
+        }
+
+        if (act) {
+            task->sig_handlers[sig] = kern_actmp.sa_handler;
+            if (kern_actmp.sa_restorer)
+                task->sig_restorer = kern_actmp.sa_restorer;
+        }
+
+        mk_cpulock_set(s);
+    }
+
+    /* 写 oact 回用户态（锁外） */
+    if (have_oact) {
+        if (mk_access_ok(VERIFY_WRITE, oact, sizeof(*oact)) < 0)
+            return -EFAULT;
+        *oact = oact_tmp;
     }
 
     return 0;
@@ -2051,8 +2066,8 @@ static long sys_sigprocmask(entry_frame_t *entry)
         return -EINVAL;
     }
 
-    /* SIGKILL(9) 始终不可屏蔽 */
-    cur->sig_mask &= ~(1UL << 9);
+    /* SIGKILL 始终不可屏蔽 */
+    cur->sig_mask &= ~(1UL << SIGKILL);
 
     return 0;
 }

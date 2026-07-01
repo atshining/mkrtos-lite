@@ -238,7 +238,7 @@ void mkrtos_fault_handler_finish(uint32_t fault_lr)
         {
             mk_thread_t *th;
 
-            mk_slist_foreach(th, &task->thread_list, kobj.task_node)
+            mk_slist_foreach(th, &task->thread_list, task_node)
             {
                 if (th == self)
                     continue;

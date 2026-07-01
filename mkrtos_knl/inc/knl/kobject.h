@@ -51,7 +51,6 @@ typedef struct mk_kobject
     mk_spinlock_t lock; //!< 锁对象
     mk_kobj_dbg_t dbg;  //!< 调试用对象
     mk_slist_head_t node;   //!< 链表节点，kobject_list使用
-    mk_slist_head_t task_node; //!< 线程链表节点，进程使用
     mk_ref_counter_t inc;
     mk_ref_counter_t handle_refs; //!< task handle 引用计数（不含临时引用）
     mk_kobj_release_t release; //!< 释放函数
@@ -87,7 +86,6 @@ static inline void mk_kobject_init(mk_kobject_t *kobj, enum mk_knl_obj_type type
     mk_ref_counter_init(&kobj->handle_refs);
     kobj->release = NULL;
     mk_slist_init(&kobj->node);
-    mk_slist_init(&kobj->task_node);
     kobj->kobj_type = type;
     kobj->dbg.name[0] = '\0';
 }
