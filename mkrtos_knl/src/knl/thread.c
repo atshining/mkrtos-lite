@@ -44,7 +44,7 @@ static int thread_id_alloc(void)
     return -1;
 }
 
-static void thread_id_free(int tid)
+void thread_id_free(int tid)
 {
     if (tid < 0 || tid >= THREAD_ID_MAX)
         return;
@@ -185,7 +185,7 @@ mk_thread_t *mk_thread_create_without_stack(int prio)
 {
 
     /* 必须 8 字节对齐：PendSV 中用 LDRD 加载 sp_info_t 要求 8 字节对齐 */
-    mk_thread_t *th = mk_kmem_alloc_align(sizeof(mk_thread_t), 8);
+    mk_thread_t *th = mk_kmem_alloc_align_named(sizeof(mk_thread_t), 8, "th. ");
     if (!th)
     {
         mk_printk("mk_thread_create failed\n");
@@ -215,7 +215,7 @@ mk_thread_t *mk_thread_create(size_t stack_size, int prio)
         mk_printk("mk_thread_create failed\n");
         return NULL;
     }
-    th->k_stack = mk_kmem_alloc_align(stack_size, 8);
+    th->k_stack = mk_kmem_alloc_align_named(stack_size, 8, "kstk");
     if (!th->k_stack)
     {
         mk_printk("mk_thread_create failed\n");

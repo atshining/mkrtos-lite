@@ -442,7 +442,13 @@ int mk_app_lunch_ext(const char *name, int argc, char *argv[],
 fail_thread:
     /*
      * 线程已创建并 attach 到 task，但尚未 mk_thread_run。
-     * 回退 mk_task_attach_thread + 释放线程资源，随后走 fail_ram。
+     *
+     * 修复要点：
+     * - 必须通过 mk_kobject_list_remove 从全局 kobj_list 移除
+     *   （直接 kmem_free 会导致 kobj_list 悬垂指针 → UAF）
+     * - 必须调用 thread_id_free 释放 TID（否则泄漏）
+     * - 先清空 th->tk 防止 thread_release 访问 task（task
+     *   的引用计数和资源由 fail_ram/fail_task 统一处理）
      */
     if (th)
     {
@@ -453,13 +459,24 @@ fail_thread:
             mk_slist_init(&th->task_node);
             mk_cpulock_set(status);
         }
-        th->tk = NULL;
+        th->tk = NULL; /* ★ 阻止 thread_release 访问 task */
         mk_kobject_release_dec_and_check(&tk->kobj);
 
-        /* 释放内核栈和线程对象（尚未运行，无僵尸队列） */
+        /* 释放内核栈（thread_release 将跳过已置 NULL 的 k_stack） */
         if (th->k_stack)
+        {
             mk_kmem_free_align(th->k_stack);
-        mk_kmem_free_align(th);
+            th->k_stack = NULL;
+        }
+
+        thread_id_free(th->tid);
+
+        /*
+         * 通过标准路径移除并释放线程对象。
+         * th->tk == NULL 确保 thread_release 不会二次操作 task。
+         * 此时 tk->kobj.inc == 1（仅剩 list 引用），由 fail_task 统一回收。
+         */
+        mk_kobject_list_remove(&th->kobj);
         th = NULL;
     }
 
@@ -475,8 +492,23 @@ fail_ram:
     tk->mem.shm_pool_region_count = 0;
 #endif
 
-    /* 释放 RAM (含 MPU region) */
-    mk_mpu_mem_free(tk, ram, ram_regions, ram_count);
+    /*
+     * 释放 RAM (含 MPU region)。
+     * ★ 修复: 清空 usp_ram 防止 task_release 二次释放（double-free）。
+     * 用 ram 做检查（而非 tk->mem.usp_ram），因为部分错误路径中
+     * ram 已分配但 usp_ram 尚未赋值（line 357 未达）。
+     */
+    if (ram)
+    {
+        mk_mpu_mem_free(tk, ram, ram_regions, ram_count);
+        ram = NULL;
+    }
+    if (tk->mem.usp_ram)
+    {
+        tk->mem.usp_ram = NULL;
+        tk->mem.usp_ram_size = 0;
+        tk->mem.usp_ram_region_count = 0;
+    }
 
 fail_task:
     /* 释放 task */

@@ -98,6 +98,7 @@
 #define SYS_sigaction          SYSCALL_SIGACTION
 #define SYS_sigprocmask        SYSCALL_SIGPROCMASK
 #define SYS_sigreturn          SYSCALL_SIGRETURN
+#define SYS_exit               SYSCALL_EXIT
 
 /* ================================================================
  * __syscall — 系统调用原语 (内联汇编)

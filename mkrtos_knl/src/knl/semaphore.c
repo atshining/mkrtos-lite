@@ -48,7 +48,7 @@ static bool_t sem_release(mk_kobject_t *kobj)
 
 mk_semaphore_t *mk_sem_create(int initial_count, int max_count)
 {
-    mk_semaphore_t *sem = mk_kmem_alloc(sizeof(mk_semaphore_t));
+    mk_semaphore_t *sem = mk_kmem_alloc_named(sizeof(mk_semaphore_t), "sem");
     if (!sem)
     {
         return NULL;

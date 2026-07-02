@@ -187,6 +187,19 @@ void mk_thread_delete(mk_thread_t *target);
  */
 int mk_thread_assign_tid(mk_thread_t *th);
 
+/**
+ * @brief 释放线程 TID，归还到全局 TID 池
+ *
+ * 线程通过 thread_exit_arch → thread_release 正常退出时由
+ * thread_release 自动释放。仅在线程创建失败等异常路径中
+ * 需显式调用（线程尚未运行，不会走 thread_release）。
+ *
+ * 幂等操作：多次释放同一 TID 或释放无效 TID 均为安全空操作。
+ *
+ * @param tid  线程 ID（>=0 有效）
+ */
+void thread_id_free(int tid);
+
 #if IS_ENABLED(CONFIG_THREAD_STAT)
 /**
  * @brief 安全遍历所有线程

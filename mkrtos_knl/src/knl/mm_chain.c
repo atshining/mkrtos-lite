@@ -56,7 +56,7 @@ void mk_mem_unlock(mk_mem_t *_this)
 }
 
 /* 前向声明：_locked 变体供 mk_mem_alloc_align_locked 使用 */
-static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size);
+static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size, const char *name);
 
 /**
  * @brief 合并空闲的内存
@@ -208,7 +208,8 @@ void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size)
  * 3. 隐藏指针路径 (0 < prefix_size < MK_MEM_HEAP_STRUCT_SIZE):
  *    在 align_ptr 前 sizeof(size_t) 字节处隐藏原始指针，释放时恢复
  */
-void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align)
+void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align,
+                                const char *name)
 {
     void *mem;
     uint32_t alloc_size;
@@ -219,7 +220,7 @@ void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align)
     alloc_size = ALIGN(ALIGN(size + sizeof(size_t), 4), align);
 
 again_alloc:
-    mem = mem_alloc_locked(_this, alloc_size);
+    mem = mem_alloc_locked(_this, alloc_size, NULL);
     if (!mem)
     {
         return NULL;
@@ -242,24 +243,27 @@ again_alloc:
             }
             /* split 失败时忽略，原始块仍有足够空间，仅产生内部碎片 */
         }
-        assert(((struct mk_mem_heap *)((char *)mem - MK_MEM_HEAP_STRUCT_SIZE))->size >= size);
+        {
+            struct mk_mem_heap *h = (struct mk_mem_heap *)((char *)mem - MK_MEM_HEAP_STRUCT_SIZE);
+            assert(h->size >= size);
+            if (name)
+            {
+                strncpy(h->name, name, MK_MEM_HEAP_NAME - 1);
+                h->name[MK_MEM_HEAP_NAME - 1] = '\0';
+            }
+        }
         return mem;
     }
     else
     {
         prefix_size = (uint32_t)((ptr_t)align_ptr - (ptr_t)mem);
 
-        /*
-         * 前缀够大时可以分裂为独立块:
-         *   [left:free] [right:used, 对齐, 返回给用户]
-         */
         if (prefix_size >= MK_MEM_HEAP_STRUCT_SIZE)
         {
             void *split_addr = mem_split_locked(_this, mem, prefix_size);
             if (split_addr == NULL)
             {
                 mem_free_locked(_this, mem);
-                // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY) return NULL;
                 alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                          4),
                                    align);
@@ -268,28 +272,29 @@ again_alloc:
             mem_free_locked(_this, mem);
             if (((struct mk_mem_heap *)(split_addr - MK_MEM_HEAP_STRUCT_SIZE))->size < size)
             {
-                // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY)
-                // {
-                //     mem_free_locked(_this, split_addr);
-                //     return NULL;
-                // }
                 alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                          4),
                                    align);
                 mem_free_locked(_this, split_addr);
                 goto again_alloc;
             }
+            if (name)
+            {
+                struct mk_mem_heap *h = (struct mk_mem_heap *)(split_addr - MK_MEM_HEAP_STRUCT_SIZE);
+                strncpy(h->name, name, MK_MEM_HEAP_NAME - 1);
+                h->name[MK_MEM_HEAP_NAME - 1] = '\0';
+            }
             return split_addr;
         }
 
         /*
-         * 前缀太小无法分裂 (prefix_size < MK_MEM_HEAP_STRUCT_SIZE)。
-         * 通过在对齐地址前 sizeof(size_t) 字节处隐藏原始指针来记录块起始地址。
+         * 前缀太小无法分裂 — 隐藏指针方案。
+         * 原始块地址记录在 align_ptr 前的 sizeof(size_t) 字节中。
+         * 需要在原始块头上设置 name。
          */
         if (alloc_size - prefix_size < size)
         {
             mem_free_locked(_this, mem);
-            // if (++retry > MK_MEM_ALLOC_ALIGN_MAX_RETRY) return NULL;
             alloc_size = ALIGN(ALIGN(size + prefix_size + MK_MEM_HEAP_STRUCT_SIZE,
                                      4),
                                align);
@@ -297,6 +302,12 @@ again_alloc:
         }
         assert(prefix_size >= sizeof(size_t));
         *(((size_t *)(align_ptr)) - 1) = (size_t)mem;
+        if (name)
+        {
+            struct mk_mem_heap *h = (struct mk_mem_heap *)((char *)mem - MK_MEM_HEAP_STRUCT_SIZE);
+            strncpy(h->name, name, MK_MEM_HEAP_NAME - 1);
+            h->name[MK_MEM_HEAP_NAME - 1] = '\0';
+        }
         return align_ptr;
     }
 }
@@ -441,7 +452,17 @@ void *mk_mem_alloc_align(mk_mem_t *_this, uint32_t size, uint32_t align)
 {
     void *result;
     mk_mutex_lock(&_this->lock);
-    result = mk_mem_alloc_align_locked(_this, size, align);
+    result = mk_mem_alloc_align_locked(_this, size, align, NULL);
+    mk_mutex_unlock(&_this->lock);
+    return result;
+}
+
+void *mk_mem_alloc_align_named(mk_mem_t *_this, uint32_t size, uint32_t align,
+                                const char *name)
+{
+    void *result;
+    mk_mutex_lock(&_this->lock);
+    result = mk_mem_alloc_align_locked(_this, size, align, name);
     mk_mutex_unlock(&_this->lock);
     return result;
 }
@@ -482,7 +503,7 @@ void mk_mem_free_align(mk_mem_t *_this, void *f_mem)
  * @brief 申请内存（调用者已持锁）
  * @param[in] size 申请的大小（须已 4 字节对齐）
  */
-static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size)
+static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size, const char *name)
 {
     struct mk_mem_heap *mem;
 
@@ -507,18 +528,35 @@ static void *mem_alloc_locked(mk_mem_t *_this, uint32_t size)
                 mem->next->prev = mem_temp;
                 mem->next = mem_temp;
 
-                _this->l_heap = mem_temp; /* 下次分配从剩余空闲块开始 */
+                _this->l_heap = mem_temp;
 
-                strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
-                mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                if (name)
+                {
+                    strncpy(mem->name, name, MK_MEM_HEAP_NAME - 1);
+                    mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                }
+                else
+                {
+                    strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
+                    mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                }
                 return (void *)((ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE);
             }
             else
             {
                 mem->used = 1;
-                _this->l_heap = mem->next; /* 下次分配从下一个块开始 */
-                strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
-                mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                _this->l_heap = mem->next;
+
+                if (name)
+                {
+                    strncpy(mem->name, name, MK_MEM_HEAP_NAME - 1);
+                    mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                }
+                else
+                {
+                    strncpy(mem->name, mk_task_get_current_name(), MK_MEM_HEAP_NAME - 1);
+                    mem->name[MK_MEM_HEAP_NAME - 1] = '\0';
+                }
                 return (void *)((ptr_t)mem + MK_MEM_HEAP_STRUCT_SIZE);
             }
         }
@@ -535,7 +573,17 @@ void *mk_mem_alloc(mk_mem_t *_this, uint32_t size)
     void *result;
     size = ALIGN(size, 4);
     mk_mutex_lock(&_this->lock);
-    result = mem_alloc_locked(_this, size);
+    result = mem_alloc_locked(_this, size, NULL);
+    mk_mutex_unlock(&_this->lock);
+    return result;
+}
+
+void *mk_mem_alloc_named(mk_mem_t *_this, uint32_t size, const char *name)
+{
+    void *result;
+    size = ALIGN(size, 4);
+    mk_mutex_lock(&_this->lock);
+    result = mem_alloc_locked(_this, size, name);
     mk_mutex_unlock(&_this->lock);
     return result;
 }

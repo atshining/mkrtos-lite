@@ -271,7 +271,7 @@ mk_task_t *mk_task_create(void)
 {
     int ret;
 
-    mk_task_t *task = mk_kmem_alloc(sizeof(mk_task_t));
+    mk_task_t *task = mk_kmem_alloc_named(sizeof(mk_task_t), "tsk");
     if (task)
     {
         int ret;
@@ -400,13 +400,82 @@ mk_kobject_t *mk_task_sync_get(mk_task_t *task, int handle)
 int mk_sync_close(mk_task_t *task, int handle)
 {
     mk_kobject_t *kobj;
+    mword_t status;
 
     kobj = mk_task_sync_get(task, handle);
     if (!kobj)
         return -EINVAL;
 
-    mk_task_sync_free(task, handle);
+    /* 清除 handle slot */
+    status = mk_kobject_lock(&task->kobj);
+    if (!MK_GET_BIT(task->sync_bitmap[handle / (sizeof(umword_t) * 8)],
+                    handle % (sizeof(umword_t) * 8)))
+    {
+        mk_kobject_unlock(&task->kobj, status);
+        return -EINVAL;
+    }
+    MK_CLR_BIT(task->sync_bitmap[handle / (sizeof(umword_t) * 8)],
+               handle % (sizeof(umword_t) * 8));
+    task->sync_table[handle] = NULL;
+    mk_kobject_unlock(&task->kobj, status);
+
+    /*
+     * 级联释放：handle_ref_dec + release_dec_and_check，
+     * handle_refs 归零时自动 unregister 名称 + 销毁对象。
+     */
+    mk_kobject_handle_release(kobj);
     return 0;
+}
+
+/**
+ * @brief 按类型销毁内核对象（公共分发器）
+ */
+static void _sync_destroy_by_type(mk_kobject_t *kobj)
+{
+    switch (kobj->kobj_type) {
+    case MK_MUTEX_KOBJ_TYPE:
+        mk_mutex_destroy((mk_mutex_t *)kobj);
+        break;
+    case MK_SEMAPHORE_KOBJ_TYPE:
+        mk_sem_destroy((mk_semaphore_t *)kobj);
+        break;
+    case MK_MESSAGE_QUEUE_KOBJ_TYPE:
+        mk_mq_destroy((mk_message_queue_t *)kobj);
+        break;
+#if IS_ENABLED(CONFIG_CONDVAR)
+    case MK_CONDVAR_KOBJ_TYPE:
+        mk_condvar_destroy((mk_condvar_t *)kobj);
+        break;
+#endif
+#if IS_ENABLED(CONFIG_RWLOCK)
+    case MK_RWLOCK_KOBJ_TYPE:
+        mk_rwlock_destroy((mk_rwlock_t *)kobj);
+        break;
+#endif
+    case MK_POSIX_TIMER_KOBJ_TYPE:
+        mk_posix_timer_delete((mk_posix_timer_t *)kobj);
+        break;
+    default:
+        break;
+    }
+}
+
+/**
+ * @brief 释放 handle 引用并级联清理
+ *
+ * handle_ref_dec + release_dec_and_check，若 handle_refs 归零
+ * 则自动解除名称绑定 + 销毁对象。调用后无需手动调 destroy。
+ */
+void mk_kobject_handle_release(mk_kobject_t *kobj)
+{
+    mk_kobject_handle_ref_dec(kobj);
+    mk_kobject_release_dec_and_check(kobj);
+
+    if (mk_kobject_handle_ref_val(kobj) == 0)
+    {
+        mk_sync_name_unregister_for_kobj(kobj);
+        _sync_destroy_by_type(kobj);
+    }
 }
 
 /**
@@ -415,6 +484,7 @@ int mk_sync_close(mk_task_t *task, int handle)
  * 直接扫描 sync_table，无需额外的链表结构。
  * 注意：task 即将销毁，无需持有锁。
  */
+
 void mk_task_sync_cleanup(mk_task_t *task)
 {
     if (!task)
@@ -435,33 +505,14 @@ void mk_task_sync_cleanup(mk_task_t *task)
 
             /*
              * ★ 先解除命名绑定（若有），防止悬空命名。
-             * 未命名对象无条目，此调用为空操作。
              */
             mk_sync_name_unregister_for_kobj(kobj);
 
             /*
-             * 销毁内核对象（唤醒等待者 + mk_kobject_list_remove 减引用）
-             * 再释放 mk_task_sync_alloc 中的 handle 引用
+             * 级联释放：handle_ref_dec + release_dec_and_check，
+             * handle_refs==0 时自动销毁对象（_sync_destroy_by_type）。
              */
-            if (type == MK_MUTEX_KOBJ_TYPE)
-                mk_mutex_destroy((mk_mutex_t *)kobj);
-            else if (type == MK_SEMAPHORE_KOBJ_TYPE)
-                mk_sem_destroy((mk_semaphore_t *)kobj);
-            else if (type == MK_MESSAGE_QUEUE_KOBJ_TYPE)
-                mk_mq_destroy((mk_message_queue_t *)kobj);
-#if IS_ENABLED(CONFIG_CONDVAR)
-            else if (type == MK_CONDVAR_KOBJ_TYPE)
-                mk_condvar_destroy((mk_condvar_t *)kobj);
-#endif
-#if IS_ENABLED(CONFIG_RWLOCK)
-            else if (type == MK_RWLOCK_KOBJ_TYPE)
-                mk_rwlock_destroy((mk_rwlock_t *)kobj);
-#endif
-            else if (type == MK_POSIX_TIMER_KOBJ_TYPE)
-                mk_posix_timer_delete((mk_posix_timer_t *)kobj);
-
-            mk_kobject_handle_ref_dec(kobj);
-            mk_kobject_release_dec_and_check(kobj);
+            mk_kobject_handle_release(kobj);
         }
     }
 }
@@ -513,6 +564,11 @@ mk_task_t *mk_task_find_by_pid(pid_t pid)
  * 若当前线程属于此 task，最后调用 mk_thread_delete(self)
  * 触发 thread_exit_arch，永不返回。
  *
+ * 若 task 没有任何可 kill 的线程（空 task 或所有线程均为 IDLE），
+ * 则直接调用 mk_task_mark_dead 将 task 加入 dead_task_list，
+ * 由 idle 线程统一回收。否则 task 将永远泄漏 — 因为没有任何
+ * 线程会触发 deferred cleanup 链。
+ *
  * cpulock 保护遍历期间 thread_list 不被并发修改。
  *
  * @param task 目标 task
@@ -524,6 +580,7 @@ void mk_task_kill(mk_task_t *task)
 
     mk_thread_t *th;
     mk_thread_t *self = mk_thread_get_current();
+    bool_t killed_any = FALSE;
 
     mword_t s = mk_cpulock_lock();
 
@@ -536,14 +593,26 @@ void mk_task_kill(mk_task_t *task)
             continue;
 
         mk_thread_delete(th);
+        killed_any = TRUE;
     }
 
     mk_cpulock_set(s);
 
-    /* 若当前线程属于此 task，最后自杀（永不返回） */
+    /* 若当前线程属于此 task，最后自杀 → 永不返回 */
     if (self->tk == task)
     {
         mk_thread_delete(self);
         __builtin_unreachable();
     }
+
+    /*
+     * 当前线程不属于目标 task：
+     *
+     * - 若无线程可杀（空 task 或全 IDLE）：直接 mark_dead
+     * - 若杀死了线程：deferred_cb 已置位，线程将在后续调度点
+     *   执行 thread_exit_arch → thread_release → 最后一个线程触发
+     *   mk_task_release_if_last → mk_task_mark_dead
+     */
+    if (!killed_any)
+        mk_task_mark_dead(task);
 }

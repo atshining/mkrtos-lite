@@ -144,7 +144,7 @@ mk_mutex_t *mk_mutex_create(void)
 
 mk_mutex_t *mk_mutex_create_typed(int type)
 {
-    mk_mutex_t *mutex = mk_kmem_alloc(sizeof(mk_mutex_t));
+    mk_mutex_t *mutex = mk_kmem_alloc_named(sizeof(mk_mutex_t), "mtx");
     if (!mutex)
     {
         return NULL;

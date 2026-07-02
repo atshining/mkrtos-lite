@@ -76,6 +76,20 @@ static inline int mk_kobject_handle_ref_val(mk_kobject_t *kobj)
 }
 bool_t mk_kobject_release_dec_and_check(mk_kobject_t *kobj);
 
+/**
+ * @brief 释放 handle 引用并级联清理（对标 release_dec_and_check）
+ *
+ * 原子地完成：handle_ref_dec + release_dec_and_check。
+ * 若 handle_refs 在此次递减后归零，自动执行完整清理：
+ *   1. 解除名称绑定（若存在）
+ *   2. 销毁内核对象（按类型分发 → list_remove → release → kmem_free）
+ *
+ * 调用后调用者无需再手动调任何 destroy 函数。
+ * 用于 sync_close 和 task 退出清理，确保对象在最后一个
+ * handle 关闭时即刻回收，无需孤儿扫描。
+ */
+void mk_kobject_handle_release(mk_kobject_t *kobj);
+
 void mk_kobject_set_name(mk_kobject_t *kobj, const char *name);
 char *mk_kobject_get_name(mk_kobject_t *kobj);
 void mk_kobject_invalidate(mk_kobject_t *kobj);

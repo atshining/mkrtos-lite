@@ -9,6 +9,7 @@
  *   3. 调用 .preinit_array / .init_array 构造函数
  *   4. 调用 main(argc, argv)
  *   5. 调用 .fini_array 析构函数 (逆序)
+ *   6. 调用 _exit() 终止进程并回收所有内核资源
  *
  * 架构: ARM Cortex-M3, Thumb-2, 位置无关代码 (PIC)
  * 调用约定: _start_c_init(sp, text_base, ram_base)
@@ -19,6 +20,7 @@
 
 #include "types.h"
 #include "app.h"
+#include "thread.h"
 
 /*
  * linker script 中 PROVIDE_HIDDEN 定义的符号, 位于 .data 段内.
@@ -182,7 +184,6 @@ void _start_c_init(void *sp, void *text_base, void *ram_base)
      * Step 7 -- 调用 main
      * ================================================================ */
     int ret = main(argc, argv);
-    (void)ret;
 
     /* ================================================================
      * Step 7 -- 遍历 .fini_array (逆序, LIFO)
@@ -208,11 +209,17 @@ void _start_c_init(void *sp, void *text_base, void *ram_base)
     }
 
     /*
-     * Step 8 -- main 返回后死循环.
+     * Step 8 -- main 返回后终止进程.
      *
-     * 正常应用应通过 _exit() 系统调用退出; 当前内核 SYSCALL_THREAD_EXIT
-     * 未实现, 故在此自旋.
+     * 调用 _exit() 系统调用终止整个 task:
+     *   - 内核杀死 task 中所有剩余线程
+     *   - 释放 task 全部资源 (线程栈、同步对象、文件描述符、
+     *     MPU 内存、task 结构体)
+     *   - 回收 PID 和 TID 到全局池
+     *
+     * 若 _exit() 因某些原因返回 (不应发生), 死循环兜底.
      */
+    _exit(ret);
     while (1)
         ;
 

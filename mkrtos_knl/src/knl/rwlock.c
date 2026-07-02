@@ -54,7 +54,7 @@ static bool_t rwlock_release(mk_kobject_t *kobj)
 
 mk_rwlock_t *mk_rwlock_create(void)
 {
-    mk_rwlock_t *rw = mk_kmem_alloc(sizeof(mk_rwlock_t));
+    mk_rwlock_t *rw = mk_kmem_alloc_named(sizeof(mk_rwlock_t), "rwl");
     if (!rw)
     {
         return NULL;

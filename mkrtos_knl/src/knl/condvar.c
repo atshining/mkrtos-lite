@@ -63,7 +63,7 @@ static bool_t condvar_release(mk_kobject_t *kobj)
 
 mk_condvar_t *mk_condvar_create(void)
 {
-    mk_condvar_t *cv = mk_kmem_alloc(sizeof(mk_condvar_t));
+    mk_condvar_t *cv = mk_kmem_alloc_named(sizeof(mk_condvar_t), "cv ");
     if (!cv)
     {
         return NULL;

@@ -32,9 +32,18 @@ typedef struct mk_mem
 void mk_mem_init(mk_mem_t *_this);
 void mk_mem_free(mk_mem_t *_this, void *mem);
 void *mk_mem_alloc(mk_mem_t *_this, uint32_t size);
+
+/**
+ * @brief 申请内存并设置堆块调试名称
+ *
+ * @param name  最多 3 个可见字符 + '\0'（4 字节），NULL 表示不设名称
+ */
+void *mk_mem_alloc_named(mk_mem_t *_this, uint32_t size, const char *name);
 int mk_mem_heap_add(mk_mem_t *_this, void *mem, uint32_t size);
 void *mk_mem_split(mk_mem_t *_this, void *mem, uint32_t size);
 void *mk_mem_alloc_align(mk_mem_t *_this, uint32_t size, uint32_t align);
+void *mk_mem_alloc_align_named(mk_mem_t *_this, uint32_t size, uint32_t align,
+                                const char *name);
 void mk_mem_free_align(mk_mem_t *_this, void *f_mem);
 size_t mk_mem_get_free_size(mk_mem_t *_this);
 struct mk_mem_heap *mk_mem_get_free(mk_mem_t *_this, struct mk_mem_heap *next,
@@ -65,7 +74,8 @@ struct mk_mem_heap *mk_mem_get_free_next_locked(mk_mem_t *_this, struct mk_mem_h
  *
  * mk_mem_alloc_align 的核心逻辑，但不执行内部加锁/解锁。
  */
-void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align);
+void *mk_mem_alloc_align_locked(mk_mem_t *_this, uint32_t size, uint32_t align,
+                                const char *name);
 
 /**
  * @brief 从指定空闲块按偏移量分配（调用者已持锁）

@@ -175,11 +175,5 @@ int main(int argc, char *argv[])
     /* 让出 CPU 确保所有 zombie 被回收 */
     usleep(200000);
 
-    // *(int *)(-1) = 0;  // 故意造空指针异常
-
-    /* 主线程退出 → task 销毁 → usp_ram / task_t / MPU 等全部资源释放 */
-    thread_exit();
-
-    /* never reaches here */
     return 0;
 }

@@ -144,7 +144,7 @@ mk_posix_timer_t *mk_posix_timer_create(int clock_id)
         return NULL;
 #endif
 
-    pt = mk_kmem_alloc(sizeof(mk_posix_timer_t));
+    pt = mk_kmem_alloc_named(sizeof(mk_posix_timer_t), "ptmr");
     if (!pt)
         return NULL;
 

@@ -86,3 +86,35 @@ size_t mk_kmem_get_free_size_locked(void);
 void mk_kmem_trace_locked(void);
 
 void mk_kmem_trace(void);
+size_t mk_kmem_get_free_size(void);
+
+/**
+ * @brief 申请内存并设置调试名称（写入堆块头 name 字段）
+ *
+ * @param name  最多 3 个可见字符 + '\0'（4 字节），NULL 则不设名称
+ *              泄漏诊断时 mk_kmem_info 输出此字段定位来源
+ */
+void *mk_kmem_alloc_named(size_t size, const char *name);
+
+/**
+ * @brief 对齐内存分配并设置调试名称
+ */
+void *mk_kmem_alloc_align_named(size_t size, size_t align, const char *name);
+
+/**
+ * @brief 遍历默认堆所有块，打印详情并统计 total/free
+ *
+ * 输出格式（每块一行）:
+ *   used_flag [address-] size name
+ *   0 = 空闲, 1 = 在用
+ *
+ * name 字段揭示分配者（4 字节），用于定位泄漏来源：
+ *   "mtx"=mutex, "sem"=semaphore, "mq."=message_queue,
+ *   "cv."=condvar, "rw."=rwlock, "tmr"=posix_timer,
+ *   "tsk"=task, "th."=thread, "shm"=shared_memory,
+ *   "wkq"=workqueue, "vfs"=vfs_file 等
+ *
+ * @param[out] total  堆总可用大小（含 heap 头开销）
+ * @param[out] free   空闲总大小
+ */
+void mk_kmem_info(size_t *total, size_t *free);

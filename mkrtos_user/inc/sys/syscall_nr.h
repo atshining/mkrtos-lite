@@ -90,3 +90,6 @@
 #define SYSCALL_SIGACTION         75  /** arg0=sig, arg1=act_ptr, arg2=oact_ptr */
 #define SYSCALL_SIGPROCMASK       76  /** arg0=how, arg1=set, arg2=oset_ptr */
 #define SYSCALL_SIGRETURN         77  /** 恢复信号中断前的上下文 */
+
+/* ---- 进程控制 ---- */
+#define SYSCALL_EXIT              78  /** arg0=exit_code, 终止整个 task */

@@ -100,7 +100,7 @@ mk_workqueue_t *mk_workqueue_create(const char *name, int worker_prio, size_t st
     mk_workqueue_t *wq;
     mk_thread_t *worker;
 
-    wq = (mk_workqueue_t *)mk_kmem_alloc(sizeof(mk_workqueue_t));
+    wq = (mk_workqueue_t *)mk_kmem_alloc_named(sizeof(mk_workqueue_t), name);
     if (!wq)
         return NULL;
 

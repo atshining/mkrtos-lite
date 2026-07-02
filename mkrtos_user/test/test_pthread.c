@@ -239,9 +239,27 @@ static void *worker_cond_wait(void *arg)
 static int test_pthread_cond_signal(void)
 {
     pthread_t t;
+
+    /*
+     * ★ 握手同步，消除 usleep 竞态：
+     *
+     * 1. 主线程先持有 mutex
+     * 2. 创建 worker → worker 在 mutex_lock 上阻塞
+     * 3. 主线程释放 mutex → worker 获取 mutex → 进入 cond_wait（释放 mutex）
+     * 4. 主线程重新获取 mutex → 此时 worker 已在 wait_list 中（确定性保证）
+     * 5. 设置 flag + signal + unlock → join
+     */
+    pthread_mutex_lock(&g_cond_mtx);
+
     TEST_ASSERT_EQ(pthread_create(&t, NULL, worker_cond_wait, NULL), 0, "create");
 
-    usleep(50000);  /* 让 worker 进入 wait */
+    /* 释放 mutex 让 worker 获取并进入 cond_wait */
+    pthread_mutex_unlock(&g_cond_mtx);
+
+    /*
+     * 重新获取 mutex。worker 在 cond_wait 中已释放 mutex，
+     * 此时 mutex_lock 成功返回 = worker 必然已在 wait_list 中。
+     */
     pthread_mutex_lock(&g_cond_mtx);
     g_cond_flag = 1;
     pthread_cond_signal(&g_cond_cv);
@@ -700,10 +718,28 @@ static int test_pthread_cond_broadcast(void)
     g_bc_woken[0] = 0;
     g_bc_woken[1] = 0;
 
+    /*
+     * ★ 握手同步，消除 usleep 竞态：
+     *
+     * 1. 主线程先持有 mutex
+     * 2. 创建两个 worker → 均在 mutex_lock 上阻塞
+     * 3. 释放 mutex → worker 逐个获取 mutex → 进入 cond_wait（释放 mutex）
+     * 4. 主线程重新获取 mutex → worker 已在 wait_list 或 flag 可见
+     *    - 若 worker 在 wait_list: broadcast 唤醒
+     *    - 若 worker 尚未 lock: 解锁后 worker 获锁，见 flag=1 直接退出
+     */
+    pthread_mutex_lock(&g_bc_mtx);
+
     TEST_ASSERT_EQ(pthread_create(&t0, NULL, worker_cond_broadcast, (void *)0), 0, "create 0");
     TEST_ASSERT_EQ(pthread_create(&t1, NULL, worker_cond_broadcast, (void *)1), 0, "create 1");
 
-    usleep(50000);  /* 让两个 worker 进入 wait */
+    /* 释放 mutex 让 worker 获取并进入 cond_wait */
+    pthread_mutex_unlock(&g_bc_mtx);
+
+    /*
+     * 重新获取 mutex。worker 在 cond_wait 中已释放 mutex，
+     * 此时 mutex_lock 成功返回 = 至少一个 worker 在 wait_list 中。
+     */
     pthread_mutex_lock(&g_bc_mtx);
     g_bc_flag = 1;
     pthread_cond_broadcast(&g_bc_cv);

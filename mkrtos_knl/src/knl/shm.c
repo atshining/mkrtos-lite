@@ -160,7 +160,7 @@ int mk_shm_open_by_name(mk_task_t *task, const char *name, size_t size)
             return -ENOMEM;
 
         /* 创建 mk_shm_object_t */
-        shm = mk_kmem_alloc(sizeof(mk_shm_object_t));
+        shm = mk_kmem_alloc_named(sizeof(mk_shm_object_t), "shm");
         if (!shm)
         {
             mk_mem_free(&shm_pool_mem, mem);

@@ -49,3 +49,20 @@ static inline void thread_exit(void)
     /* never returns */
     while (1) ;
 }
+
+/**
+ * @brief 终止整个进程 (POSIX _exit)
+ *
+ * 从任意线程调用均终止当前 task 中的所有线程并回收进程资源。
+ * 与 thread_exit() 的区别：
+ *   - thread_exit() 仅在主线程调用时清理 task
+ *   - _exit()   从任意线程调用均清理整个 task
+ *
+ * @param status  退出状态码（当前未使用，保留给 waitpid）
+ */
+static inline void _exit(int status)
+{
+    __syscall(SYS_exit, status, 0, 0);
+    /* never returns */
+    while (1) ;
+}

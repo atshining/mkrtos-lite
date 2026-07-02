@@ -186,7 +186,7 @@ mk_message_queue_t *mk_mq_create(size_t max_msgs, size_t msg_size)
 
     pool_size = max_msgs * msg_size;
 
-    mq = mk_kmem_alloc(sizeof(mk_message_queue_t));
+    mq = mk_kmem_alloc_named(sizeof(mk_message_queue_t), "mq ");
     if (!mq)
     {
         return NULL;

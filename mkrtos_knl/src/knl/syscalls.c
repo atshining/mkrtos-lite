@@ -854,41 +854,39 @@ static long sys_thread_create(entry_frame_t *entry)
  * 删除 task 中所有其他线程，确保 task 关闭时无残留线程。
  * 最后调用 mk_thread_delete(self) 退出自身，永不返回。
  */
+/**
+ * @brief exit — 终止当前 task 并回收所有资源
+ *
+ * 直接委托 mk_task_kill：杀死 task 中所有线程（包括自身），
+ * 触发异步回收链（zombie → thread_release → task_release）。
+ *
+ * 从任意线程调用均可终止整个 task，无需区分主/子线程。
+ */
+static long sys_exit(entry_frame_t *entry)
+{
+    (void)entry;
+    mk_task_t *tk = mk_thread_get_current()->tk;
+    if (!tk)
+        return -EINVAL;
+    mk_printkln("[exit] pid=%d exiting", tk->pid);
+    mk_task_kill(tk);
+    __builtin_unreachable();
+}
+
+/**
+ * @brief 线程退出系统调用
+ *
+ * - 主线程 (usp_bottom != NULL): 委托 sys_exit 终止整个 task
+ * - 非主线程: 仅调用 mk_thread_delete 退出自身
+ */
 static long sys_thread_exit(entry_frame_t *entry)
 {
     mk_thread_t *cur = mk_thread_get_current();
-    mk_task_t *tk = cur->tk;
 
-    (void)entry;
+    if (cur->usp_bottom != NULL)
+        return sys_exit(entry);
 
-    /*
-     * 主线程退出 → task 关闭：统一通过 mk_thread_delete 删除所有其他线程。
-     * cpulock 支持嵌套：外层持锁保护 mk_slist_foreach 迭代安全，
-     * mk_thread_delete 内部的 mk_cpulock_lock/set 不影响外层状态。
-     */
-    if (cur->usp_bottom != NULL && tk)
-    {
-        mk_thread_t *other;
-        mword_t s = mk_cpulock_lock();
-
-        mk_slist_foreach(other, &tk->thread_list, task_node)
-        {
-            if (other == cur)
-                continue;
-
-            if (mk_thread_get_status(other) & MK_THREAD_IDLE)
-                continue;
-
-            mk_thread_delete(other);
-        }
-
-        mk_cpulock_set(s);
-    }
-
-    /* 统一通过 mk_thread_delete 退出自身 */
     mk_thread_delete(cur);
-
-    /* never reaches here */
     __builtin_unreachable();
 }
 
@@ -2210,6 +2208,7 @@ syscall_t *syscall_table[] = {
     sys_sigprocmask,         // 76 SYSCALL_SIGPROCMASK
     sys_sigreturn,           // 77 SYSCALL_SIGRETURN
 #endif
+    sys_exit,                // 78 SYSCALL_EXIT
 };
 
 /* ================================================================
