@@ -30,7 +30,7 @@
 
 #define APP_MAGIC "MKRTOS."
 #define APP_TEXT_MAX_REGIONS 2
-#define APP_RAM_MAX_REGIONS 4
+#define APP_RAM_MAX_REGIONS 3
 #define APP_DEFAULT_PRIO 3
 
 /**

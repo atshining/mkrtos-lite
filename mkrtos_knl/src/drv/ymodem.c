@@ -854,27 +854,31 @@ static int ymodem_vfs_rx_header(const char *fil_nm, size_t fil_sz)
 
 /**
  * @brief 接收数据块 — 通过 VFS 写入文件
+ *
+ * 最后一个数据包的填充字节不写入文件，确保存储大小与发送方声明的文件大小一致。
  */
 static int ymodem_vfs_rx_pac_get(const char *buf, size_t offset, size_t size)
 {
     ssize_t written;
+    size_t write_sz = size;
 
     if (ym_rx_fd < 0)
     {
         return YMODEM_ERR;
     }
 
-    /* 如果 offset 不是当前文件位置，先 seek */
-    if (offset != (size_t)(-1))
+    /* 最后一个数据包可能包含填充字节，只写入实际数据 */
+    if (offset + size > ym_rx_fil_sz)
     {
-        mk_vfs_lseek(ym_rx_fd, (off_t)offset, 0); /* SEEK_SET */
+        write_sz = ym_rx_fil_sz - offset;
     }
 
-    written = mk_vfs_write(ym_rx_fd, (const uint8_t *)buf, size);
-    if (written < 0 || (size_t)written != size)
+    mk_vfs_lseek(ym_rx_fd, (off_t)offset, 0); /* SEEK_SET */
+
+    written = mk_vfs_write(ym_rx_fd, (const uint8_t *)buf, write_sz);
+    if (written < 0 || (size_t)written != (ssize_t)write_sz)
     {
-        /* 最后一次写入可能不满 128/1024，允许短写 */
-        return YMODEM_OK;
+        return YMODEM_ERR;
     }
 
     return YMODEM_OK;
