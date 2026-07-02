@@ -19,6 +19,8 @@
 #include <err.h>
 #include <time.h>
 #include <asm/thread_arch.h>
+#include <printk.h>
+#include <assert.h>
 
 /* ================================================================
  * __thread_wakeup_common — 线程唤醒公因子
@@ -37,6 +39,13 @@ static bool_t __thread_wakeup_common(mk_thread_t *th, int reason)
 {
     mk_thread_t *cur = mk_thread_get_current();
     bool_t need_resched = FALSE;
+
+    /*
+     * 调用者必须持有 cpulock，防止嵌套中断在 mk_slist_del
+     * 两步指针写操作之间看到不一致的链表状态（链表撕裂）。
+     * 与 scheduler.c 中 assert(mk_cpulock_get_status()) 模式一致。
+     */
+    assert(mk_cpulock_get_status());
 
     mk_slist_del(&th->wait_node);
     mk_slist_init(&th->wait_node);
@@ -69,20 +78,42 @@ static bool_t __thread_wakeup_common(mk_thread_t *th, int reason)
  *
  * 不在回调中做上下文切换，仅通过 mk_scheduler_next() 更新 next_sche。
  * 真正的切换由 SysTick ISR 末尾统一调用 mk_thread_schedule() 完成。
+ *
+ * @note 必须持有 cpulock 保护 __thread_wakeup_common 中的链表操作。
+ *       在 Cortex-M 上，高优先级中断可抢占当前 ISR。若在 mk_slist_del
+ *       的两步指针写操作之间发生嵌套中断，且高优先级 ISR 访问同一
+ *       wait_list，将看到不一致的链表状态导致损坏（死循环/内存错误）。
  */
 static bool_t timeout_wake_cb(mk_timer_t *tmr, void *arg)
 {
     mk_thread_t *th = container_of(tmr, mk_thread_t, sleep_timer);
+    mword_t status;
+    bool_t result;
+
     (void)arg;
 
+    /*
+     * cpulock 保护整个 SUSPEND 检查 + 唤醒序列：
+     * 1. 防止嵌套中断在 mk_slist_del 中看到不一致链表（链表撕裂）
+     * 2. 消除 SUSPEND 检查与 __thread_wakeup_common 之间的竞态窗口
+     *    （线程可能在检查通过后、唤醒前被其他 CPU/ISR 改变状态）
+     */
+    status = mk_cpulock_lock();
+
     if (!(mk_thread_get_status(th) & MK_THREAD_SUSPEND))
+    {
+        mk_cpulock_set(status);
         return FALSE;
+    }
 
     /*
      * 使用 __thread_wakeup_common 确保统一唤醒路径。
      * timeout 属于正常唤醒，reason = 0（无 THREAD_WAKEUP_* 标志）。
      */
-    return __thread_wakeup_common(th, 0);
+    result = __thread_wakeup_common(th, 0);
+    mk_cpulock_set(status);
+
+    return result;
 }
 
 /**

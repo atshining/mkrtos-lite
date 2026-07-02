@@ -17,6 +17,7 @@
 #include <cpulock.h>
 #include <auto_call.h>
 #include <util.h>
+#include <printk.h>
 
 /*
  * 编译期强制验证 mk_timer_t 的对齐要求大于等于 8 字节，

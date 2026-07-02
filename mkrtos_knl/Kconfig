@@ -579,6 +579,31 @@ config KNL_TEST
         Saves approximately 50-200 KB of text depending on which
         subsystems (VFS, littlefs, blkdev, etc.) are enabled.
 
+config DEBUG
+    bool "Enable kernel debug infrastructure"
+    default n
+    help
+        Enable kernel debugging features that help catch bugs early
+        but add runtime overhead. Includes:
+
+        - cpulock nesting depth tracking: detects lock/set mismatch
+          (unbalanced mk_cpulock_lock / mk_cpulock_set pairs)
+        - wait_list corruption detection: loop-count guard in priority
+          wait queue insertion, preventing infinite loops on corrupted
+          linked lists
+        - Additional runtime assertions (cpulock-held checks in
+          __thread_wakeup_common, etc.)
+
+        When enabled, a fatal error message is emitted via printk
+        and the system halts (while(1)) to allow JTAG debugging.
+
+        Disable for production builds to eliminate the overhead
+        (per-cpulock nesting counter, loop-count guards, extra
+        assertions). Adds approximately ~100 bytes of data and
+        small code overhead to critical paths.
+
+        If unsure, say N.
+
 menu "UART config"
     config UART
         bool "Enable UART subsystem"
