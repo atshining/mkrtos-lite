@@ -49,6 +49,7 @@ int mk_chardev_register(mk_chardev_t *dev)
 
     mk_spinlock_init(&dev->lock);
     mk_ref_counter_init(&dev->ref);
+    mk_atomic_set(&dev->open_count, 0);
     mk_slist_init(&dev->poll_waiters);
     INIT_SLIST_HEAD(&dev->node);
     mk_slist_add_append(&chardev_list, &dev->node);
@@ -137,11 +138,25 @@ int mk_chardev_open(mk_chardev_t *dev, int flags)
         return -EINVAL;
     }
 
-    dev->flags = flags;
-
-    if (dev->ops && dev->ops->open)
+    /*
+     * 仅首次打开（open_count 0→1）时调用驱动的 open 回调并设置 flags。
+     * 使用 mk_atomic_inc_return 获取递增后的值，原子性保证无竞态。
+     * 若驱动 open 失败则回退计数，使设备回到未打开状态。
+     * 非首次打开不修改 flags，避免覆盖首位打开者的标志。
+     */
+    if (mk_atomic_inc_return(&dev->open_count) == 1)
     {
-        return dev->ops->open(dev->priv, flags);
+        dev->flags = flags;
+
+        if (dev->ops && dev->ops->open)
+        {
+            int ret = dev->ops->open(dev->priv, flags);
+            if (ret < 0)
+            {
+                mk_atomic_dec(&dev->open_count);
+                return ret;
+            }
+        }
     }
 
     return 0;
@@ -149,16 +164,38 @@ int mk_chardev_open(mk_chardev_t *dev, int flags)
 
 int mk_chardev_close(mk_chardev_t *dev)
 {
+    umword_t new_val;
+
     if (!dev)
     {
         return -EINVAL;
     }
 
-    dev->flags = 0;
+    /*
+     * 递减 open_count 并检查下溢（close 未打开的设备）。
+     * 使用 mk_atomic_dec_return 的返回值直接判断，消除
+     * read-check-dec 的 TOCTOU 竞态窗口：
+     * - 返回值 == (umword_t)-1：下溢 → 回退并返回 EINVAL
+     * - 返回值 == 0：末次关闭 → 调用驱动的 close 回调
+     * - 返回值 > 0：仍有其他打开者 → 跳过
+     */
+    new_val = mk_atomic_dec_return(&dev->open_count);
 
-    if (dev->ops && dev->ops->close)
+    if (new_val == (umword_t)-1)
     {
-        return dev->ops->close(dev->priv);
+        /* 未打开就关闭：回退计数并拒绝 */
+        mk_atomic_inc(&dev->open_count);
+        return -EINVAL;
+    }
+
+    if (new_val == 0)
+    {
+        /* 最后一次关闭：调用驱动 close 并重置 flags */
+        dev->flags = 0;
+        if (dev->ops && dev->ops->close)
+        {
+            return dev->ops->close(dev->priv);
+        }
     }
 
     return 0;

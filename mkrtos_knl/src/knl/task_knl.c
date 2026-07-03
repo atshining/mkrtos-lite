@@ -65,15 +65,19 @@ static void init(void *arg)
 {
     (void)arg;
 
+#if IS_ENABLED(CONFIG_KLOG)
     mk_klog_set_drop_when_full(TRUE);
+#endif
     mk_sys_auto_call_init();
     mk_printk("mkrtos init done..\n");
     mk_printk("mkrtos running..\n");
     print_mkrtos_info();
-    idel_thread = mk_thread_create_run(1024, 0, idle, (void *)0xdeaddead);
+    idel_thread = mk_thread_create_run(1024 + 512, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
     mk_kobject_set_name(&idel_thread->kobj, "idle");
+#if IS_ENABLED(CONFIG_KLOG)
     mk_klog_set_drop_when_full(FALSE);
+#endif
 #if CONFIG_SHM_POOL_SIZE > 0
     /* 内核任务运行在特权模式，直接标记 shm 池已映射 */
     knl_task.mem.shm_pool_mapped = TRUE;

@@ -13,6 +13,7 @@
 #include <err.h>
 #include <kmem.h>
 #include <thread.h>
+#include <task.h>
 #include <wait.h>
 #include <time.h>
 
@@ -802,32 +803,14 @@ int mk_vfs_open_for_task(struct mk_task *tk, const char *path, int flags)
 
 int mk_vfs_close(int fd)
 {
-    mk_vfs_file_t *file = mk_vfs_fd_get(fd);
+    mk_thread_t *th = mk_thread_get_current();
 
-    if (!file)
+    if (!th || !th->tk)
     {
-        return -EBADF;
+        return -EINVAL;
     }
 
-    /* 从 fd 表中移除 */
-    mk_vfs_fd_free(fd);
-
-    /* 调用文件系统的 close */
-    if (file->node && file->node->ops && file->node->ops->close)
-    {
-        file->node->ops->close(file->node->fs_priv, file);
-    }
-
-    /* 释放节点引用 */
-    if (file->node)
-    {
-        mk_vfs_node_ref_dec(file->node);
-    }
-
-    /* 释放文件对象 */
-    mk_kmem_free(file);
-
-    return 0;
+    return mk_vfs_close_in_task(th->tk, fd);
 }
 
 ssize_t mk_vfs_read(int fd, uint8_t *buf, size_t len)

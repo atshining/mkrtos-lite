@@ -18,9 +18,7 @@ static inline void mk_ref_counter_inc(mk_ref_counter_t *ref)
 }
 static inline int mk_ref_counter_dec(mk_ref_counter_t *ref)
 {
-    umword_t old_val = mk_atomic_read(&ref->val);
-    mk_atomic_dec_return(&ref->val);
-    return old_val;
+    return (int)mk_atomic_dec_return_old(&ref->val);
 }
 static inline int mk_ref_counter_val(mk_ref_counter_t *ref)
 {

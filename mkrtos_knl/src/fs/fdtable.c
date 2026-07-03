@@ -51,23 +51,33 @@ void mk_vfs_fdtable_destroy(mk_vfs_fdtable_t *table)
             mk_vfs_file_t *file = table->fds[i];
             table->fds[i] = NULL;
 
-            /* 调用文件系统的 close */
-            if (file->node && file->node->ops && file->node->ops->close)
+            /*
+             * 回退 fd 表引用并检查是否是最后一个引用。
+             * file->ref 生命周期: 创建时 =1, 每个 fd 槽位 +1。
+             * 旧值 == 2 表示仅剩创建引用 + 当前槽位引用，
+             * 移除当前槽位后仅剩创建引用 → 真正关闭文件。
+             *
+             * 若旧值 > 2，说明其他 fd 槽位（通过 dup2）仍指向
+             * 同一文件对象，此时不应关闭/释放，避免 use-after-free
+             * 和驱动层引用计数（如 uart open_count）被重复递减。
+             */
+            if (mk_ref_counter_dec(&file->ref) == 2)
             {
-                file->node->ops->close(file->node->fs_priv, file);
+                /* 最后一个 fd 引用：调用文件系统的 close */
+                if (file->node && file->node->ops && file->node->ops->close)
+                {
+                    file->node->ops->close(file->node->fs_priv, file);
+                }
+
+                /* 释放节点引用（对称 mk_vfs_open 中的 mk_vfs_node_ref_inc） */
+                if (file->node)
+                {
+                    mk_vfs_node_ref_dec(file->node);
+                }
+
+                /* 释放文件对象（对称 vfs_open_internal 中的 mk_kmem_alloc） */
+                mk_kmem_free(file);
             }
-
-            /* 回退 fd 表引用（对称 vfs_fd_alloc_inner 中的 mk_ref_counter_inc） */
-            mk_ref_counter_dec(&file->ref);
-
-            /* 释放节点引用（对称 mk_vfs_open 中的 mk_vfs_node_ref_inc） */
-            if (file->node)
-            {
-                mk_vfs_node_ref_dec(file->node);
-            }
-
-            /* 释放文件对象（对称 vfs_open_internal 中的 mk_kmem_alloc） */
-            mk_kmem_free(file);
         }
     }
 }
@@ -267,30 +277,57 @@ mk_vfs_file_t *mk_vfs_fd_get_in_task(struct mk_task *tk, int fd)
  */
 int mk_vfs_close_in_task(struct mk_task *tk, int fd)
 {
-    mk_vfs_file_t *file = mk_vfs_fd_get_in_task(tk, fd);
+    mk_vfs_file_t *file;
+    mk_vfs_fdtable_t *table;
+    int last_ref = 0;
+
+    if (!tk || fd < 0 || fd >= MK_VFS_FD_MAX)
+    {
+        return -EBADF;
+    }
+
+    table = &tk->fdtable;
+
+    mk_mutex_lock(&table->lock);
+    file = table->fds[fd];
+    if (file)
+    {
+        table->fds[fd] = NULL;
+
+        /*
+         * 回退 fd 表引用并检查是否是最后一个引用。
+         * 旧值 == 2 表示仅剩创建引用 + 当前 fd 槽位引用，
+         * 此时才应真正关闭文件。
+         */
+        if (mk_ref_counter_dec(&file->ref) == 2)
+        {
+            last_ref = 1;
+        }
+    }
+    mk_mutex_unlock(&table->lock);
 
     if (!file)
     {
         return -EBADF;
     }
 
-    /* 从 fd 表中移除 */
-    mk_vfs_fd_free_in_task(tk, fd);
-
-    /* 调用文件系统的 close */
-    if (file->node && file->node->ops && file->node->ops->close)
+    if (last_ref)
     {
-        file->node->ops->close(file->node->fs_priv, file);
-    }
+        /* 最后一个 fd 引用：调用文件系统的 close */
+        if (file->node && file->node->ops && file->node->ops->close)
+        {
+            file->node->ops->close(file->node->fs_priv, file);
+        }
 
-    /* 释放节点引用 */
-    if (file->node)
-    {
-        mk_vfs_node_ref_dec(file->node);
-    }
+        /* 释放节点引用 */
+        if (file->node)
+        {
+            mk_vfs_node_ref_dec(file->node);
+        }
 
-    /* 释放文件对象 */
-    mk_kmem_free(file);
+        /* 释放文件对象 */
+        mk_kmem_free(file);
+    }
 
     return 0;
 }
@@ -384,16 +421,24 @@ int mk_vfs_fd_alloc_at_in_task(struct mk_task *tk, mk_vfs_file_t *file,
         /* 临时解锁执行重量级 close 操作 */
         mk_mutex_unlock(&table->lock);
 
-        if (old->node && old->node->ops && old->node->ops->close)
+        /*
+         * 回退 fd 表引用并检查是否是最后一个引用。
+         * 若旧值 > 2，说明其他 fd 槽位（通过 dup2）仍指向
+         * 同一文件对象，此时仅回退当前槽位的引用计数，
+         * 不关闭/释放文件对象。
+         */
+        if (mk_ref_counter_dec(&old->ref) == 2)
         {
-            old->node->ops->close(old->node->fs_priv, old);
+            if (old->node && old->node->ops && old->node->ops->close)
+            {
+                old->node->ops->close(old->node->fs_priv, old);
+            }
+            if (old->node)
+            {
+                mk_vfs_node_ref_dec(old->node);
+            }
+            mk_kmem_free(old);
         }
-        if (old->node)
-        {
-            mk_vfs_node_ref_dec(old->node);
-        }
-        mk_ref_counter_dec(&old->ref);
-        mk_kmem_free(old);
 
         /* 重新持锁分配 */
         mk_mutex_lock(&table->lock);

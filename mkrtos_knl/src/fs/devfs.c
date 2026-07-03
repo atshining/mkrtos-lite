@@ -57,7 +57,7 @@ static int devfs_close(void *fs_priv, mk_vfs_file_t *file)
 
     if (file && file->node && file->node->type == MK_VFS_NODE_CHARDEV)
     {
-        mk_chardev_close((mk_chardev_t *)file->priv);
+        return mk_chardev_close((mk_chardev_t *)file->priv);
     }
 
     return 0;

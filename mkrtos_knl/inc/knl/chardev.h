@@ -40,7 +40,8 @@ typedef struct mk_chardev
     void *priv;                 //!< 私有数据（如 USART_TypeDef*）
     const mk_chardev_ops_t *ops;   //!< 操作接口
     mk_spinlock_t lock;            //!< 设备锁
-    mk_ref_counter_t ref;          //!< 引用计数
+    mk_ref_counter_t ref;          //!< 引用计数 (find/put 生命周期管理)
+    mk_atomic_t open_count;        //!< open/close 配对计数，0=未打开，首次打开调驱动open，末次关闭调驱动close
     mk_slist_head_t poll_waiters;  //!< poll() 等待者链表 (mk_poll_waiter_t)
     int flags;                  //!< 打开标志（O_NONBLOCK 等）
 } mk_chardev_t;

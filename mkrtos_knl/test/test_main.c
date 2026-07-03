@@ -93,15 +93,20 @@ extern test_suite_t uart_test_suite;
 #if IS_ENABLED(CONFIG_SIGNAL)
 extern test_suite_t signal_test_suite;
 #endif
+extern test_suite_t chardev_open_count_test_suite;
+#if IS_ENABLED(CONFIG_VFS)
+extern test_suite_t vfs_ref_test_suite;
+#endif
 
 
 /**
  * @brief 已注册的测试套件列表
  */
 static const test_suite_t *test_suites[] = {
-        &memleak_test_suite,
+    &memleak_test_suite,
     &mpu_mem_test_suite,
     &chardev_test_suite,
+    &chardev_open_count_test_suite,
     &thread_test_suite,
     &task_test_suite,
     &mm_chain_test_suite,
@@ -124,6 +129,7 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_VFS)
         &vfs_test_suite,
+        &vfs_ref_test_suite,
     #endif
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS)
         &littlefs_test_suite,

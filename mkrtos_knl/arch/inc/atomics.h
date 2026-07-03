@@ -15,6 +15,7 @@ void mk_atomic_and(umword_t *l, umword_t val);
 umword_t atomic_and_return(umword_t *l, umword_t val);
 void mk_atomic_or(umword_t *l, umword_t val);
 umword_t mk_atomic_sub_return(umword_t i, mk_atomic_t *v);
+umword_t mk_atomic_sub_return_old(umword_t i, mk_atomic_t *v);
 umword_t mk_atomic_add_return(umword_t i, mk_atomic_t *v);
 umword_t atomic_fetch_and(umword_t i, mk_atomic_t *v);
 umword_t atomic_fetch_or(umword_t i, mk_atomic_t *v);
@@ -42,6 +43,11 @@ static inline umword_t mk_atomic_inc_return(mk_atomic_t *v)
 static inline umword_t mk_atomic_dec_return(mk_atomic_t *v)
 {
     return mk_atomic_sub_return(1, v);
+}
+
+static inline umword_t mk_atomic_dec_return_old(mk_atomic_t *v)
+{
+    return mk_atomic_sub_return_old(1, v);
 }
 
 static inline umword_t atomic_add_and_test(umword_t i, mk_atomic_t *v)

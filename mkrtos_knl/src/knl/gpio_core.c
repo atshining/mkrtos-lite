@@ -634,16 +634,13 @@ static int gpio_chardev_open(void *priv, int flags)
 
     (void)flags;
 
-    {
-        int ret = chip->ops->init(chip);
-        if (ret >= 0)
-            mk_atomic_inc(&chip->open_count);
-        return ret;
-    }
+    return chip->ops->init(chip);
 }
 
 /**
  * @brief GPIO chardev 关闭操作
+ *
+ * chardev 框架层 open_count 保证仅在最后一次关闭时调用此函数。
  */
 static int gpio_chardev_close(void *priv)
 {
@@ -653,9 +650,6 @@ static int gpio_chardev_close(void *priv)
     {
         return -EINVAL;
     }
-
-    if (mk_atomic_dec_return(&chip->open_count) > 0)
-        return 0;
 
     chip->ops->deinit(chip);
     return 0;

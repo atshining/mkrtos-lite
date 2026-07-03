@@ -197,7 +197,12 @@ static void console_init(void)
     console_uart = mk_chardev_find("uart0");
     if (console_uart)
     {
-        mk_chardev_open(console_uart, 0);
+        int ret = mk_chardev_open(console_uart, 0);
+        if (ret < 0)
+        {
+            mk_chardev_put(console_uart);
+            console_uart = NULL;
+        }
     }
 }
 

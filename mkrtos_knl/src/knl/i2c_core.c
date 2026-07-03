@@ -583,12 +583,13 @@ static int i2c_chardev_open(void *priv, int flags)
     }
 
     (void)flags;
-    mk_atomic_inc(&bus->open_count);
     return 0;
 }
 
 /**
  * @brief I2C chardev 关闭操作
+ *
+ * chardev 框架层 open_count 保证仅在最后一次关闭时调用此函数。
  */
 static int i2c_chardev_close(void *priv)
 {
@@ -598,9 +599,6 @@ static int i2c_chardev_close(void *priv)
     {
         return -EINVAL;
     }
-
-    if (mk_atomic_dec_return(&bus->open_count) > 0)
-        return 0;
 
     bus->ops->deinit(bus);
     return 0;

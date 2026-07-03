@@ -66,8 +66,6 @@ typedef struct uart_dev {
     USART_TypeDef *usart;            /**< 硬件基址 */
     int irq_inx;                     /**< NVIC 中断号 */
     mk_uart_config_t cur_config;     /**< 当前配置（与硬件同步） */
-    mk_atomic_t open_count;          /**< 打开计数，0 时才 deinit 硬件 */
-
     /* GPIO 引脚描述（通过 gpio_core 子系统配置） */
     const mk_uart_pin_desc_t *pins;  /**< TX+RX 引脚描述数组 */
     int pin_count;                   /**< 引脚数量（始终为 2） */
@@ -486,8 +484,6 @@ static int uart_open(void *priv, int flags)
         return -EINVAL;
     }
 
-    dev->flags = flags;
-
     /* 延迟硬件初始化（首次 open 时） */
     if (!dev->hw_configured)
     {
@@ -497,7 +493,12 @@ static int uart_open(void *priv, int flags)
             return ret;
         }
     }
-    mk_atomic_inc(&dev->open_count);
+
+    /*
+     * 硬件初始化成功后记录 flags。chardev 框架层 open_count 已保证
+     * 本函数仅在首次打开时被调用，无需驱动层重复计数。
+     */
+    dev->flags = flags;
 
     return 0;
 }
@@ -521,12 +522,9 @@ static int uart_close(void *priv)
     }
 
     /*
-     * 引用计数保护：仅当最后一个使用者关闭时才释放硬件。
-     * 避免多任务共享同一 UART 时，一个任务退出导致硬件被意外关闭。
+     * chardev 框架层 open_count 已保证此函数仅在最后一次关闭时调用，
+     * 无需驱动层重复引用计数检查。直接释放硬件。
      */
-    if (mk_atomic_dec_return(&dev->open_count) > 0)
-        return 0;  /* 仍有其他使用者，不释放硬件 */
-
     usart = dev->usart;
 
     /*

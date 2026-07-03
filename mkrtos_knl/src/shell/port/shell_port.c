@@ -253,7 +253,15 @@ void shell_thread(void *arg)
     if (!shell_uart)
         return;
 
-    mk_chardev_open(shell_uart, 0);
+    {
+        int ret = mk_chardev_open(shell_uart, 0);
+        if (ret < 0)
+        {
+            mk_chardev_put(shell_uart);
+            shell_uart = NULL;
+            return;
+        }
+    }
 
     shell.write = userShellWrite;
     shell.read = userShellRead;
@@ -1399,3 +1407,21 @@ SHELL_EXPORT_CMD(
     SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
     uptime, cmd_uptime,
     show system uptime (s+us | decimal s | ms));
+
+
+static int cmd_reboot(int argc, char *argv[])
+{
+    Shell *s = shellGetCurrent();
+    (void)argc;
+    (void)argv;
+
+    shellWriteString(s, "Rebooting system...\r\n");
+    // 调用系统重启函数
+    mk_sys_reset();
+    return 0;
+}
+
+SHELL_EXPORT_CMD(
+    SHELL_CMD_PERMISSION(0) | SHELL_CMD_TYPE(SHELL_TYPE_CMD_MAIN),
+    reboot, cmd_reboot,
+    reboot the system);
