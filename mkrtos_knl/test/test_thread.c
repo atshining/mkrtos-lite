@@ -174,7 +174,7 @@ static int test_timeslice_round_robin(void)
      * SysTick ISR 会进行同优先级抢占，~5 次轮转机会。
      */
     mk_timer_init(&g_rr_stop_timer, rr_stop_cb, NULL);
-    mk_timer_start(&g_rr_stop_timer, 50000000ULL);
+    mk_timer_start(&g_rr_stop_timer, 500000000ULL);
 
     /* 创建两个同优先级线程（prio 3），不立即运行 */
     mk_thread_t *ta = mk_thread_create(1024, 3);
@@ -212,13 +212,13 @@ static int test_timeslice_round_robin(void)
      * - 启动/停止边界处无法精确对半
      * - ISR 执行时间计入当前线程
      */
-    // int min = (g_rr_count_a < g_rr_count_b) ? g_rr_count_a : g_rr_count_b;
-    // int max = (g_rr_count_a > g_rr_count_b) ? g_rr_count_a : g_rr_count_b;
-    // if (min > 0)
-    // {
-    //     TEST_ASSERT(max <= min * 5,
-    //                 "threads got roughly fair share of CPU time");
-    // }
+    int min = (g_rr_count_a < g_rr_count_b) ? g_rr_count_a : g_rr_count_b;
+    int max = (g_rr_count_a > g_rr_count_b) ? g_rr_count_a : g_rr_count_b;
+    if (min > 0)
+    {
+        TEST_ASSERT(max <= min * 5,
+                    "threads got roughly fair share of CPU time");
+    }
 
     /* 停止定时器（已到期，mk_timer_stop 为安全 no-op）；线程通过 return 自动回收 */
     mk_timer_stop(&g_rr_stop_timer);

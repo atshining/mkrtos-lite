@@ -600,7 +600,7 @@ int mk_mem_heap_add(mk_mem_t *_this, void *mem, uint32_t size)
         size -= (ptr_t)mem - original_mem; /* 减去对齐损失的实际字节 */
     }
 
-    mk_printk("total mem size:%d.\n", size);
+    mk_printk_direct("total mem size:%d.\n", size);
 
     ((struct mk_mem_heap *)mem)->name[0] = '\0';
     ((struct mk_mem_heap *)mem)->used = 0;
@@ -809,27 +809,27 @@ void mk_mem_trace_locked(mk_mem_t *_this)
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
         assert(mem->magic == MK_MEM_MAGIC_NUM);
-        mk_printk("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
+        mk_printk_direct("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
         total += mem->size + MK_MEM_HEAP_STRUCT_SIZE;
         if (mem->used == 0)
         {
             free_ += mem->size;
         }
     }
-    mk_printk("mem free size:%d.\n", free_);
-    mk_printk("mem total size:%d.\n", total);
+    mk_printk_direct("mem free size:%d.\n", free_);
+    mk_printk_direct("mem total size:%d.\n", total);
 }
 
 void mk_mem_trace(mk_mem_t *_this)
 {
-    mk_printk("================\n");
-    mk_printk("start heap:0x%x.\n", _this->heap_start);
-    mk_printk("l heap:0x%x.\n", _this->l_heap);
-    mk_printk("end heap:0x%x.\n", _this->heap_end);
+    mk_printk_direct("================\n");
+    mk_printk_direct("start heap:0x%x.\n", _this->heap_start);
+    mk_printk_direct("l heap:0x%x.\n", _this->l_heap);
+    mk_printk_direct("end heap:0x%x.\n", _this->heap_end);
     mk_mutex_lock(&_this->lock);
     mk_mem_trace_locked(_this);
     mk_mutex_unlock(&_this->lock);
-    mk_printk("================\n");
+    mk_printk_direct("================\n");
 }
 
 /**
@@ -846,7 +846,7 @@ void mk_mem_info_locked(mk_mem_t *_this, size_t *total, size_t *free)
 
     for (mem = _this->heap_start; mem != _this->heap_end; mem = mem->next)
     {
-        mk_printk("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
+        mk_printk_direct("%d [0x%x-] %7dB %s\n", mem->used, mem, mem->size, mem->name);
         total_ += mem->size + MK_MEM_HEAP_STRUCT_SIZE;
         if (mem->used == 0)
         {
@@ -861,12 +861,12 @@ void mk_mem_info(mk_mem_t *_this, size_t *total, size_t *free)
 {
     assert(total);
     assert(free);
-    mk_printk("================\n");
-    mk_printk("start heap:0x%x.\n", _this->heap_start);
-    mk_printk("l heap:0x%x.\n", _this->l_heap);
-    mk_printk("end heap:0x%x.\n", _this->heap_end);
+    mk_printk_direct("================\n");
+    mk_printk_direct("start heap:0x%x.\n", _this->heap_start);
+    mk_printk_direct("l heap:0x%x.\n", _this->l_heap);
+    mk_printk_direct("end heap:0x%x.\n", _this->heap_end);
     mk_mutex_lock(&_this->lock);
     mk_mem_info_locked(_this, total, free);
     mk_mutex_unlock(&_this->lock);
-    mk_printk("================\n");
+    mk_printk_direct("================\n");
 }

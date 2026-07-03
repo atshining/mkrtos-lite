@@ -665,29 +665,29 @@ static void mpu_mem_dump_alloc(void *ptr, umword_t size,
     umword_t req_end   = req_start + size;
     uint8_t i;
 
-    mk_printk("\n");
-    mk_printk("+================================================+\n");
-    mk_printk("|          MPU MEM ALLOC  DEBUG  INFO            |\n");
-    mk_printk("+================================================+\n");
-    mk_printk("| REQUEST                                        |\n");
-    mk_printk("|   size:       %u bytes                         |\n",
+    mk_printk_direct("\n");
+    mk_printk_direct("+================================================+\n");
+    mk_printk_direct("|          MPU MEM ALLOC  DEBUG  INFO            |\n");
+    mk_printk_direct("+================================================+\n");
+    mk_printk_direct("| REQUEST                                        |\n");
+    mk_printk_direct("|   size:       %u bytes                         |\n",
            (uint32_t)size);
-    mk_printk("|   max_regions: %u                               |\n",
+    mk_printk_direct("|   max_regions: %u                               |\n",
            max_regions);
-    mk_printk("|   free_slots:  %d                               |\n",
+    mk_printk_direct("|   free_slots:  %d                               |\n",
            free_slots);
-    mk_printk("+------------------------------------------------+\n");
-    mk_printk("| RESULT                                         |\n");
-    mk_printk("|   ptr:       0x%08lx                            |\n",
+    mk_printk_direct("+------------------------------------------------+\n");
+    mk_printk_direct("| RESULT                                         |\n");
+    mk_printk_direct("|   ptr:       0x%08lx                            |\n",
            (unsigned long)ptr);
-    mk_printk("|   regions:   %u                                |\n",
+    mk_printk_direct("|   regions:   %u                                |\n",
            cover->count);
-    mk_printk("|   waste:     %u bytes (%u.%u%%)                  |\n",
+    mk_printk_direct("|   waste:     %u bytes (%u.%u%%)                  |\n",
            cover->waste,
            size > 0 ? (cover->waste * 100U / (uint32_t)size) : 0U,
            size > 0 ? ((cover->waste * 1000U / (uint32_t)size) % 10U) : 0U);
-    mk_printk("+------------------------------------------------+\n");
-    mk_printk("| REGION DETAIL                                  |\n");
+    mk_printk_direct("+------------------------------------------------+\n");
+    mk_printk_direct("| REGION DETAIL                                  |\n");
 
     for (i = 0; i < cover->count; i++)
     {
@@ -698,18 +698,18 @@ static void mpu_mem_dump_alloc(void *ptr, umword_t size,
 
         mpu_dump_region_bar(r, req_start, req_end, bar);
 
-        mk_printk("|                                                |\n");
-        mk_printk("| R%u: base=0x%08lx sz=%-6u srd=0x%02X          |\n",
+        mk_printk_direct("|                                                |\n");
+        mk_printk_direct("| R%u: base=0x%08lx sz=%-6u srd=0x%02X          |\n",
                i, (unsigned long)r->base, (uint32_t)r->size, r->srd);
-        mk_printk("|     align=%uB  prot=%-5u waste=%-5u            |\n",
+        mk_printk_direct("|     align=%uB  prot=%-5u waste=%-5u            |\n",
                (uint32_t)r->size, r_prot, r_waste);
-        mk_printk("|     [%s]  |\n", bar);
+        mk_printk_direct("|     [%s]  |\n", bar);
     }
 
-    mk_printk("+------------------------------------------------+\n");
-    mk_printk("| LEGEND: U=Used  W=Wasted  D=Sub-region disabled|\n");
-    mk_printk("+================================================+\n");
-    mk_printk("\n");
+    mk_printk_direct("+------------------------------------------------+\n");
+    mk_printk_direct("| LEGEND: U=Used  W=Wasted  D=Sub-region disabled|\n");
+    mk_printk_direct("+================================================+\n");
+    mk_printk_direct("\n");
 }
 
 /**
@@ -723,7 +723,7 @@ static void mpu_mem_dump_alloc(void *ptr, umword_t size,
 static void mpu_mem_dump_scan(uint32_t data_addr, umword_t predict_addr,
                                umword_t size, int ret)
 {
-    mk_printk("[MPU SCAN] free_data=0x%08lx predict=0x%08lx "
+    mk_printk_direct("[MPU SCAN] free_data=0x%08lx predict=0x%08lx "
            "size=%u decompose_ret=%d\n",
            (unsigned long)data_addr, (unsigned long)predict_addr,
            (uint32_t)size, ret);
@@ -1132,7 +1132,7 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
             /* mk_region_info_t 与 mk_mpu_cover_region_t 一致性 */
             if (regions_out[ck].start_addr != (umword_t)ptr)
             {
-                mk_printk("mk_mpu_mem_alloc: region[%u/%u] start_addr mismatch: "
+                mk_printk_direct("mk_mpu_mem_alloc: region[%u/%u] start_addr mismatch: "
                        "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
                        "block_size=0x%lx, slot=%u)\n",
                        ck, *count_out,
@@ -1285,7 +1285,7 @@ int mk_mpu_region_protect(struct mk_task *task, umword_t addr, size_t size,
              */
             if (regions_out[ck].start_addr != addr)
             {
-                mk_printk("mk_mpu_region_protect: region[%u/%u] start_addr mismatch: "
+                mk_printk_direct("mk_mpu_region_protect: region[%u/%u] start_addr mismatch: "
                        "0x%lx != 0x%lx (size=0x%lx, block_base=0x%lx, "
                        "block_size=0x%lx, slot=%u)\n",
                        ck, *count_out,

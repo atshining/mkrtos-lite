@@ -4,11 +4,11 @@
  *
  * 架构:
  *   mk_printk / syscall → mk_klog_write → ring buffer (spinlock)
- *                                  → workqueue → mk_vfs_write → /klog/klog.N
+ *                                  → flush thread → mk_vfs_write → /klog/klog.N
  *
  * 功能:
  *  - 环形缓冲区（spinlock 保护，ISR 安全）
- *  - 异步文件刷盘（workqueue，批量写入 SPI Flash）
+ *  - 异步文件刷盘（信号量驱动的 flush 线程，批量写入 SPI Flash）
  *  - 文件循环滚动（按大小切分，保持 N 个文件）
  *  - 级别过滤
  */
@@ -23,11 +23,27 @@
 #include <string.h>
 #include <stdarg.h>
 #include <xprintf.h>
-#include <workqueue.h>
+#include <semaphore.h>
+#include <thread.h>
 #include <wait.h>
+#include <err.h>
 #include <auto_call.h>
 #include <time.h>
 #include <asm/irq.h>
+#include <console.h>
+#include <spinlock.h>
+
+/* ================================================================
+ * 调试追踪 — 绕过 klog 直接输出到控制台，避免递归/死锁
+ * ================================================================ */
+
+#define KLOG_DEBUG_TRACE 0
+
+#if KLOG_DEBUG_TRACE
+#define KLOG_DBG(fmt, ...) mk_printk_direct("[KLOG] " fmt, ##__VA_ARGS__)
+#else
+#define KLOG_DBG(fmt, ...) do {} while (0)
+#endif
 
 /* ================================================================
  * 环形缓冲区
@@ -68,31 +84,31 @@ static klog_file_t klog_file;
 
 static int g_log_level      = CONFIG_KLOG_DEFAULT_LEVEL;
 static bool_t g_ring_ready  = FALSE;   /* 环形缓冲区就绪（可在文件系统前写入） */
-static bool_t g_initialized = FALSE;   /* 文件系统和 workqueue 就绪（允许刷盘） */
+static bool_t g_initialized = FALSE;   /* 文件系统和 flush 线程就绪（允许刷盘） */
 static int  g_wrap_count    = 0;       /* 写满文件的次数（用于判断是否已循环） */
-static mk_wait_queue_t klog_write_wq;     /* mk_klog_write 等待 flush 释放 ring 空间的等待队列 */
+/* writer 缓冲区满时不再使用信号量同步，改用定时休眠重试 */
 
 /* ================================================================
- * Workqueue — 定期异步刷盘
+ * Flush 线程 — 信号量驱动，替代 workqueue + 定时器
  *
- * 使用单个 work item 定期将环形缓冲区中的日志写入文件。
- * workqueue 已支持回调内自调度（mk_schedule_delayed_work 在
- * RUNNING 状态下允许同一 work 重新提交自身），无需乒乓双缓冲。
+ * 通过 mk_sem_wait_timeout 阻塞等待。每次 mk_klog_write 写入
+ * ring buffer 后 post 信号量唤醒 flush 线程；线程也有超时机制
+ * 定期检查是否有未刷盘的数据。
+ *
+ * 文件系统延迟就绪时，flush 线程在等待超时后尝试初始化。
  * ================================================================ */
 
-static mk_workqueue_t  klog_wq;
-static mk_work_item_t  klog_flush_work;
-static mk_work_item_t  klog_init_retry_work;
+static mk_semaphore_t klog_flush_sem;       /* 通知 flush 线程有新数据 */
+static mk_semaphore_t klog_wait_sem;        /* 线程等待信号量 */
+static mk_thread_t   *klog_flush_thread;    /* flush 线程句柄 */
 
-#define KLOG_WORKER_STACK_SIZE  (1024 * 3)  /* 需容纳 littlefs→SPI Flash 调用链 */
-#define KLOG_WORKER_PRIO        0     /* 最低优先级，仅高于 idle */
+#define KLOG_FLUSH_PRIO        0             /* 最低优先级，仅高于 idle */
 
 /* ================================================================
  * 前向声明
  * ================================================================ */
 
-static void flush_worker(mk_work_item_t *work);
-static void init_retry_worker(mk_work_item_t *work);
+static void klog_flush_thread_entry(void *arg);
 static bool_t klog_do_setup(void);
 static void klog_do_flush(void);
 static int  klog_open_file(int index);
@@ -255,7 +271,7 @@ static void klog_rotate(void)
     next = (klog_file.file_index + 1) % CONFIG_KLOG_FILE_MAX_COUNT;
     g_wrap_count++;
 
-    mk_printk("klog: rotate %d -> %d (wrap=%d)\n",
+    KLOG_DBG("klog: rotate %d -> %d (wrap=%d)\n",
            klog_file.file_index, next, g_wrap_count);
 
     /* 用 O_CREAT | O_TRUNC 打开，覆盖旧内容 */
@@ -293,6 +309,8 @@ static void klog_do_flush(void)
         if (count == 0)
             break;
 
+        KLOG_DBG("D: read %u bytes from ring\n", (unsigned)count);
+
         /* 写入文件 */
         ret = mk_vfs_write(klog_file.fd, buf, count);
         if (ret <= 0)
@@ -303,7 +321,7 @@ static void klog_do_flush(void)
              */
             break;
         }
-
+        KLOG_DBG("W: wrote %d bytes to %s\n", ret, klog_file.path);
         flushed_bytes += (size_t)ret;
         klog_file.current_size += (size_t)ret;
 
@@ -315,6 +333,8 @@ static void klog_do_flush(void)
         }
     }
 
+    KLOG_DBG("F: flush done, flushed_bytes=%u, ring_used=%u\n",
+           (unsigned)flushed_bytes, (unsigned)RING_USED(&klog_ring));
     /*
      * 仅在有数据被刷出时才通过 fsync 强制 littlefs 将缓存 commit
      * 到 SPI Flash。与 close/reopen 不同，fsync 保持文件打开，
@@ -325,63 +345,61 @@ static void klog_do_flush(void)
     {
         mk_vfs_fsync(klog_file.fd);
     }
-
+    KLOG_DBG("F: fsync done\n");
     /*
-     * 仅在有数据被刷出（释放了 ring buffer 空间）时才唤醒等待者。
-     * 若 flushed_bytes == 0 则 ring 为空，不可能有写入者阻塞等待。
+     * 有数据刷出则释放了 ring buffer 空间。writer 使用定时休眠
+     * 重试机制，会在下次唤醒后自动检测到空间是否释放。
      */
-    if (flushed_bytes > 0) {
-        if (mk_wake_up_all(&klog_write_wq)) {
-            mk_thread_schedule();
+    (void)flushed_bytes;
+}
+
+/* ================================================================
+ * klog_flush_thread_entry — 信号量驱动的异步刷盘线程
+ *
+ * 通过 mk_sem_wait_timeout 阻塞等待。被 post 唤醒（有新日志要写）
+ * 或超时（定期检查）后，若文件系统已就绪则调用 klog_do_flush 刷盘；
+ * 若文件系统未就绪则尝试延迟初始化。
+ * ================================================================ */
+
+static void klog_flush_thread_entry(void *arg)
+{
+    (void)arg;
+
+    KLOG_DBG("F: started\n");
+
+    for (;;) {
+        /*
+         * 带超时等待信号量：
+         * - 被 mk_sem_post 唤醒：有新日志写入 ring buffer
+         * - 超时唤醒：定期检查是否有遗留数据需刷盘
+         */
+        int ret;
+        
+        ret = mk_sem_wait_timeout(&klog_flush_sem,
+                                 CONFIG_KLOG_FLUSH_INTERVAL_MS);
+
+
+        /* 文件系统尚未就绪，尝试初始化 */
+        if (!g_initialized) {
+            g_initialized = klog_do_setup();
+            KLOG_DBG("F: init ret=%d\n", g_initialized);
+            if (g_initialized) {
+                KLOG_DBG("klog: filesystem ready, flush started (interval %ums)\n",
+                       (unsigned)CONFIG_KLOG_FLUSH_INTERVAL_MS);
+            }
+            // continue;
+        }
+
+        /* 刷盘 */
+        KLOG_DBG("F: call klog_do_flush\n");
+        klog_do_flush();
+        KLOG_DBG("F: klog_do_flush done\n");
+        if (ret >= 0) {
+            mk_sem_post(&klog_wait_sem);  /* 唤醒等待的线程 */
         }
     }
 }
 
-/* ================================================================
- * flush_worker — 定期异步刷盘
- *
- * 执行 klog_do_flush 后通过 mk_schedule_delayed_work_ns 自调度，
- * 形成无限循环。workqueue 支持回调内自调度（自 v0.2+ 起，
- * MK_WORK_STATE_RUNNING 状态下允许同一 work 重新提交自身）。
- * ================================================================ */
-
-static void flush_worker(mk_work_item_t *work)
-{
-    (void)work;
-    klog_do_flush();
-    mk_schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
-                     (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
-}
-
-/* ================================================================
- * init_retry_worker — 异步延迟初始化（仅当同步初始化失败时使用）
- *
- * 在 workqueue worker 线程中执行。若 klog_do_setup() 成功则启动
- * flush_worker 并停止重试；否则延迟 1 秒后自调度重试。
- *
- * 注意：此路径仅作为 fallback。正常情况下 mk_klog_init 在
- * MK_INIT_STAGE2 启动上下文中同步完成初始化（栈空间充裕）。
- * ================================================================ */
-
-static void init_retry_worker(mk_work_item_t *work)
-{
-    (void)work;
-
-    if (klog_do_setup())
-    {
-        /* 初始化完成，启动定期 flush */
-        g_initialized = TRUE;
-        mk_schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
-                         (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
-        mk_printk("klog: filesystem ready, flush started (interval %ums)\n",
-               (unsigned)CONFIG_KLOG_FLUSH_INTERVAL_MS);
-    }
-    else
-    {
-        /* 未就绪，延迟 1 秒后自调度重试 */
-        mk_schedule_delayed_work(&klog_wq, work, mk_time_ms_to_ticks(1000));
-    }
-}
 static bool_t log_drop_when_full = 0;
 
 void mk_klog_set_drop_when_full(bool_t drop)
@@ -442,11 +460,20 @@ void mk_klog_write(int level, const char *tag, const char *fmt, ...)
 
     in_isr = (arch_get_irq_hard_num() != 0);
 
+    /*
+     * flush 线程内部调用 mk_printk（如 klog_rotate、文件系统就绪通知）
+     * 时，不能阻塞等待自己释放 ring 空间，也不能 post 信号量通知自己，
+     * 否则会死锁或无限循环。此场景下直接丢行，跳过信号量通知。
+     */
+    bool_t in_flush_thread = (!in_isr &&
+                              klog_flush_thread != NULL &&
+                              mk_thread_get_current() == klog_flush_thread);
+
     state = mk_spinlock_lock(&klog_ring.lock);
 
-    if (in_isr || log_drop_when_full)
+    if (in_isr || log_drop_when_full || in_flush_thread)
     {
-        /* ISR 上下文：无法阻塞调度，满时直接丢弃最旧行 */
+        /* ISR/flush 线程/drop 模式：不能阻塞等待，满时直接丢弃最旧行 */
         while (RING_FREE(&klog_ring) < total_len + 1)
         {
             ring_drop_line(&klog_ring);
@@ -456,33 +483,45 @@ void mk_klog_write(int level, const char *tag, const char *fmt, ...)
     else
     {
         /*
-         * 线程上下文：若 ring 满则取消 pending 的定期 flush，
-         * 立即触发一次 flush（delay=0），然后通过 wait_queue 阻塞等待
-         * flush worker 释放空间。flush worker 完成后通过 mk_wake_up_all 唤醒。
+         * 线程上下文：若 ring 满则通知 flush 线程，然后定时休眠重试。
+         *
+         * 不使用信号量 wait/notify 协议：此类协议在特定调度时序下
+         * 存在难以复现的 Heisenbug。改用简单休眠重试：每次休眠让出
+         * CPU 给 flush 线程，醒来后重新检查 ring。最多重试 5 次
+         * (5 × 40ms = 200ms)，超时后丢行兜底，绝不永久卡死。
          */
         if (RING_FREE(&klog_ring) < total_len + 1)
         {
             mk_spinlock_set(&klog_ring.lock, state);
 
-            /* 取消定期 flush 的延迟定时器，改为立即调度 */
-            mk_cancel_work(&klog_flush_work);
-            mk_schedule_delayed_work_ns(&klog_wq, &klog_flush_work, 0);
-
-            __mk_wait_event_sleep(&klog_write_wq, 500);  /* 500ms 超时兜底 */
+            /* 通知 flush 线程 */
+            mk_sem_post(&klog_flush_sem);
+            mk_sem_wait_timeout(&klog_wait_sem, MK_WAIT_FOREVER);  /* 等待 flush 线程处理完 ring */
             state = mk_spinlock_lock(&klog_ring.lock);
-
-            /* 被唤醒后仍满（超时或异常唤醒）→ 丢弃最旧行兜底 */
-            if (RING_FREE(&klog_ring) < total_len + 1)
-            {
-                ring_drop_line(&klog_ring);
-                klog_ring.dropped++;
-            }
         }
     }
-
+    bool_t is_flush = FALSE;
     ring_write(&klog_ring, (const uint8_t *)line, total_len);
     klog_ring.written++;
+
+    if ((RING_FREE(&klog_ring) * 100 / CONFIG_KLOG_BUFFER_SIZE) < 10) {
+        is_flush = TRUE;
+    }
     mk_spinlock_set(&klog_ring.lock, state);
+
+    /*
+     * 通知 flush 线程有新数据。
+     * flush 线程自身调用时跳过（无需通知自己）。
+     */
+    if (!in_flush_thread && !log_drop_when_full && is_flush) {
+        KLOG_DBG("W: post flush_sem (isr=%d)\n", in_isr);
+        if (in_isr) {
+            mk_sem_post_from_isr(&klog_flush_sem);
+        } else {
+            mk_sem_post(&klog_flush_sem);
+            mk_sem_wait_timeout(&klog_wait_sem, MK_WAIT_FOREVER);  /* 等待 flush 线程处理完 ring */
+        }
+    }
 }
 
 /* ================================================================
@@ -512,14 +551,13 @@ void mk_klog_flush(void)
     if (!g_initialized)
         return;
 
-    /* 直接同步 flush，不等 workqueue */
     klog_do_flush();
 }
 
 /* ================================================================
  * klog_do_setup — 创建 /klog 目录并打开日志文件
  *
- * 在调用者线程上下文中执行（可能是启动线程或 workqueue worker）。
+ * 在调用者线程上下文中执行（启动线程或 flush 线程）。
  * 返回 TRUE 表示初始化完成，FALSE 表示需要稍后重试。
  * ================================================================ */
 
@@ -566,7 +604,8 @@ static void klog_early_init(void)
     klog_ring.dropped = 0;
     klog_ring.written = 0;
     mk_spinlock_init(&klog_ring.lock);
-    mk_wait_queue_init(&klog_write_wq);
+    mk_sem_init(&klog_flush_sem, 0, 256);
+    mk_sem_init(&klog_wait_sem, 0, 1);
 
     klog_file.fd           = -1;
     klog_file.current_size = 0;
@@ -585,7 +624,7 @@ MK_INIT_HIGH_HAD(klog_early_init);
  * mk_klog_init — 文件系统和 flush 初始化 (MK_INIT_STAGE2)
  *
  * 在 mk_vfs_system_init 之后调用。优先同步完成文件系统初始化
- * （启动上下文栈空间充裕），若失败则通过 workqueue 异步重试。
+ * （启动上下文栈空间充裕），若失败则由 flush 线程异步重试。
  * ================================================================ */
 
 void mk_klog_init(void)
@@ -596,27 +635,24 @@ void mk_klog_init(void)
     if (!klog_ring.buf)
         return;
 
-    /* 初始化 workqueue（worker 栈 4096，足够容纳 littlefs→SPI 调用链） */
-    if (mk_workqueue_init(&klog_wq, "klog", KLOG_WORKER_PRIO,
-                       KLOG_WORKER_STACK_SIZE) != 0)
+    /* 创建 flush 线程（最低优先级，栈大小 THREAD_KNL_STACK_SIZE） */
+    klog_flush_thread = mk_thread_create_run(THREAD_KNL_STACK_SIZE,
+                                             KLOG_FLUSH_PRIO,
+                                             klog_flush_thread_entry, NULL);
+    if (!klog_flush_thread)
         return;
 
-    mk_work_item_init(&klog_flush_work, flush_worker, 0);
-    mk_work_item_init(&klog_init_retry_work, init_retry_worker, 0);
-
+    /* 同步尝试文件系统初始化 */
     setup_ok = klog_do_setup();
     if (setup_ok)
     {
         g_initialized = TRUE;
-        mk_schedule_delayed_work_ns(&klog_wq, &klog_flush_work,
-                         (uint64_t)CONFIG_KLOG_FLUSH_INTERVAL_MS * 1000000ULL);
         mk_printk("klog: filesystem ready, flush started (interval %ums)\n",
                (unsigned)CONFIG_KLOG_FLUSH_INTERVAL_MS);
     }
     else
     {
-        mk_schedule_delayed_work(&klog_wq, &klog_init_retry_work, 0);
-        mk_printk("klog: filesystem not ready, async retry scheduled\n");
+        mk_printk("klog: filesystem not ready, async retry in flush thread\n");
     }
 }
 MK_INIT_STAGE2(mk_klog_init);

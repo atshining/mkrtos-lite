@@ -8,7 +8,7 @@
  * @copyright Copyright (c) 2026
  *
  * 设计理念（遵循 EasyLogger 的思想）:
- *  - 异步非阻塞：日志写入环形缓冲区后立即返回，由 workqueue 后台刷入文件
+ *  - 异步非阻塞：日志写入环形缓冲区后立即返回，由 flush 线程后台刷入文件
  *  - 级别过滤：支持 NONE/ERROR/WARNING/INFO/DEBUG/VERBOSE 6 级
  *  - 标签支持：每条日志带 tag（如 "PRINTK", "USER", "APP_MQTT"）
  *  - 文件循环：日志存储在 SPI Flash 上，按大小切分 + 循环滚动
@@ -86,7 +86,7 @@ void mk_klog_flush(void);
  *  1. 创建 /klog 目录
  *  2. 分配环形缓冲区
  *  3. 打开 /klog/klog.0
- *  4. 初始化 flush workqueue
+ *  4. 创建 flush 线程
  */
 void mk_klog_init(void);
 

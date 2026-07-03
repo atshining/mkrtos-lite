@@ -129,3 +129,26 @@ void mk_printkln(const char *fmt, ...)
     mk_klog_write(MK_KLOG_INFO, "PRINTK", "%s", buf);
 #endif
 }
+
+/**
+ * @brief 直接控制台输出（绕过 klog，无阻塞）
+ *
+ * 仅执行 console 写入，不调用 mk_klog_write()，因此不会阻塞等待
+ * flush 线程。专用于持有可能被 klog flush 路径依赖的锁（如 mem_chain
+ * 互斥锁）的临界区调试输出。
+ *
+ * 函数签名与 mk_printk 一致，但输出不会持久化到 klog 文件。
+ */
+void mk_printk_direct(const char *fmt, ...)
+{
+    va_list args;
+    umword_t state;
+    char buf[CONFIG_PRINTK_CACHE_SIZE];
+
+    state = mk_spinlock_lock(&lock);
+    va_start(args, fmt);
+    xvsnprintf(buf, CONFIG_PRINTK_CACHE_SIZE, fmt, args);
+    va_end(args);
+    mk_console_write((const uint8_t *)buf, strlen(buf));
+    mk_spinlock_set(&lock, state);
+}

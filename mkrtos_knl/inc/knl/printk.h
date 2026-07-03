@@ -35,6 +35,17 @@ void mk_put_bytes(const uint8_t *data, size_t len);
 void mk_printk(const char *fmt, ...);
 void mk_printkln(const char *fmt, ...);
 
+/**
+ * @brief 直接控制台输出（绕过 klog，无阻塞）
+ *
+ * 仅输出到 console，不写入 klog ring buffer。用于持有可能被
+ * klog flush 线程依赖的锁（如 mem_chain）的临界区调试输出。
+ * 该函数内部仅持有 printk spinlock，不会阻塞等待任何线程。
+ *
+ * @note 非调试场景应使用 mk_printk()，保留日志持久化能力。
+ */
+void mk_printk_direct(const char *fmt, ...);
+
 void dumpstack(void);
 
 /**
