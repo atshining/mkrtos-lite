@@ -170,7 +170,7 @@ void mk_time_advance_to(uint64_t target_ns)
      * - mk_time_now_ns() 在 ENABLE=0 时通过 CYCCNT 补偿继续推进
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
-    NVIC_ClearPendingIRQ(SysTick_IRQn);
+    SCB->ICSR |= SCB_ICSR_PENDSTCLR_Msk;  /* SysTick 属于系统异常，pending 位在 SCB 而非 NVIC */
     g_systick_armed_ns = 0;
 #else
     SysTick->VAL = g_systick_periodic_load;
@@ -203,7 +203,7 @@ void mk_time_reset_ns(void)
      * 避免模拟时间与硬件时间交错导致的不确定性。
      */
     SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
-    NVIC_ClearPendingIRQ(SysTick_IRQn);
+    SCB->ICSR |= SCB_ICSR_PENDSTCLR_Msk;  /* SysTick 属于系统异常，pending 位在 SCB 而非 NVIC */
     g_systick_armed_ns = 0;
 #endif
 }
@@ -412,7 +412,7 @@ static void systick_arm(uint64_t expiry_ns, uint64_t now_ns)
     g_last_reload = SysTick->LOAD;
     time_sync_cyccnt_ref();
 
-    NVIC_ClearPendingIRQ(SysTick_IRQn);
+    SCB->ICSR |= SCB_ICSR_PENDSTCLR_Msk;  /* SysTick 属于系统异常，pending 位在 SCB 而非 NVIC */
 
     if (expiry_ns <= now_ns) {
         // mk_printk("A_EXP: now=%lx_%lx exp=%lx_%lx\n",
