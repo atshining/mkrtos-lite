@@ -137,7 +137,7 @@ static const uint8_t gt911_default_config[] = {
  * ================================================================ */
 
 /** 环形缓冲区 (32 个事件) */
-static mk_input_event_t gt911_ev_buf[32];
+static mk_input_event_t gt911_ev_buf[16];
 
 /** 缓存的 I2C/GPIO 指针 (init 时填充) */
 static mk_i2c_bus_t   *gt911_i2c   = NULL;
@@ -748,7 +748,7 @@ static void gt911_drv_init(void)
     }
 
     /* 7. 初始化工作队列 */
-    ret = mk_workqueue_init(&gt911_wq, "gt911", 2, 2048);
+    ret = mk_workqueue_init(&gt911_wq, "gt911", 2, 1024 + 512);
     if (ret < 0)
     {
         mk_printk("gt911: workqueue init failed: %d\n", ret);

@@ -26,7 +26,7 @@
 #define SOFTWARE_VERSION "V0.1.0"
 
 __ALIGN__(8)
-static uint8_t thread_knl_stack[THREAD_KNL_STACK_SIZE] = {0};
+static uint8_t thread_knl_stack[THREAD_INIT_STACK_SIZE] = {0};
 void *_sstack = thread_knl_stack;
 void *_estack = thread_knl_stack + sizeof(thread_knl_stack);
 static mk_boot_info_t boot_info; //!< 启动信息

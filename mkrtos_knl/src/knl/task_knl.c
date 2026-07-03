@@ -5,6 +5,7 @@
 #include <arch.h>
 #include <test.h>
 #include <auto_call.h>
+#include <klog.h>
 
 extern void sched_reap_zombies(void);
 #if IS_ENABLED(CONFIG_SHELL)
@@ -36,7 +37,6 @@ static void print_mkrtos_info(void)
 static void idle(void *arg)
 {
     assert((umword_t)arg == 0xdeaddead);
-    mk_printk("Idle thread running\n");
 
     while (1)
     {
@@ -65,6 +65,7 @@ static void init(void *arg)
 {
     (void)arg;
 
+    mk_klog_set_drop_when_full(TRUE);
     mk_sys_auto_call_init();
     mk_printk("mkrtos init done..\n");
     mk_printk("mkrtos running..\n");
@@ -72,7 +73,7 @@ static void init(void *arg)
     idel_thread = mk_thread_create_run(1024, 0, idle, (void *)0xdeaddead);
     assert(idel_thread);
     mk_kobject_set_name(&idel_thread->kobj, "idle");
-
+    mk_klog_set_drop_when_full(FALSE);
 #if CONFIG_SHM_POOL_SIZE > 0
     /* 内核任务运行在特权模式，直接标记 shm 池已映射 */
     knl_task.mem.shm_pool_mapped = TRUE;

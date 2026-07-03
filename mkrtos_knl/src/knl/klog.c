@@ -84,7 +84,7 @@ static mk_workqueue_t  klog_wq;
 static mk_work_item_t  klog_flush_work;
 static mk_work_item_t  klog_init_retry_work;
 
-#define KLOG_WORKER_STACK_SIZE  4096  /* 需容纳 littlefs→SPI Flash 调用链 */
+#define KLOG_WORKER_STACK_SIZE  (1024 * 3)  /* 需容纳 littlefs→SPI Flash 调用链 */
 #define KLOG_WORKER_PRIO        0     /* 最低优先级，仅高于 idle */
 
 /* ================================================================
@@ -382,6 +382,12 @@ static void init_retry_worker(mk_work_item_t *work)
         mk_schedule_delayed_work(&klog_wq, work, mk_time_ms_to_ticks(1000));
     }
 }
+static bool_t log_drop_when_full = 0;
+
+void mk_klog_set_drop_when_full(bool_t drop)
+{
+    log_drop_when_full = drop;
+}
 
 /* ================================================================
  * mk_klog_write — 写入一条日志（异步，ISR 安全）
@@ -438,7 +444,7 @@ void mk_klog_write(int level, const char *tag, const char *fmt, ...)
 
     state = mk_spinlock_lock(&klog_ring.lock);
 
-    if (in_isr)
+    if (in_isr || log_drop_when_full)
     {
         /* ISR 上下文：无法阻塞调度，满时直接丢弃最旧行 */
         while (RING_FREE(&klog_ring) < total_len + 1)

@@ -137,3 +137,6 @@ int mk_klog_dump_all(mk_klog_dump_cb_t cb, void *user);
  * @return TRUE 表示已初始化完成，可安全写入
  */
 bool_t mk_klog_is_ready(void);
+
+void mk_klog_set_drop_when_full(bool_t drop);
+

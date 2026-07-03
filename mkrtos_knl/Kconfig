@@ -227,8 +227,8 @@ config THREAD_STAT
 
 config KNL_STACK_SIZE
     int "Kernel stack size per thread (bytes)"
-    default 4096
-    range 1024 65536
+    default 3072
+    range 2048 65536
     help
         Size of the kernel stack (MSP) allocated for each kernel or
         user-mode thread. The default of 4KB (4096) is sufficient for
@@ -1043,7 +1043,7 @@ config KLOG
 config KLOG_BUFFER_SIZE
     int "Ring buffer size (bytes)"
     depends on KLOG
-    default 4096
+    default 1024
     range 512 32768
     help
         Size of the in-memory ring buffer for asynchronous log

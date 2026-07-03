@@ -40,7 +40,7 @@
  * ================================================================ */
 
 Shell shell;
-static char shellBuffer[512];
+static char shellBuffer[256];
 static mk_chardev_t *shell_uart;
 
 /**

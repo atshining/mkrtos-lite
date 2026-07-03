@@ -115,3 +115,5 @@ static inline size_t strcspn(const char *s, const char *reject)
 #if IS_ENABLED(CONFIG_VFS_LITTLEFS_THREADSAFE)
 #define LFS_THREADSAFE
 #endif
+
+#define LFS_NAME_MAX 32

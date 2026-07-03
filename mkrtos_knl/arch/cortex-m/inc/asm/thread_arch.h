@@ -7,12 +7,13 @@
  * 可通过 Kconfig 中的 CONFIG_KNL_STACK_SIZE 配置，
  * 未配置时默认 4KB。
  */
-#ifdef CONFIG_KNL_STACK_SIZE
 #define THREAD_KNL_STACK_SIZE CONFIG_KNL_STACK_SIZE
+/* 系统启动/init 线程 */
+#ifdef CONFIG_KNL_TEST
+#define THREAD_INIT_STACK_SIZE (1024 * 4)
 #else
-#define THREAD_KNL_STACK_SIZE (1024 * 4)
+#define THREAD_INIT_STACK_SIZE (1024 * 3)
 #endif
-
 #define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04
 
