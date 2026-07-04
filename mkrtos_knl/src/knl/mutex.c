@@ -589,3 +589,12 @@ bool_t mk_mutex_cleanup_for_thread(mk_task_t *tk, mk_thread_t *th)
     mk_cpulock_set(status);
     return need_resched;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_mutex_create);
+MK_EXPORT_SYMBOL(mk_mutex_lock);
+MK_EXPORT_SYMBOL(mk_mutex_unlock);
+MK_EXPORT_SYMBOL(mk_mutex_destroy);
+MK_EXPORT_SYMBOL(mk_mutex_trylock);
+MK_EXPORT_SYMBOL(mk_mutex_init);
+MK_EXPORT_SYMBOL(mk_mutex_init_typed);

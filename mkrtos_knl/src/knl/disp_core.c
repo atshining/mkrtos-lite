@@ -458,3 +458,8 @@ static void disp_core_init(void)
 }
 
 MK_INIT_ONBOOT(disp_core_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_disp_dev_register);
+MK_EXPORT_SYMBOL(mk_disp_dev_find);
+MK_EXPORT_SYMBOL(mk_disp_dev_unregister);

@@ -19,6 +19,7 @@
 #include <string.h>
 #if IS_ENABLED(CONFIG_KLOG)
 #include <klog.h>
+#include <export_sym.h>
 #endif
 
 static mk_spinlock_t lock;
@@ -152,3 +153,6 @@ void mk_printk_direct(const char *fmt, ...)
     mk_console_write((const uint8_t *)buf, strlen(buf));
     mk_spinlock_set(&lock, state);
 }
+
+MK_EXPORT_SYMBOL(mk_printk);
+MK_EXPORT_SYMBOL(mk_printk_direct);

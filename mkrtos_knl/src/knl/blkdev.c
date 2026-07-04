@@ -18,6 +18,7 @@
 #include <err.h>
 #include <mutex.h>
 #include <kmem.h>
+#include <export_sym.h>
 #include <auto_call.h>
 
 /* ================================================================
@@ -359,3 +360,14 @@ void mk_blkdev_partition_destroy(mk_blkdev_partition_t *part)
     mk_blkdev_unregister(&part->blkdev);
     mk_kmem_free(part);
 }
+
+MK_EXPORT_SYMBOL(mk_blkdev_register);
+MK_EXPORT_SYMBOL(mk_blkdev_unregister);
+MK_EXPORT_SYMBOL(mk_blkdev_find);
+MK_EXPORT_SYMBOL(mk_blkdev_read);
+MK_EXPORT_SYMBOL(mk_blkdev_write);
+MK_EXPORT_SYMBOL(mk_blkdev_erase);
+MK_EXPORT_SYMBOL(mk_blkdev_ioctl);
+MK_EXPORT_SYMBOL(mk_blkdev_sync);
+MK_EXPORT_SYMBOL(mk_blkdev_partition_create);
+MK_EXPORT_SYMBOL(mk_blkdev_partition_destroy);

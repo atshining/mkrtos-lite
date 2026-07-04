@@ -45,6 +45,10 @@ else()
 endif()
 math(EXPR VERSION_NUM "(${VERSION_MAJOR} << 16) | (${VERSION_MINOR} << 8) | ${VERSION_PATCH}")
 
+# 导出为 CACHE 变量, 供 mkrtos_modules 打包脚本使用 (vermagic 检查)
+set(MKRTOS_VERSION_NUM   ${VERSION_NUM}   CACHE INTERNAL "Kernel version number (vermagic)")
+set(MKRTOS_GIT_DESCRIBE "${GIT_DESCRIBE}" CACHE INTERNAL "Kernel git describe string")
+
 # 构建日期
 string(TIMESTAMP BUILD_DATE "%Y-%m-%d %H:%M:%S" UTC)
 
@@ -60,6 +64,8 @@ message(STATUS "MKRTOS version: ${GIT_DESCRIBE} (0x${VERSION_NUM})")
 if(${CONFIG_ARCH} MATCHES "cortex-m")
     set(CONFIG_ARCH_STRIP "cortex-m")
 endif()
+# 导出为 CACHE 变量，供 mkrtos_modules 使用（架构相关头文件路径）
+set(MKRTOS_ARCH_STRIP ${CONFIG_ARCH_STRIP} CACHE INTERNAL "Architecture subdirectory name")
 
 include_directories(
     ${CMAKE_CURRENT_LIST_DIR}/inc/
@@ -149,3 +155,27 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mkrtos.elf
   DESTINATION ${CMAKE_SOURCE_DIR}/mkrtos_img/bin
 )
+
+# ================================================================
+# 自动生成模块桩 (stub.S) — 内核编译完后从 exportSym section 提取
+# ================================================================
+if(CONFIG_MODULE)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(STUB_OUTPUT ${CMAKE_BINARY_DIR}/generated/stub.S)
+    # 生成全部导出符号的桩 (--gc-section 去掉后每个 stub 仅 8 字节)
+    # 全部 128 个导出符号 (import table 大小匹配)
+    set(MODULE_STUB_SYMS "")
+    add_custom_command(
+        OUTPUT ${STUB_OUTPUT}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+        COMMAND ${Python3_EXECUTABLE}
+            ${CMAKE_SOURCE_DIR}/mkrtos_tool/module_pack/gen_stubs.py
+            ${CMAKE_CURRENT_BINARY_DIR}/mkrtos.elf
+            ${STUB_OUTPUT}
+            ${MODULE_STUB_SYMS}
+        DEPENDS mkrtos.elf
+        COMMENT "Generating module stubs (${MODULE_STUB_SYMS})..."
+    )
+    add_custom_target(gen_module_stubs DEPENDS ${STUB_OUTPUT})
+    add_dependencies(gen_module_stubs mkrtos.elf)
+endif()

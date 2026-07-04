@@ -487,3 +487,14 @@ size_t mk_thread_stack_max_usage(mk_thread_t *th)
 }
 
 #endif /* CONFIG_THREAD_STAT */
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_thread_create);
+MK_EXPORT_SYMBOL(mk_thread_create_run);
+MK_EXPORT_SYMBOL(mk_thread_run);
+MK_EXPORT_SYMBOL(mk_thread_get_current);
+MK_EXPORT_SYMBOL(mk_thread_schedule);
+MK_EXPORT_SYMBOL(mk_thread_schedule_defer);
+MK_EXPORT_SYMBOL(mk_thread_suspend);
+MK_EXPORT_SYMBOL(mk_thread_change_prio);
+MK_EXPORT_SYMBOL(mk_thread_delete);

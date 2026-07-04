@@ -584,3 +584,9 @@ out_release:
     mk_kobject_release_dec_and_check(&pt->kobj);
     return result;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_posix_timer_create);
+MK_EXPORT_SYMBOL(mk_posix_timer_settime);
+MK_EXPORT_SYMBOL(mk_posix_timer_gettime);
+MK_EXPORT_SYMBOL(mk_posix_timer_delete);

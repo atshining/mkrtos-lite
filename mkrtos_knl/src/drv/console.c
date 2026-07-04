@@ -207,3 +207,6 @@ static void console_init(void)
 }
 
 MK_INIT_ONBOOT(console_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_console_write);

@@ -840,3 +840,9 @@ static void i2c_core_init(void)
 }
 
 MK_INIT_LOW_HARD(i2c_core_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_i2c_bus_register);
+MK_EXPORT_SYMBOL(mk_i2c_bus_find);
+MK_EXPORT_SYMBOL(mk_i2c_bus_unregister);
+MK_EXPORT_SYMBOL(mk_i2c_transfer);

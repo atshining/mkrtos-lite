@@ -1586,3 +1586,17 @@ int mk_vfs_init(void)
 
     return 0;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_vfs_open);
+MK_EXPORT_SYMBOL(mk_vfs_close);
+MK_EXPORT_SYMBOL(mk_vfs_read);
+MK_EXPORT_SYMBOL(mk_vfs_write);
+MK_EXPORT_SYMBOL(mk_vfs_ioctl);
+MK_EXPORT_SYMBOL(mk_vfs_mount);
+MK_EXPORT_SYMBOL(mk_vfs_umount);
+MK_EXPORT_SYMBOL(mk_vfs_mkdir);
+MK_EXPORT_SYMBOL(mk_vfs_unlink);
+MK_EXPORT_SYMBOL(mk_vfs_stat);
+MK_EXPORT_SYMBOL(mk_vfs_register_fs_type);
+MK_EXPORT_SYMBOL(mk_vfs_find_fs_type);

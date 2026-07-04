@@ -896,3 +896,8 @@ static void gpio_core_init(void)
 }
 
 MK_INIT_LOW_HARD(gpio_core_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_gpio_chip_register);
+MK_EXPORT_SYMBOL(mk_gpio_chip_find);
+MK_EXPORT_SYMBOL(mk_gpio_chip_unregister);

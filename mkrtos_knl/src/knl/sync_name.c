@@ -211,3 +211,9 @@ bool_t mk_sync_name_is_empty(void)
 
     return empty;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_sync_name_register);
+MK_EXPORT_SYMBOL(mk_sync_name_lookup);
+MK_EXPORT_SYMBOL(mk_sync_name_unregister);
+MK_EXPORT_SYMBOL(mk_sync_name_unregister_for_kobj);

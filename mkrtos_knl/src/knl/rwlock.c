@@ -689,3 +689,12 @@ int mk_rwlock_get_count(mk_rwlock_t *rw, int *readers, bool_t *writing,
 
     return 0;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_rwlock_create);
+MK_EXPORT_SYMBOL(mk_rwlock_read_lock);
+MK_EXPORT_SYMBOL(mk_rwlock_read_unlock);
+MK_EXPORT_SYMBOL(mk_rwlock_write_lock);
+MK_EXPORT_SYMBOL(mk_rwlock_write_unlock);
+MK_EXPORT_SYMBOL(mk_rwlock_destroy);
+MK_EXPORT_SYMBOL(mk_rwlock_init);

@@ -5,6 +5,7 @@
 #include <boot_info.h>
 #include <arch.h>
 #include <auto_call.h>
+#include <export_sym.h>
 static mk_mem_t mem_manage[MEM_NODES_NUM];
 
 void mk_kmem_init(void)
@@ -128,3 +129,6 @@ void *mk_kmem_alloc_align_named(size_t size, size_t align, const char *name)
 {
     return mk_mem_alloc_align_named(&mem_manage[0], (uint32_t)size, (uint32_t)align, name);
 }
+
+MK_EXPORT_SYMBOL(mk_kmem_alloc);
+MK_EXPORT_SYMBOL(mk_kmem_free);

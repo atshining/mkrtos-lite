@@ -48,6 +48,7 @@ add_subdirectory(mkrtos_boot)
 add_subdirectory(mkrtos_knl)
 #     add_subdirectory(mkrtos_img)
 add_subdirectory(mkrtos_user)
+add_subdirectory(mkrtos_modules)
 
 # ================================================================
 # 宿主机工具（使用系统编译器，非交叉编译器）

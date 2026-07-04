@@ -6,6 +6,7 @@ set(shell_srcs
     src/shell_ext.c
     port/shell_port.c
     klog_cmd.c
+    module_cmd.c
 )
 
 add_library(shell STATIC ${shell_srcs})

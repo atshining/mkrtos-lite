@@ -856,4 +856,7 @@ bool_t mk_klog_is_ready(void)
     return g_ring_ready && g_initialized;
 }
 
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_klog_write);
+
 #endif /* CONFIG_KLOG */

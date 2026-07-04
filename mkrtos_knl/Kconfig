@@ -1103,4 +1103,33 @@ config KLOG_LINE_MAX
         messages are truncated.
 endmenu
 
+menu "Module config"
+    config MODULE
+        bool "Enable kernel module dynamic loading"
+        default n
+        help
+            Enable runtime loading and unloading of kernel modules.
+            Modules are PIC binaries stored in AppFS, with .text
+            executed via XIP from Flash and .data/.bss allocated
+            in kernel heap RAM.
+
+            External symbols are resolved against the kernel exportSym
+            table at load time, using a three-phase pipeline:
+            layout_and_allocate → simplify_symbols → apply_relocations.
+
+            Adds shell commands: insmod, rmmod, lsmod.
+            Requires CONFIG_VFS and CONFIG_VFS_APPFS for module storage.
+
+    config MODULE_MAX_COUNT
+        int "Maximum number of simultaneously loaded modules"
+        depends on MODULE
+        default 8
+        range 1 32
+        help
+            Maximum number of modules that can be loaded at the same time.
+            Each module consumes memory for its tracking structure
+            (sizeof(mk_module_t) ≈ 64 bytes) plus the actual RAM cost
+            for .data + .bss sections.
+endmenu
+
 endmenu

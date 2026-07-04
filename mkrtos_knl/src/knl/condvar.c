@@ -555,3 +555,11 @@ void mk_condvar_destroy(mk_condvar_t *cv)
      */
     mk_kobject_list_remove(&cv->kobj);
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_condvar_create);
+MK_EXPORT_SYMBOL(mk_condvar_wait);
+MK_EXPORT_SYMBOL(mk_condvar_signal);
+MK_EXPORT_SYMBOL(mk_condvar_broadcast);
+MK_EXPORT_SYMBOL(mk_condvar_destroy);
+MK_EXPORT_SYMBOL(mk_condvar_init);

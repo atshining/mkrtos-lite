@@ -712,3 +712,9 @@ static void spi_core_init(void)
 }
 
 MK_INIT_LOW_HARD(spi_core_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_spi_bus_register);
+MK_EXPORT_SYMBOL(mk_spi_bus_find);
+MK_EXPORT_SYMBOL(mk_spi_bus_unregister);
+MK_EXPORT_SYMBOL(mk_spi_transfer);

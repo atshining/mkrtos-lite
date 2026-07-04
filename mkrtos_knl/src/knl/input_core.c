@@ -540,3 +540,9 @@ static void input_core_init(void)
 }
 
 MK_INIT_ONBOOT(input_core_init);
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_input_dev_register);
+MK_EXPORT_SYMBOL(mk_input_dev_unregister);
+MK_EXPORT_SYMBOL(mk_input_report_event);
+MK_EXPORT_SYMBOL(mk_input_report_syn);

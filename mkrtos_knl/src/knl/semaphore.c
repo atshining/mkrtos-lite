@@ -417,3 +417,11 @@ int mk_sem_get_count(mk_semaphore_t *sem)
 
     return c;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_sem_create);
+MK_EXPORT_SYMBOL(mk_sem_wait);
+MK_EXPORT_SYMBOL(mk_sem_post);
+MK_EXPORT_SYMBOL(mk_sem_destroy);
+MK_EXPORT_SYMBOL(mk_sem_trywait);
+MK_EXPORT_SYMBOL(mk_sem_init);

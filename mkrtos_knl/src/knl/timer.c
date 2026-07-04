@@ -331,3 +331,9 @@ uint64_t mk_timer_next_expiry_ns(void)
     first = container_of(mk_slist_first(&timer_list), mk_timer_t, node);
     return first->expiry_ns;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_timer_init);
+MK_EXPORT_SYMBOL(mk_timer_start);
+MK_EXPORT_SYMBOL(mk_timer_stop);
+MK_EXPORT_SYMBOL(mk_timer_start_periodic);

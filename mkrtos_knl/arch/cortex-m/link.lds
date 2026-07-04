@@ -38,6 +38,10 @@ SECTIONS
     KEEP(*(shellCommand))
     _shell_command_end = .;
     . = ALIGN(4);
+    _export_sym_start = .;
+    KEEP(*(exportSym))
+    _export_sym_end = .;
+    . = ALIGN(4);
   } >FLASH
   .ARM.extab : { *(.ARM.extab* .gnu.linkonce.armextab.*) } >FLASH
   .ARM : {

@@ -199,3 +199,11 @@ int atoi(const char *nptr)
 {
     return strtol(nptr, (char **)NULL, 10);
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(memset);
+MK_EXPORT_SYMBOL(memcpy);
+MK_EXPORT_SYMBOL(memcmp);
+MK_EXPORT_SYMBOL(strcmp);
+MK_EXPORT_SYMBOL(strncpy);
+MK_EXPORT_SYMBOL(strlen);

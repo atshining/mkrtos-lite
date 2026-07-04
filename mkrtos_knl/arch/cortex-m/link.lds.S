@@ -55,6 +55,12 @@ SECTIONS
     KEEP(*(shellCommand))
     _shell_command_end = .;
 
+    /* 内核符号导出表 */
+    . = ALIGN(4);
+    _export_sym_start = .;
+    KEEP(*(exportSym))
+    _export_sym_end = .;
+
     . = ALIGN(4);
   } >FLASH
 

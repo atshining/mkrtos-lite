@@ -577,3 +577,12 @@ void mk_workqueue_deinit(mk_workqueue_t *wq)
     do_destroy_cleanup(wq);
     /* 静态 wq 不调用 mk_kobject_list_remove，内存由调用者管理 */
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_workqueue_create);
+MK_EXPORT_SYMBOL(mk_workqueue_destroy);
+MK_EXPORT_SYMBOL(mk_workqueue_init);
+MK_EXPORT_SYMBOL(mk_workqueue_deinit);
+MK_EXPORT_SYMBOL(mk_schedule_work);
+MK_EXPORT_SYMBOL(mk_schedule_delayed_work);
+MK_EXPORT_SYMBOL(mk_work_item_init);

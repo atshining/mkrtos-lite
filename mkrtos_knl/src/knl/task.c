@@ -616,3 +616,8 @@ void mk_task_kill(mk_task_t *task)
     if (!killed_any)
         mk_task_mark_dead(task);
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_task_create);
+MK_EXPORT_SYMBOL(mk_task_init);
+MK_EXPORT_SYMBOL(mk_task_find_by_pid);

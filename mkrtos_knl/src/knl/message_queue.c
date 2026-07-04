@@ -635,3 +635,11 @@ size_t mk_mq_get_free_slots(mk_message_queue_t *mq)
 
     return free_slots;
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_mq_create);
+MK_EXPORT_SYMBOL(mk_mq_send);
+MK_EXPORT_SYMBOL(mk_mq_recv);
+MK_EXPORT_SYMBOL(mk_mq_destroy);
+MK_EXPORT_SYMBOL(mk_mq_init);
+MK_EXPORT_SYMBOL(mk_mq_deinit);

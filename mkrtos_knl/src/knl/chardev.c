@@ -14,6 +14,7 @@
 #include <err.h>
 #include <mutex.h>
 #include <auto_call.h>
+#include <export_sym.h>
 
 /**
  * @brief 全局设备链表头（由 chardev_list_lock 保护）
@@ -342,3 +343,14 @@ static void chardev_init(void)
 }
 
 MK_INIT_LOW_HARD(chardev_init);
+
+MK_EXPORT_SYMBOL(mk_chardev_register);
+MK_EXPORT_SYMBOL(mk_chardev_unregister);
+MK_EXPORT_SYMBOL(mk_chardev_find);
+MK_EXPORT_SYMBOL(mk_chardev_open);
+MK_EXPORT_SYMBOL(mk_chardev_close);
+MK_EXPORT_SYMBOL(mk_chardev_read);
+MK_EXPORT_SYMBOL(mk_chardev_write);
+MK_EXPORT_SYMBOL(mk_chardev_ioctl);
+MK_EXPORT_SYMBOL(mk_chardev_poll);
+MK_EXPORT_SYMBOL(mk_chardev_poll_notify);

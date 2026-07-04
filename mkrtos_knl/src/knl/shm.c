@@ -274,3 +274,9 @@ int mk_shm_unlink(const char *name)
     /* 取消名称注册（name ref → 0 时触发 shm_release） */
     return mk_sync_name_unregister(name, MK_SHM_KOBJ_TYPE);
 }
+
+#include <export_sym.h>
+MK_EXPORT_SYMBOL(mk_shm_open_by_name);
+MK_EXPORT_SYMBOL(mk_shm_unlink);
+MK_EXPORT_SYMBOL(mk_shm_pool_get_addr);
+MK_EXPORT_SYMBOL(mk_shm_pool_get_size);
