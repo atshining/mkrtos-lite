@@ -59,7 +59,7 @@ static int simplify_symbols(const mk_module_header_t *hdr,
                             const void *flash_addr, void *ram_base);
 static void apply_relocations(const mk_module_header_t *hdr,
                               const void *text_base, void *ram_base);
-static void complete_formation(mk_module_t *mod);
+static int complete_formation(mk_module_t *mod);
 static int do_init_module(mk_module_t *mod, const void *text_base,
                           uint32_t init_off);
 static void free_module(mk_module_t *mod);
@@ -225,7 +225,11 @@ int mk_module_load(const char *name)
     }
 
     /* ---- 阶段 4+5: 持锁加入链表 → 调用 init → 设置 LIVE → 解锁 ---- */
-    complete_formation(mod);   /* 持锁, 加入链表 */
+    ret = complete_formation(mod);
+    if (ret < 0) {
+        free_module(mod);
+        return ret;
+    }
     ret = do_init_module(mod, mod->text_base, hdr_flash->init_off);
     if (ret < 0) {
         mk_slist_del(&mod->node);
@@ -233,7 +237,7 @@ int mk_module_load(const char *name)
         free_module(mod);
         return ret;
     }
-    mk_mutex_unlock(&g_mod_mutex);  /* do_init_module 成功后会重新持锁并设 LIVE */
+    mk_mutex_unlock(&g_mod_mutex);
 
     mk_printk("module %s: loaded, text=0x%lx data=0x%lx size=%u\n",
               name, (unsigned long)mod->text_base,
@@ -336,40 +340,40 @@ static int simplify_symbols(const mk_module_header_t *hdr,
      */
     if (ram_base) {
         int n = mk_export_sym_count();
-        int max_slots = (int)(hdr->data_size / 4);  /* import table 在 data 开头 */
-        if (n > max_slots) n = max_slots;
+        /* import table: 256 槽位 (module.lds 定义) */
+        if (n > 256) n = 256;
         void **import = (void **)ram_base;
         for (int i = 0; i < n; i++) {
             import[i] = g_symtab[i].addr;
         }
     }
 
-    /* name_table 处理 — 预留用于非 XIP 模式 (PLT/GOT 符号解析) */
-#if 0  /* XIP stub 模式下 name_table 始终为空, 外部符号由 import table 覆盖 */
-    if (hdr->name_table_size == 0)
-        return 0;
+    /* name_table 处理 — 内核全局变量 GOT 解析
+     * 函数调用走 import table + stub, 变量访问走 GOT + name_table */
+    if (hdr->name_table_size > 0) {
+        const uint8_t *nt = (const uint8_t *)flash_addr + sizeof(mk_module_header_t);
+        uint32_t cnt = *(const uint32_t *)nt;
+        const mk_mod_name_entry_t *ents = (const mk_mod_name_entry_t *)(nt + sizeof(uint32_t));
+        const char *pool = (const char *)(ents + cnt);
 
-    name_table = (const uint8_t *)flash_addr + sizeof(mk_module_header_t);
-    count      = *(const uint32_t *)name_table;
-    entries    = (const mk_mod_name_entry_t *)(name_table + sizeof(uint32_t));
-    pool       = (const char *)(entries + count);
-
-    for (uint32_t i = 0; i < count; i++) {
-        const char *sym_name = pool + entries[i].name_offset;
-        int32_t offset = (int32_t)entries[i].got_offset;
-        const mk_export_sym_t *sym2 = mk_find_symbol(sym_name);
-        if (!sym2) {
-            mk_printk("module: unresolved symbol '%s'\n", sym_name);
-            return -ENOENT;
-        }
-        if (offset >= 0) {
-            void **got_slot = (void **)((uint8_t *)ram_base + (uint32_t)offset);
-            *got_slot = sym2->addr;
+        for (uint32_t i = 0; i < cnt; i++) {
+            const char *sym_name = pool + ents[i].name_offset;
+            int32_t offset = (int32_t)ents[i].got_offset;
+            const mk_export_sym_t *esym = mk_find_symbol(sym_name);
+            if (!esym) {
+                mk_printk("module: unresolved '%s'\n", sym_name);
+                return -ENOENT;
+            }
+            if (offset >= 0) {
+                /* GOT_BREL 偏移相对 GOT 起点, GOT 在 import table 后 1024 字节 */
+                uint32_t adj = (offset < 1024) ? (offset + 1024) : (uint32_t)offset;
+                void **slot = (void **)((uint8_t *)ram_base + adj);
+                *slot = esym->addr;
+            }
         }
     }
-#endif
 
-    (void)hdr; (void)flash_addr; /* unused in XIP mode but kept for API symmetry */
+    (void)flash_addr;
     return 0;
 }
 
@@ -406,7 +410,8 @@ static void apply_relocations(const mk_module_header_t *hdr,
         if (R_TYPE(rel_info) != R_ARM_RELATIVE)
             continue;
 
-        /* 修正目标 = ram_base + (rel_offset - data_start) */
+        /* 修正目标 = ram_base + (rel_offset - data_start)
+         * rel_offset 已包含 import table 偏移 (GOT VMA = data_start + import_size) */
         uint32_t target_off = rel_offset - data_start;
         uint32_t *target    = (uint32_t *)((uint8_t *)ram_base + target_off);
         uint32_t val        = *target;
@@ -428,11 +433,17 @@ static void apply_relocations(const mk_module_header_t *hdr,
  * 阶段 4: complete_formation — 对标 Linux complete_formation
  * ================================================================ */
 
-static void complete_formation(mk_module_t *mod)
+static int complete_formation(mk_module_t *mod)
 {
     mk_mutex_lock(&g_mod_mutex);
+    /* 再次检查同名模块 (TOCTOU 保护: mk_module_load 的检查与这里之间可能被并发) */
+    if (find_by_name_locked(mod->name)) {
+        mk_mutex_unlock(&g_mod_mutex);
+        return -EEXIST;
+    }
     mk_slist_add_append(&g_mod_list, &mod->node);
     /* lock held — caller must unlock after setting LIVE */
+    return 0;
 }
 
 /* ================================================================
@@ -602,5 +613,9 @@ void mk_module_foreach(void (*cb)(mk_module_t *mod, void *arg), void *arg)
     }
     mk_mutex_unlock(&g_mod_mutex);
 }
+
+/* 全局测试变量 — 验证模块可访问内核全局变量 */
+int mk_test_var = 0x12345678;
+MK_EXPORT_SYMBOL(mk_test_var);
 
 #endif /* CONFIG_MODULE */

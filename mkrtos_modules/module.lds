@@ -28,7 +28,7 @@ SECTIONS
 
     .data : {
         . = ALIGN(4);
-        /* import table: 256 槽位 (超出 CONFIG_MODULE 导出上限) */
+        /* import first (R9+0, stub offset 0), GOT follows */
         __import_start__ = .;
         . += (256 * 4);
         __got_start__ = .;

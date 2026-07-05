@@ -268,12 +268,17 @@ def find_module_symbols(elf_path, module_name):
 
     # 从 rel 段获取 GOT 偏移（通过 readelf -r）
     got_entries = parse_relocations(elf_path, text_start)
+    # 从 .text 字面量读取 R_ARM_GOT_BREL 的 GOT 偏移（内核全局变量）
+    got_brel = parse_got_brel_literals(elf_path, symbols)
 
-    # 关联 SHN_UNDEF 符号 → 偏移量
-    # 正值 = data 段内 GOT 偏移 (相对 data_start)
-    # 负值 = text 段内 BL 调用点偏移 (绝对 text 偏移)
+    # 构建 name_table: 外部符号 → GOT 偏移
     name_table_entries = []
+    # 优先: GOT_BREL 字面量 (内核全局变量, 偏移相对 GOT 起点)
+    for sym_name, got_off in got_brel.items():
+        name_table_entries.append({"name": sym_name, "got_offset": got_off})
     for sym_name, _ in undef_symbols:
+        if sym_name in got_brel:
+            continue
         if sym_name in got_entries:
             raw_off = got_entries[sym_name]
             if raw_off >= 0:
@@ -454,6 +459,60 @@ def parse_section_sizes(elf_path, need_vma=False):
     if need_vma:
         return sizes, vmas
     return sizes
+
+
+def parse_got_brel_literals(elf_path, symbols):
+    """
+    R_ARM_GOT_BREL 字面量值 = GOT 相对偏移 (用于内核全局变量)。
+    从 ELF .text 段读取，返回 {sym_name: got_offset}
+    """
+    result = subprocess.run(["readelf", "-r", "-W", elf_path],
+                            capture_output=True, text=True)
+    brel = []
+    in_sec = None
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if "重定位节" in line or "Relocation section" in line:
+            m = re.search(r"'([^']+)'", line)
+            in_sec = m.group(1) if m else None
+            continue
+        if not in_sec or not line or line.startswith("偏移量") or line.startswith("Offset"):
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        try:
+            off = int(parts[0], 16)
+            rtype = parts[2]
+            sname = parts[-1]
+        except (ValueError, IndexError):
+            continue
+        if ".rel.text" in in_sec and rtype == "R_ARM_GOT_BREL" and sname:
+            if sname in symbols and symbols[sname].get("shndx") == "UND":
+                brel.append((off, sname))
+    if not brel:
+        return {}
+
+    result = subprocess.run(["readelf", "-x", ".text", elf_path],
+                            capture_output=True, text=True)
+    txt = {}
+    for line in result.stdout.splitlines():
+        m = re.match(r'0x([0-9a-fA-F]+)\s+([0-9a-fA-F ]+)', line.strip())
+        if m:
+            vma = int(m.group(1), 16)
+            hs = m.group(2).replace(" ", "")
+            for i in range(0, len(hs), 2):
+                if i + 2 <= len(hs):
+                    txt[vma + i // 2] = int(hs[i:i+2], 16)
+
+    got_brel = {}
+    for text_off, sym_name in brel:
+        val = 0
+        for i in range(4):
+            val |= txt.get(text_off + i, 0) << (i * 8)
+        if val > 0:
+            got_brel[sym_name] = val
+    return got_brel
 
 
 # ---------------------------------------------------------------------------

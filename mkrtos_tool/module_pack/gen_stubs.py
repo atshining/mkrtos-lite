@@ -17,7 +17,7 @@ HEADER = """\
 """
 
 def parse_exports(elf_path, filter_list=None):
-    """读 exportSym 符号, 可选过滤"""
+    """读 exportSym 符号并判断实际类型。返回 [(name, type), ...]"""
     cross_prefix = os.environ.get("CROSS_COMPILE_NAME", "arm-none-eabi-")
     for tool in (cross_prefix + "readelf", "readelf"):
         try:
@@ -28,6 +28,14 @@ def parse_exports(elf_path, filter_list=None):
         except FileNotFoundError:
             continue
 
+    # 先收集所有符号类型 (用于判断导出符号是 FUNC 还是 OBJECT)
+    all_types = {}
+    for line in r.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 8:
+            name = " ".join(parts[7:])
+            all_types[name] = parts[3]  # FUNC or OBJECT or NOTYPE
+
     syms = []
     for line in r.stdout.splitlines():
         parts = line.strip().split()
@@ -37,24 +45,33 @@ def parse_exports(elf_path, filter_list=None):
         if name.startswith("__export_"):
             real = name[len("__export_"):]
             if real and not real.startswith("."):
+                # 查原始符号类型 (mk_printk → FUNC, mk_test_var → OBJECT)
+                sym_type = all_types.get(real, "FUNC")
                 if filter_list is None or real in filter_list:
-                    syms.append(real)
+                    syms.append((real, sym_type))
     return sorted(set(syms))
 
 def generate(symbols, output):
+    """symbols: [(name, type), ...], FUNC 生成桩, OBJECT 跳过 (用 name_table/GOT)"""
+    func_count = 0
     with open(output, "w") as f:
         f.write(HEADER)
-        for i, name in enumerate(symbols):
+        for i, (name, sym_type) in enumerate(symbols):
             off = i * 4
-            f.write(f"/* [{i:3d}] GOT+0x{off:03x} — {name} */\n")
-            f.write(f".section .text.stubs.{name}, \"ax\", %progbits\n")
-            f.write(f".global __stub_{name}\n")
-            f.write(f".type __stub_{name}, %function\n")
-            f.write(f"__stub_{name}:\n")
-            f.write(f"    ldr pc, [r9, #{off}]\n\n")
-            f.write(f".global {name}\n")
-            f.write(f".set {name}, __stub_{name}\n\n")
-        f.write("/* End */\n")
+            if sym_type == "FUNC":
+                f.write(f"/* [{i:3d}] GOT+0x{off:03x} FUNC — {name} */\n")
+                f.write(f".section .text.stubs.{name}, \"ax\", %progbits\n")
+                f.write(f".global __stub_{name}\n")
+                f.write(f".type __stub_{name}, %function\n")
+                f.write(f"__stub_{name}:\n")
+                f.write(f"    ldr pc, [r9, #{off}]\n\n")
+                f.write(f".global {name}\n")
+                f.write(f".set {name}, __stub_{name}\n\n")
+                func_count += 1
+            else:
+                f.write(f"/* [{i:3d}] GOT+0x{off:03x} OBJECT — {name} (via GOT) */\n")
+                # OBJECT: no stub needed, resolved via name_table+GOT at load time
+        f.write(f"/* {func_count} function stubs generated */\n")
 
 if __name__ == "__main__":
     if len(sys.argv) < 3:

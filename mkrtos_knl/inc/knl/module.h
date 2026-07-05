@@ -145,6 +145,7 @@ void mk_module_foreach(void (*cb)(mk_module_t *mod, void *arg), void *arg);
  * 应在 start_kernel 早期调用。
  */
 void mk_module_init(void);
+extern int mk_test_var;
 
 #ifdef __cplusplus
 }

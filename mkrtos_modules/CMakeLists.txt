@@ -14,5 +14,6 @@ message(STATUS "Module build: enabled")
 
 # 模块子目录列表
 add_subdirectory(demo_hello)
+add_subdirectory(demo_gvar)
 add_subdirectory(demo_test)
 # add_subdirectory(demo_chardev)  -- 后续添加
