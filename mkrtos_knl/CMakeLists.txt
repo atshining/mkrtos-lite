@@ -81,6 +81,7 @@ add_subdirectory(arch)
 add_subdirectory(src/knl)
 add_subdirectory(src/lib)
 add_subdirectory(src/drv)
+add_subdirectory(src/ext)
 add_subdirectory(src/fs)
 add_subdirectory(src/shell)
 if(CONFIG_KNL_TEST)
@@ -100,6 +101,7 @@ target_link_libraries(
     lib
     knl
     drv
+    ext
     fs
     shell
     $<$<BOOL:${CONFIG_KNL_TEST}>:test_knl>
@@ -110,6 +112,7 @@ add_dependencies(mkrtos.elf arch)
 add_dependencies(mkrtos.elf knl)
 add_dependencies(mkrtos.elf lib)
 add_dependencies(mkrtos.elf drv)
+add_dependencies(mkrtos.elf ext)
 add_dependencies(mkrtos.elf fs)
 add_dependencies(mkrtos.elf shell)
 if(CONFIG_KNL_TEST)
