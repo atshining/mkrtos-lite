@@ -1,22 +1,29 @@
 message("========use armv7_8.cmake")
 
-set(CMAKE_C_FLAGS "-mcpu=${CONFIG_ARCH} -O0 -g3 -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb  -DMKRTOS \
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(MKRTOS_OPT_FLAGS "-Os -DNDEBUG")
+    set(MKRTOS_DBG_FLAGS "")
+else()
+    set(MKRTOS_OPT_FLAGS "-O0")
+    set(MKRTOS_DBG_FLAGS "-g3 -fstack-usage")
+endif()
+
+set(CMAKE_C_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb  -DMKRTOS \
 -std=gnu11 -ffunction-sections -fdata-sections -fno-builtin -u=_printf_float -Wall \
 -nostartfiles -nodefaultlibs -nostdlib -nostdinc \
 -fno-stack-protector -Wno-unused-but-set-variable -Wno-unused-function -Wno-parentheses -Wno-volatile-register-var -Wno-unused-variable -Wno-maybe-uninitialized \
 -Wl,--gc-section -D__ARM_ARCH_7M__ -Werror \
--fstack-usage \
 -include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
 " CACHE STRING "" FORCE)
 
-set(CMAKE_CXX_FLAGS "-mcpu=${CONFIG_ARCH} -O0 -g3 -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS -std=c++11 \
+set(CMAKE_CXX_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS -std=c++11 \
 -fmessage-length=0 -Xlinker --print-map -Wall -W -fno-stack-protector -Wall \
  -u=_printf_float  -D__ARM_ARCH_7M__  \
 -ffunction-sections -fdata-sections -fno-builtin -nostartfiles -nodefaultlibs -nostdlib -nostdinc -Xlinker \
 -include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
 " CACHE STRING "" FORCE)
 
-set(CMAKE_ASM_FLAGS "-mcpu=${CONFIG_ARCH} -O0 -g3 -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS \
+set(CMAKE_ASM_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS \
 -u=_printf_float -std=gnu11 -ffunction-sections -fdata-sections -fno-builtin -Wall \
 -nostartfiles -nodefaultlibs -nostdlib -nostdinc -Xlinker  -fno-stack-protector  -D__ARM_ARCH_7M__ \
         -Wa,-mimplicit-it=thumb \

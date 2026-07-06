@@ -1,8 +1,15 @@
 cmake_minimum_required(VERSION 3.13)
 set(CMAKE_C_COMPILER_WORKS TRUE)
 set(CMAKE_CXX_COMPILER_WORKS TRUE)
-SET(CMAKE_SYSTEM_NAME mkrtos) 
+SET(CMAKE_SYSTEM_NAME mkrtos)
 set(CMAKE_SYSTEM_PROCESSOR arm)
+
+# 默认编译类型为 Debug（向后兼容）
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type: Debug or Release" FORCE)
+    message(STATUS "CMAKE_BUILD_TYPE not set, defaulting to Debug")
+endif()
+message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 
 # 包含项目配置文件
 
