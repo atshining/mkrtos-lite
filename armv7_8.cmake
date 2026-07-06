@@ -5,6 +5,7 @@ set(CMAKE_C_FLAGS "-mcpu=${CONFIG_ARCH} -O0 -g3 -mfloat-abi=${CONFIG_FLOAT_TYPE}
 -nostartfiles -nodefaultlibs -nostdlib -nostdinc \
 -fno-stack-protector -Wno-unused-but-set-variable -Wno-unused-function -Wno-parentheses -Wno-volatile-register-var -Wno-unused-variable -Wno-maybe-uninitialized \
 -Wl,--gc-section -D__ARM_ARCH_7M__ -Werror \
+-fstack-usage \
 -include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
 " CACHE STRING "" FORCE)
 

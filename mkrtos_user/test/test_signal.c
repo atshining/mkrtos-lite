@@ -427,7 +427,7 @@ static int test_signal_priority_order(void)
  * sem_wait 返回 -1 (errno=EINTR)。
  * ================================================================ */
 
-#define WORKER_STACK_SIZE 1024
+#define WORKER_STACK_SIZE 2048
 
 static int g_sync_sem;
 static volatile int g_handler_called_L;

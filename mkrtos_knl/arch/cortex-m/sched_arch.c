@@ -10,6 +10,8 @@
 #include <cpulock.h>
 #include <slist.h>
 #include <task.h>
+#include <printk.h>
+#include <assert.h>
 
 /* 蹦床入口符号（定义在 sche.S） */
 extern void deferred_callback_entry(void);
@@ -150,6 +152,90 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
             ef->ef_hard.rg0[1] = ef->ef_hard.pc;
             ef->ef_hard.pc      = (umword_t)&deferred_callback_entry;
             /* ctrl_reg 已是 0xFFFFFFF9，无需修改 */
+        }
+    }
+
+    /*
+     * 硬件栈边界检测 (PSPLIM)：在 PendSV 恢复线程上下文之前设置。
+     *
+     * - 用户线程 → PSPLIM = 用户栈底，硬件在 PSP < PSPLIM 时触发
+     *   UsageFault (STKOF)，零开销捕获栈溢出。
+     * - 内核线程 → PSPLIM = 0（禁用，内核线程使用 MSP）。
+     *
+     * 必须在 deferred_cb 重定向之后调用，因为重定向可能将用户线程
+     * 转为内核路径 (ctrl_reg = 0xFFFFFFF9)。
+     */
+    {
+        int is_user = (next_th->sp.ctrl_reg & 4) != 0;
+        if (is_user && next_th->usp_stack_low && next_th->usp_stack_size > 0)
+        {
+            psplim_set((uint32_t)(umword_t)next_th->usp_stack_low);
+        }
+        else
+        {
+            psplim_clear();
+        }
+    }
+
+    /*
+     * sp_info_t 完整性校验：验证内核栈/用户栈指针在合法范围内。
+     *
+     * 若邻接线程的内核栈溢出破坏了本线程 TCB 中的 sp_info_t，
+     * 此检查可在 PendSV 设置 PSP/MSP 之前捕获到异常值，避免
+     * 硬件以垃圾 SP 执行弹栈导致 IACCVIOL (PC=0) 等难以定位的故障。
+     */
+    {
+        int is_user = (next_th->sp.ctrl_reg & 4) != 0;
+        umword_t knl_bottom = (umword_t)next_th->k_stack;
+        umword_t knl_top    = knl_bottom + next_th->k_stack_size;
+
+        /* 内核栈指针必须在 [k_stack, k_stack + k_stack_size] 内 */
+        if ((umword_t)next_th->sp.knl_sp < knl_bottom ||
+            (umword_t)next_th->sp.knl_sp > knl_top)
+        {
+            mk_printk_direct("FATAL: thread %d knl_sp 0x%lx outside "
+                      "k_stack [0x%lx, 0x%lx], TCB may be corrupted\n",
+                      next_th->tid,
+                      (unsigned long)next_th->sp.knl_sp,
+                      (unsigned long)knl_bottom,
+                      (unsigned long)knl_top);
+            assert(!"sp_info knl_sp corruption detected");
+        }
+
+        /* 用户线程还需校验用户栈指针 */
+        if (is_user)
+        {
+            umword_t usr_low, usr_high;
+
+            if (next_th->usp_stack_low && next_th->usp_stack_size > 0)
+            {
+                usr_low  = (umword_t)next_th->usp_stack_low;
+                usr_high = usr_low + next_th->usp_stack_size;
+            }
+            else if (next_th->usp_size > 0)
+            {
+                usr_low  = (umword_t)next_th->usp_bottom;
+                usr_high = usr_low + next_th->usp_size;
+            }
+            else
+            {
+                /* 无用户栈信息，跳过检查（内核线程伪装或初始化中） */
+                usr_low  = 0;
+                usr_high = (umword_t)-1;
+            }
+
+            if (usr_low != 0 &&
+                ((umword_t)next_th->sp.user_sp < usr_low ||
+                 (umword_t)next_th->sp.user_sp > usr_high))
+            {
+                mk_printk_direct("FATAL: thread %d user_sp 0x%lx outside "
+                          "user_stack [0x%lx, 0x%lx], TCB may be corrupted\n",
+                          next_th->tid,
+                          (unsigned long)next_th->sp.user_sp,
+                          (unsigned long)usr_low,
+                          (unsigned long)usr_high);
+                assert(!"sp_info user_sp corruption detected");
+            }
         }
     }
 

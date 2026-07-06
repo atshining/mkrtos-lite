@@ -1,6 +1,43 @@
 #pragma once
 #include <task.h>
 
+/*
+ * 硬件栈溢出检测 (PSPLIM)
+ *
+ * Cortex-M4/M7 提供 PSPLIM 寄存器，硬件在线程模式使用 PSP 时自动检测
+ * PSP < PSPLIM → UsageFault (STKOF)。相比软件金丝雀模式，硬件检测是零开销的。
+ *
+ * 此功能通过 CONFIG_HW_STACK_GUARD 启用。若硬件不支持 (Cortex-M3)，
+ * 访问 PSPLIM 会触发 UsageFault，因此默认禁用。
+ */
+#if IS_ENABLED(CONFIG_HW_STACK_GUARD)
+
+/**
+ * @brief 为当前线程设置 PSP 栈底边界
+ *
+ * 写入 PSPLIM 寄存器，硬件在 PSP < PSPLIM 时立即触发 UsageFault。
+ * @param stack_bottom 用户栈的最低有效地址
+ */
+static inline void psplim_set(uint32_t stack_bottom)
+{
+    __asm__ volatile("MSR PSPLIM, %0" :: "r"(stack_bottom));
+}
+
+/**
+ * @brief 清除 PSPLIM（内核线程切换时调用）
+ */
+static inline void psplim_clear(void)
+{
+    __asm__ volatile("MSR PSPLIM, %0" :: "r"(0));
+}
+
+#else
+
+static inline void psplim_set(uint32_t stack_bottom) { (void)stack_bottom; }
+static inline void psplim_clear(void) {}
+
+#endif /* CONFIG_HW_STACK_GUARD */
+
 #if CONFIG_MPU
 #define MPU_ALIGN_SIZE 32
 

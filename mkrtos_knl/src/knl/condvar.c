@@ -529,16 +529,30 @@ void mk_condvar_destroy(mk_condvar_t *cv)
                 need_resched |= TRUE;
         }
 
-        mk_cpulock_set(status);
 
         /*
-         * 让出 CPU 使被唤醒的等待者有机会运行，
-         * 确保它们在条件变量内存被释放前安全退出。
+         * 让出 CPU 使被唤醒的等待者有机会运行并释放临时引用。
+         *
+         * 生命周期保证：每个等待者在 condvar_wait_inner 入口处通过
+         * mk_kobject_ref_inc 持有临时引用，返回前在 out_release 通过
+         * mk_kobject_release_dec_and_check 释放。mk_thread_schedule()
+         * 返回时所有等待者已退出等待路径并释放引用，后续的
+         * mk_kobject_list_remove 再递减全局列表引用，最后一个释放者
+         * 触发 condvar_release 安全释放内存。
          */
         if (need_resched)
         {
             mk_thread_schedule();
+
+            /*
+             * schedule 返回后 wait_list 必须为空：force_wakeup 在唤醒时
+             * 已通过 __thread_wakeup_common→mk_slist_del 摘除所有节点，
+             * 被唤醒线程在 condvar_wait_inner 中也做了 mk_slist_del+init
+             * 清理。若此断言触发，说明存在未正确移除 wait_node 的 bug。
+             */
+            assert(mk_slist_is_empty(&cv->wait_list));
         }
+        mk_cpulock_set(status);
     }
     else
     {
@@ -549,9 +563,13 @@ void mk_condvar_destroy(mk_condvar_t *cv)
         mk_cpulock_set(status);
     }
 
+    
     /*
-     * 从全局对象列表移除，mk_kobject_list_remove 内部会递减引用计数，
-     * 当计数归零时自动调用 condvar_release 释放内存。
+     * 从全局对象列表移除。此时：
+     * - 若 refs == 0：所有等待者已退出，临时引用已释放，列表引用
+     *   递减后由最后的 mk_kobject_release_dec_and_check 触发
+     *   condvar_release 自动释放内存。
+     * - 若 refs != 0：仅移除列表引用，对象继续存活。
      */
     mk_kobject_list_remove(&cv->kobj);
 }

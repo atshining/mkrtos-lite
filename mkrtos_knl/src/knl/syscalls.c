@@ -830,8 +830,14 @@ static long sys_thread_create(entry_frame_t *entry)
     /* spawn 线程不拥有用户 RAM（task 级资源） */
     th->usp_bottom = NULL;
     th->usp_size   = 0;
-    th->usp_stack_low = NULL;
-    th->usp_stack_size = 0;
+
+    /*
+     * 记录用户栈精确边界，用于：
+     * 1. CmBacktrace 栈溢出检测（get_cur_thread_stack_info）
+     * 2. 硬件栈边界 (PSPLIM) — 防止栈溢出破坏相邻 TCB
+     */
+    th->usp_stack_low  = stack;
+    th->usp_stack_size = stack_size;
 
     /* TLS 槽由 schde_to 在上下文切换时写入 */
     th->pthread_ptr = arg;

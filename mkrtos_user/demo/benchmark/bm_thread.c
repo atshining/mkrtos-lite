@@ -17,7 +17,7 @@
 #include "bm_fw.h"
 
 /* 工作线程栈 */
-#define WORKER_STACK_SIZE 2048
+#define WORKER_STACK_SIZE (1024 * 3)
 #define PINGPONG_ROUNDS   1000
 
 /* ---- ping-pong: 通过 arg 传递 (对齐 test_thread.c 模式) ---- */

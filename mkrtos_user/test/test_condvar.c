@@ -16,7 +16,7 @@
  * 工作线程栈空间
  * ================================================================ */
 
-#define WORKER_STACK_SIZE 2048
+#define WORKER_STACK_SIZE (1024 * 3)
 static char g_condvar_stacks[4][WORKER_STACK_SIZE] __attribute__((aligned(8)));
 
 /* ================================================================
@@ -658,8 +658,11 @@ struct multi_sig_ctx {
     int cv;
     int mtx;
     int sem_ready;
+    int sem_done;         /* worker 退出信号量 */
     volatile int woken_count;
 };
+
+static struct multi_sig_ctx g_multi_sig_ctx;
 
 static void worker_multi_sig(void *arg)
 {
@@ -670,6 +673,7 @@ static void worker_multi_sig(void *arg)
     condvar_wait(ctx->cv, ctx->mtx, WAIT_FOREVER);
     ctx->woken_count++;
     mutex_unlock(ctx->mtx);
+    sem_post(ctx->sem_done);
     thread_exit();
 }
 
@@ -678,21 +682,24 @@ static int test_condvar_signal_multiple(void)
     int cv = condvar_create();
     int mtx = mutex_create();
     int sem_ready = sem_create(0, 3);
-    struct multi_sig_ctx ctx;
+    int sem_done = sem_create(0, 3);
+    struct multi_sig_ctx *ctx = &g_multi_sig_ctx;
 
     TEST_ASSERT_OK(cv, "condvar_create");
     TEST_ASSERT_OK(mtx, "mutex_create");
     TEST_ASSERT_OK(sem_ready, "sem_create");
+    TEST_ASSERT_OK(sem_done, "sem_done create");
 
-    ctx.cv = cv;
-    ctx.mtx = mtx;
-    ctx.sem_ready = sem_ready;
-    ctx.woken_count = 0;
+    ctx->cv = cv;
+    ctx->mtx = mtx;
+    ctx->sem_ready = sem_ready;
+    ctx->sem_done = sem_done;
+    ctx->woken_count = 0;
 
     for (int i = 0; i < 3; i++)
     {
         int tid = thread_create(worker_multi_sig,
-                                g_condvar_stacks[i], WORKER_STACK_SIZE, &ctx);
+                                g_condvar_stacks[i], WORKER_STACK_SIZE, ctx);
         TEST_ASSERT_OK(tid, "thread_create");
     }
 
@@ -709,11 +716,16 @@ static int test_condvar_signal_multiple(void)
         usleep(20000);
     }
 
-    usleep(100000);
+    /* 等待所有 worker 退出 */
+    for (int i = 0; i < 3; i++)
+    {
+        TEST_ASSERT_EQ(sem_wait(sem_done, 5000), 0, "sem_done wait");
+    }
 
-    TEST_ASSERT(ctx.woken_count == 3,
+    TEST_ASSERT(ctx->woken_count == 3,
                 "all 3 workers should be woken by 3 separate signals");
 
+    TEST_ASSERT_EQ(sem_destroy(sem_done), 0, "sem_destroy done");
     TEST_ASSERT_EQ(sem_destroy(sem_ready), 0, "sem_destroy");
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
     TEST_ASSERT_EQ(condvar_destroy(cv), 0, "condvar_destroy");
@@ -834,14 +846,21 @@ static int test_condvar_multi_consumer(void)
  *
  * 3 个线程在 condvar 上永久等待，主线程调用 condvar_destroy。
  * 验证不会死锁/崩溃，且所有线程能正常退出。
+ *
+ * ctx 使用文件级静态分配（非测试函数局部栈），避免 worker
+ * 通过指针访问已失效的栈帧。
  * ================================================================ */
 
 struct destroy_multi_ctx {
     int cv;
     int mtx;
     int sem_ready;
+    int sem_done;         /* worker 退出信号量，替代 usleep */
     volatile int entered_wait;
 };
+
+/* 文件级静态分配，避免 worker 访问已失效的栈帧 */
+static struct destroy_multi_ctx g_destroy_multi_ctx;
 
 static void worker_destroy_wait(void *arg)
 {
@@ -864,6 +883,12 @@ static void worker_destroy_wait(void *arg)
     {
         mutex_unlock(ctx->mtx);
     }
+
+    /*
+     * 在 thread_exit 之前通知主线程本 worker 已完成清理。
+     * thread_exit 永不返回，因此必须在调用前 post。
+     */
+    sem_post(ctx->sem_done);
     thread_exit();
 }
 
@@ -872,22 +897,25 @@ static int test_condvar_destroy_multi_waiters(void)
     int cv = condvar_create();
     int mtx = mutex_create();
     int sem_ready = sem_create(0, 3);
-    struct destroy_multi_ctx ctx;
+    int sem_done = sem_create(0, 3);
+    struct destroy_multi_ctx *ctx = &g_destroy_multi_ctx;
 
     TEST_ASSERT_OK(cv, "condvar_create");
     TEST_ASSERT_OK(mtx, "mutex_create");
     TEST_ASSERT_OK(sem_ready, "sem_create");
+    TEST_ASSERT_OK(sem_done, "sem_done create");
 
-    ctx.cv = cv;
-    ctx.mtx = mtx;
-    ctx.sem_ready = sem_ready;
-    ctx.entered_wait = 0;
+    ctx->cv = cv;
+    ctx->mtx = mtx;
+    ctx->sem_ready = sem_ready;
+    ctx->sem_done = sem_done;
+    ctx->entered_wait = 0;
 
     /* 创建 3 个工作线程，共享同一个 ctx */
     for (int i = 0; i < 3; i++)
     {
         int tid = thread_create(worker_destroy_wait,
-                                g_condvar_stacks[i], WORKER_STACK_SIZE, &ctx);
+                                g_condvar_stacks[i], WORKER_STACK_SIZE, ctx);
         TEST_ASSERT_OK(tid, "thread_create");
     }
 
@@ -897,16 +925,24 @@ static int test_condvar_destroy_multi_waiters(void)
         TEST_ASSERT_EQ(sem_wait(sem_ready, 2000), 0, "sem_wait");
     }
 
-    TEST_ASSERT(ctx.entered_wait == 3, "all 3 workers entered condvar_wait");
+    TEST_ASSERT(ctx->entered_wait == 3, "all 3 workers entered condvar_wait");
 
     /* 销毁 condvar — 所有等待者应收到 -EIDRM 并退出 */
     condvar_destroy(cv);
 
-    /* 等待所有线程清理完毕 */
-    usleep(200000);
+    /*
+     * 等待所有 3 个 worker 完成清理（post sem_done 后 thread_exit）。
+     * 使用信号量精确同步，替代不可靠的固定延时 usleep()。
+     */
+    for (int i = 0; i < 3; i++)
+    {
+        int ret = sem_wait(sem_done, 5000);
+        TEST_ASSERT_EQ(ret, 0, "sem_done wait");
+    }
 
     /* 若能到达此处而无死锁或崩溃，测试通过 */
 
+    TEST_ASSERT_EQ(sem_destroy(sem_done), 0, "sem_destroy done");
     TEST_ASSERT_EQ(sem_destroy(sem_ready), 0, "sem_destroy");
     TEST_ASSERT_EQ(mutex_destroy(mtx), 0, "mutex_destroy");
     return 0;
@@ -930,6 +966,7 @@ static int test_condvar_destroy_multi_waiters(void)
 struct stress_ctx {
     int cv;
     int mtx;
+    int sem_done;         /* worker 退出信号量 */
     volatile int active_workers;
     volatile int destroy_started;
     volatile int completed;
@@ -938,6 +975,8 @@ struct stress_ctx {
     volatile int got_signal;
     volatile int got_error;
 };
+
+static struct stress_ctx g_stress_ctx;
 
 static void worker_stress_race(void *arg)
 {
@@ -979,6 +1018,7 @@ static void worker_stress_race(void *arg)
 
     ctx->active_workers--;
     ctx->completed++;
+    sem_post(ctx->sem_done);
     thread_exit();
 }
 
@@ -986,21 +1026,24 @@ static int test_condvar_stress_race(void)
 {
     int cv = condvar_create();
     int mtx = mutex_create();
-    struct stress_ctx ctx;
+    int sem_done = sem_create(0, STRESS_WORKERS);
+    struct stress_ctx *ctx = &g_stress_ctx;
 
     TEST_ASSERT_OK(cv, "condvar_create");
     TEST_ASSERT_OK(mtx, "mutex_create");
+    TEST_ASSERT_OK(sem_done, "sem_done create");
 
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.cv = cv;
-    ctx.mtx = mtx;
-    ctx.active_workers = STRESS_WORKERS;
+    memset(ctx, 0, sizeof(*ctx));
+    ctx->cv = cv;
+    ctx->mtx = mtx;
+    ctx->sem_done = sem_done;
+    ctx->active_workers = STRESS_WORKERS;
 
     /* 阶段 1: 创建 worker，开始高频 wait/signal */
     for (int i = 0; i < STRESS_WORKERS; i++)
     {
         int tid = thread_create(worker_stress_race,
-                                g_condvar_stacks[i], WORKER_STACK_SIZE, &ctx);
+                                g_condvar_stacks[i], WORKER_STACK_SIZE, ctx);
         TEST_ASSERT_OK(tid, "thread_create");
     }
 
@@ -1012,24 +1055,25 @@ static int test_condvar_stress_race(void)
     }
 
     /* 阶段 3: 发起 destroy（此时 worker 可能在任何状态） */
-    ctx.destroy_started = 1;
+    ctx->destroy_started = 1;
     int ret = condvar_destroy(cv);
     TEST_ASSERT(ret == 0, "condvar_destroy should succeed");
 
-    /* 阶段 4: 等待所有 worker 退出（最长 2 秒） */
-    for (int i = 0; i < 200 && ctx.active_workers > 0; i++)
+    /* 阶段 4: 等待所有 worker 退出（信号量同步替代轮询） */
+    for (int i = 0; i < STRESS_WORKERS; i++)
     {
-        usleep(10000);
+        TEST_ASSERT_EQ(sem_wait(sem_done, 5000), 0, "sem_done wait");
     }
 
-    TEST_ASSERT(ctx.active_workers == 0,
+    TEST_ASSERT(ctx->active_workers == 0,
                 "all workers should exit after destroy");
-    TEST_ASSERT(ctx.completed == STRESS_WORKERS,
+    TEST_ASSERT(ctx->completed == STRESS_WORKERS,
                 "all workers should complete");
 
     /* 有 worker 收到 EIDRM 则证明 destroy 竞态路径被覆盖 */
     /* 无崩溃即视为测试通过 */
 
+    TEST_ASSERT_EQ(sem_destroy(sem_done), 0, "sem_destroy done");
     mutex_destroy(mtx);
     return 0;
 }

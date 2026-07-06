@@ -231,19 +231,37 @@ config THREAD_STAT
 
 config KNL_STACK_SIZE
     int "Kernel stack size per thread (bytes)"
+    default 6144 if DEBUG
     default 4096
     range 2048 65536
     help
         Size of the kernel stack (MSP) allocated for each kernel or
-        user-mode thread. The default of 4KB (4096) is sufficient for
-        most use cases but may need to be increased if deep call stacks
-        occur (e.g. complex filesystem + driver operations in a syscall).
+        user-mode thread.
+
+        The DEBUG build (-O0) uses significantly more stack per function
+        frame. The default of 6KB (6144) for DEBUG builds provides a safe
+        margin for deep syscall chains (condvar_wait, mutex_lock, etc.).
+
+        For release builds (-Os/-O2), 4KB (4096) is sufficient for most
+        use cases. Increase to 8192 or 16384 if you encounter kernel
+        stack overflow faults (IACCVIOL with PC=0 and pristine 0x55 fill).
 
         Memory cost: N threads × KNL_STACK_SIZE.
 
-        Increase to 8192 or 16384 if you encounter kernel stack overflow
-        faults in handler mode. Reduce to 2048 for memory-constrained
-        systems with shallow call stacks.
+config HW_STACK_GUARD
+    bool "Hardware stack overflow detection (PSPLIM)"
+    default n
+    depends on ARCH_CORTEX_M4 || ARCH_CORTEX_M7
+    help
+        Use the PSPLIM hardware register to detect user stack overflows.
+        When enabled, the CPU triggers a UsageFault immediately if PSP
+        drops below the thread's user stack boundary, preventing silent
+        corruption of adjacent TCB/kernel stacks.
+
+        This is a zero-overhead hardware feature — no extra instructions
+        are needed at runtime beyond the PSPLIM write on context switch.
+
+        Requires Cortex-M4 or Cortex-M7. If unsure, say N.
 
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."
