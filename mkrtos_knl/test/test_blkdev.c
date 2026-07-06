@@ -400,6 +400,12 @@ static int test_blkdev_ioctl(void)
     return 0;
 }
 
+static int test_blkdev_teardown(void) {
+    // 注销设备
+    mk_blkdev_unregister(&mock_blk);
+    return 0;
+}
+
 /* ================================================================
  * 测试套件
  * ================================================================ */
@@ -414,6 +420,7 @@ static test_case_t blkdev_tests[] = {
 #endif
     {"blkdev_traversal",         test_blkdev_traversal},
     {"mk_blkdev_ioctl",             test_blkdev_ioctl},
+    {"blkdev_teardown",          test_blkdev_teardown},
 };
 
 test_suite_t blkdev_test_suite = {

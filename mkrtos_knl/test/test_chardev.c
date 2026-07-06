@@ -205,6 +205,12 @@ static int test_console_api_exists(void)
     return 0;
 }
 
+static int test_chardev_teardown(void) {
+    // 注销设备
+    mk_chardev_unregister(&mock_dev);
+    return 0;
+}
+
 /* ================================================================
  * 测试套件
  * ================================================================ */
@@ -214,6 +220,7 @@ static test_case_t chardev_tests[] = {
     {"chardev_write_read", test_chardev_write_read},
     {"chardev_param_validation", test_chardev_param_validation},
     {"console_api_exists", test_console_api_exists},
+    {"chardev_teardown", test_chardev_teardown}
 };
 
 test_suite_t chardev_test_suite = {

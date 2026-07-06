@@ -655,6 +655,15 @@ static int test_chardev_poll_concurrent_devices(void)
     return 0;
 }
 
+static int test_chardev_poll_teardown(void) {
+    // 注销设备
+    mk_chardev_unregister(&mock_poll_dev);
+    mk_chardev_unregister(&mock2_poll_dev);
+    mk_chardev_unregister(&mock_nopoll_dev);
+
+    return 0;
+}
+
 /* ================================================================
  * 测试套件
  * ================================================================ */
@@ -680,6 +689,8 @@ static test_case_t poll_tests[] = {
 
     /* 并发 */
     {"poll_concurrent_devices",      test_chardev_poll_concurrent_devices},
+
+    {"poll_teardown",                test_chardev_poll_teardown},
 };
 
 test_suite_t poll_test_suite = {

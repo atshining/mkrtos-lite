@@ -722,6 +722,15 @@ static int test_input_blocking_read_multi(void)
     return 0;
 }
 
+static int test_input_teardown(void) {
+    // 注销设备
+    mk_input_dev_unregister(&test_input_dev);
+
+    // 重新初始化全局变量，恢复初始状态
+    test_input_dev.info.abs_max[ABS_X] = 100;
+    return 0;
+}
+
 /* ================================================================
  * 测试套件定义
  * ================================================================ */
@@ -762,6 +771,9 @@ static test_case_t input_test_cases[] = {
 
     /* 压力 */
     { "stress_throughput",            test_input_stress_throughput },
+
+    /* 清理 */
+    { "input_teardown",               test_input_teardown },
 };
 
 test_suite_t input_test_suite = {
