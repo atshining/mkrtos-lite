@@ -209,6 +209,12 @@ static int test_rtc_alarm(void)
     return 0;
 }
 
+static int test_rtc_teardown(void) {
+    // 注销设备
+    mk_chardev_unregister(&mock_rtc_dev);
+    return 0;
+}
+
 /* ================================================================
  * 测试套件
  * ================================================================ */
@@ -218,6 +224,7 @@ static test_case_t rtc_tests[] = {
     {"rtc_ioctl_time",        test_rtc_ioctl_time},
     {"rtc_time_validation",   test_rtc_time_validation},
     {"rtc_alarm",             test_rtc_alarm},
+    {"rtc_teardown",          test_rtc_teardown},
 };
 
 test_suite_t rtc_test_suite = {
