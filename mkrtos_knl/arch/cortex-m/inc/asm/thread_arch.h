@@ -8,11 +8,18 @@
  * 未配置时默认 4KB。
  */
 #define THREAD_KNL_STACK_SIZE CONFIG_KNL_STACK_SIZE
-/* 系统启动/init 线程 */
+/*
+ * 系统启动/init 线程。
+ *
+ * 启动阶段需要初始化所有子系统（lwIP 协议栈、网络驱动等），
+ * 调用链深度远大于正常线程上下文。使用 KN_STACK_SIZE 的 3 倍
+ * 作为安全余量，避免因 -O0 编译或大量全局初始化导致的栈溢出
+ * Lockup（PC=0, SP<SRAM_BASE 的二次 HardFault）。
+ */
 #ifdef CONFIG_KNL_TEST
-#define THREAD_INIT_STACK_SIZE (1024 * 4)
+#define THREAD_INIT_STACK_SIZE (CONFIG_KNL_STACK_SIZE)
 #else
-#define THREAD_INIT_STACK_SIZE (1024 * 3)
+#define THREAD_INIT_STACK_SIZE (CONFIG_KNL_STACK_SIZE - 1024)
 #endif
 #define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04

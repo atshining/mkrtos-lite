@@ -57,6 +57,9 @@ extern const test_suite_t g_suite_pthread;
 /* POSIX 信号测试套件 */
 extern const test_suite_t g_suite_signal;
 
+/* Socket 网络测试套件 */
+extern const test_suite_t g_suite_socket;
+
 /* FPU 上下文保存测试套件 (仅 FPU 使能时) */
 #ifdef MKRTOS_USE_FPU
 extern const test_suite_t g_suite_fpu;
@@ -156,6 +159,9 @@ int main(int argc, char *argv[])
     usleep(50000);
 
     run_test_suite(&g_suite_signal, &total);
+    usleep(50000);
+
+    run_test_suite(&g_suite_socket, &total);
     usleep(50000);
 
     /* 测试总结 */

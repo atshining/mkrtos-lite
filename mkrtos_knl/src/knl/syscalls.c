@@ -198,6 +198,7 @@ static long sys_poll(entry_frame_t *entry)
             return -EFAULT;
     }
 
+    /* VFS poll 统一处理 VFS fd 和 socket fd (socket 已集成到 VFS fd 表) */
     return mk_vfs_poll(fds, nfds, timeout_ms);
 }
 #else
@@ -2119,6 +2120,27 @@ static long sys_sigreturn(entry_frame_t *entry)
 #endif /* CONFIG_SIGNAL */
 
 /* ================================================================
+ * Socket 系统调用 (定义在 src/net/socket/socket_syscalls.c)
+ * ================================================================ */
+#if IS_ENABLED(CONFIG_NETWORK)
+extern long sys_socket(entry_frame_t *entry);
+extern long sys_bind(entry_frame_t *entry);
+extern long sys_listen(entry_frame_t *entry);
+extern long sys_accept(entry_frame_t *entry);
+extern long sys_connect(entry_frame_t *entry);
+extern long sys_send(entry_frame_t *entry);
+extern long sys_recv(entry_frame_t *entry);
+extern long sys_sendto(entry_frame_t *entry);
+extern long sys_recvfrom(entry_frame_t *entry);
+extern long sys_shutdown(entry_frame_t *entry);
+extern long sys_getsockopt(entry_frame_t *entry);
+extern long sys_setsockopt(entry_frame_t *entry);
+extern long sys_getpeername(entry_frame_t *entry);
+extern long sys_getsockname(entry_frame_t *entry);
+extern long sys_select(entry_frame_t *entry);
+#endif
+
+/* ================================================================
  * 系统调用表
  * ================================================================ */
 
@@ -2209,6 +2231,23 @@ syscall_t *syscall_table[] = {
     sys_sigreturn,           // 77 SYSCALL_SIGRETURN
 #endif
     sys_exit,                // 78 SYSCALL_EXIT
+#if IS_ENABLED(CONFIG_NETWORK)
+    sys_socket,              // 79 SYSCALL_SOCKET
+    sys_bind,                // 80 SYSCALL_BIND
+    sys_listen,              // 81 SYSCALL_LISTEN
+    sys_accept,              // 82 SYSCALL_ACCEPT
+    sys_connect,             // 83 SYSCALL_CONNECT
+    sys_send,                // 84 SYSCALL_SEND
+    sys_recv,                // 85 SYSCALL_RECV
+    sys_sendto,              // 86 SYSCALL_SENDTO
+    sys_recvfrom,            // 87 SYSCALL_RECVFROM
+    sys_shutdown,            // 88 SYSCALL_SHUTDOWN
+    sys_getsockopt,          // 89 SYSCALL_GETSOCKOPT
+    sys_setsockopt,          // 90 SYSCALL_SETSOCKOPT
+    sys_getpeername,         // 91 SYSCALL_GETPEERNAME
+    sys_getsockname,         // 92 SYSCALL_GETSOCKNAME
+    sys_select,              // 93 SYSCALL_SELECT
+#endif
 };
 
 /* ================================================================

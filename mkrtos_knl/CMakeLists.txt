@@ -84,6 +84,9 @@ add_subdirectory(src/drv)
 add_subdirectory(src/ext)
 add_subdirectory(src/fs)
 add_subdirectory(src/shell)
+if(CONFIG_NETWORK)
+add_subdirectory(src/net)
+endif()
 if(CONFIG_KNL_TEST)
 add_subdirectory(test)
 endif()
@@ -104,6 +107,7 @@ target_link_libraries(
     ext
     fs
     shell
+    $<$<BOOL:${CONFIG_NETWORK}>:net>
     $<$<BOOL:${CONFIG_KNL_TEST}>:test_knl>
     ${GCC_LIB_PATH}/libgcc.a
     --no-whole-archive
@@ -115,6 +119,9 @@ add_dependencies(mkrtos.elf drv)
 add_dependencies(mkrtos.elf ext)
 add_dependencies(mkrtos.elf fs)
 add_dependencies(mkrtos.elf shell)
+if(CONFIG_NETWORK)
+add_dependencies(mkrtos.elf net)
+endif()
 if(CONFIG_KNL_TEST)
 add_dependencies(mkrtos.elf test_knl)
 endif()

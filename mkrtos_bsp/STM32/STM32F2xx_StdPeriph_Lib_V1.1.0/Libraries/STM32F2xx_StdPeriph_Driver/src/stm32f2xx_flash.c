@@ -88,10 +88,11 @@
 /* Private define ------------------------------------------------------------*/ 
 #define SECTOR_MASK               ((uint32_t)0xFFFFFF07)
 /*
- * Extended sector mask: clears SNB[3:0] (CR[6:3]) and SNB[7:4] (CR[14:11]).
- * Used by FLASH_EraseSectorExt for sector numbers > 15.
+ * Extended sector mask: clears SNB[3:0] (CR[6:3]), SNB[7:4] (CR[14:11]),
+ * and SNB[8] (CR[15]).
+ * Used by FLASH_EraseSector and FLASH_EraseSectorExt for sector numbers > 15.
  */
-#define SECTOR_MASK_EXT           ((uint32_t)0xFFFF8807)
+#define SECTOR_MASK_EXT           ((uint32_t)0xFFFF0807)
 
 /* Private macro -------------------------------------------------------------*/
 /* Private variables ---------------------------------------------------------*/
@@ -329,9 +330,9 @@ void FLASH_Lock(void)
 
 /**
   * @brief  Erases a specified FLASH Sector.
-  *   
+  *
   * @param  FLASH_Sector: The Sector number to be erased.
-  *          This parameter can be a value between FLASH_Sector_0 and FLASH_Sector_11
+  *          This parameter can be a value between FLASH_Sector_0 and FLASH_Sector_19
   *    
   * @param  VoltageRange: The device voltage range which defines the erase parallelism.  
   *          This parameter can be one of the following values:
@@ -376,20 +377,20 @@ FLASH_Status FLASH_EraseSector(uint32_t FLASH_Sector, uint8_t VoltageRange)
   status = FLASH_WaitForLastOperation();
   
   if(status == FLASH_COMPLETE)
-  { 
+  {
     /* if the previous operation is completed, proceed to erase the sector */
     FLASH->CR &= CR_PSIZE_MASK;
     FLASH->CR |= tmp_psize;
-    FLASH->CR &= SECTOR_MASK;
+    FLASH->CR &= SECTOR_MASK_EXT;
     FLASH->CR |= FLASH_CR_SER | FLASH_Sector;
     FLASH->CR |= FLASH_CR_STRT;
-    
+
     /* Wait for last operation to be completed */
     status = FLASH_WaitForLastOperation();
-    
+
     /* if the erase operation is completed, disable the SER Bit */
     FLASH->CR &= (~FLASH_CR_SER);
-    FLASH->CR &= SECTOR_MASK; 
+    FLASH->CR &= SECTOR_MASK_EXT;
   }
   /* Return the Erase Status */
   return status;
@@ -399,10 +400,11 @@ FLASH_Status FLASH_EraseSector(uint32_t FLASH_Sector, uint8_t VoltageRange)
   * @brief  Erases a specified FLASH sector with extended sector number support.
   *
   * @note   This function extends FLASH_EraseSector to support sector numbers
-  *         beyond 15 (up to 255), required for uniform 4 KiB page layouts.
-  *         SNB[3:0] is placed in CR[6:3] and SNB[7:4] in CR[14:11].
+  *         beyond 15 (up to 511), required for uniform 4 KiB page layouts
+  *         and 2 MiB flash devices.
+  *         SNB[3:0] → CR[6:3], SNB[7:4] → CR[14:11], SNB[8] → CR[15].
   *
-  * @param  SectorNumber: The raw sector/page number to erase (0 .. 255).
+  * @param  SectorNumber: The raw sector/page number to erase (0 .. 511).
   * @param  VoltageRange: The device voltage range which defines the erase parallelism.
   *          This parameter can be one of the following values:
   *            @arg VoltageRange_1: operation by byte (8-bit)
@@ -444,12 +446,14 @@ FLASH_Status FLASH_EraseSectorExt(uint32_t SectorNumber, uint8_t VoltageRange)
   if(status == FLASH_COMPLETE)
   {
     /*
-     * Place SNB bits:
-     *   SNB[3:0] → CR[6:3]:  (SectorNumber & 0x0F) << 3
-     *   SNB[7:4] → CR[14:11]: (SectorNumber & 0xF0) << (11 - 4)
+     * Place SNB bits (9 bits total, sector 0–511):
+     *   SNB[3:0] → CR[6:3]:   (SectorNumber & 0x00F) << 3
+     *   SNB[7:4] → CR[14:11]:  (SectorNumber & 0x0F0) << (11 - 4)
+     *   SNB[8]   → CR[15]:     (SectorNumber & 0x100) << (15 - 8)
      */
-    uint32_t snb_val = ((SectorNumber & 0x0F) << 3) |
-                       ((SectorNumber & 0xF0) << (11 - 4));
+    uint32_t snb_val = ((SectorNumber & 0x00F) << 3) |
+                       ((SectorNumber & 0x0F0) << (11 - 4)) |
+                       ((SectorNumber & 0x100) << (15 - 8));
 
     FLASH->CR &= CR_PSIZE_MASK;
     FLASH->CR |= tmp_psize;

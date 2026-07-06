@@ -1,54 +1,89 @@
 #!/bin/bash
 # =============================================================================
-# QEMU 网络测试启动脚本 — 串口通过 TCP 连接到远端
-#
-# QEMU 作为 TCP 客户端连接到你预先启动的 TCP 服务器。
-# UART0 的输出通过此 TCP 连接发送，输入也从此 TCP 连接读取。
-#
-# 与 run_m3.sh 的区别:
-#   - -display none     : 无头模式 (不需要 SDL 窗口)
-#   - -chardev socket   : UART0 通过 TCP socket 暴露
+# MKRTOS QEMU 网络测试启动脚本 — 无头模式 + 网络 + 串口输出
 #
 # 用法:
-#   # 先启动 TCP 服务器:
-#   python3 -c "
-#   import socket
-#   s = socket.socket()
-#   s.bind(('127.0.0.1', 12345))
-#   s.listen(1)
-#   conn, addr = s.accept()
-#   print(f'QEMU connected from {addr}')
-#   # ... 读写 conn ...
-#   "
-#
-#   # 然后启动 QEMU:
-#   ./run_m3_network.sh 12345
-#
-# 或直接使用测试脚本:
-#   ./test_ymodem_net.sh --build
+#   ./run_m3_network.sh                    # 默认端口, user 模式网络
+#   ./run_m3_network.sh --port 12346       # 指定 TCP 端口 (远程测试用)
+#   ./run_m3_network.sh --tap tap0         # tap 模式 (需要 root)
+#   ./run_m3_network.sh --dump net.pcap    # 抓包分析
 # =============================================================================
 
-PORT=${1:-12345}
-HOST=${2:-127.0.0.1}
-MACHINE=${3:-netduino2}
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# ---- 默认参数 ----
+PORT=""
+TAP_IF=""
+PCAP_FILE=""
+KERNEL="${PROJECT_DIR}/mkrtos_img/out/kernel.img"
+MACHINE="netduino2"
+CPU="cortex-m4"
 
-echo "=============================================="
-echo "  MKRTOS Ymodem Network Test - QEMU Launcher"
-echo "=============================================="
-echo "  Machine  : ${MACHINE}"
-echo "  TCP Peer : ${HOST}:${PORT}"
-echo "  Note     : QEMU will connect TO this address"
-echo "=============================================="
+# ---- 解析参数 ----
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --port)  PORT="$2"; shift 2 ;;
+        --tap)   TAP_IF="$2"; shift 2 ;;
+        --dump)  PCAP_FILE="$2"; shift 2 ;;
+        --kernel) KERNEL="$2"; shift 2 ;;
+        *)       shift ;;
+    esac
+done
+
+# ---- 查找 kernel ----
+if [ ! -f "$KERNEL" ]; then
+    KERNEL="${PROJECT_DIR}/mkrtos_img/out/kernel.img"
+fi
+if [ ! -f "$KERNEL" ]; then
+    echo "ERROR: kernel not found. Build first:"
+    echo "  cd $(dirname "$0") && ./build_netduino2.sh"
+    exit 1
+fi
+
+echo "=========================================="
+echo "  MKRTOS Network Test — QEMU Launcher"
+echo "=========================================="
+echo "  Kernel : ${KERNEL} ($(stat -c%s "$KERNEL" 2>/dev/null || echo '?') bytes)"
+echo "  Machine: ${MACHINE}"
 echo ""
 
-qemu-system-arm \
-    -machine ${MACHINE} \
-    -cpu cortex-m4 \
+# ---- 构建网络参数 ----
+NET_ARGS=()
+if [ -n "$TAP_IF" ]; then
+    echo "  Net    : tap,ifname=${TAP_IF}"
+    NET_ARGS=(-nic tap,model=stellaris_enet,ifname="${TAP_IF}",script=no,downscript=no)
+elif [ -n "$PORT" ]; then
+    echo "  Net    : socket,connect=127.0.0.1:${PORT}"
+    NET_ARGS=(-nic socket,model=stellaris_enet,connect="127.0.0.1:${PORT}")
+else
+    echo "  Net    : user (NAT, DHCP)"
+    NET_ARGS=(-nic user,model=stellaris_enet)
+fi
+
+# ---- PCAP 抓包 ----
+PCAP_ARGS=()
+if [ -n "$PCAP_FILE" ]; then
+    echo "  Pcap   : ${PCAP_FILE}"
+    PCAP_ARGS=(-object filter-dump,id=dump,netdev=hub0port0,file="${PCAP_FILE}")
+fi
+
+echo "  Serial : stdio"
+echo "  Mode   : headless"
+echo ""
+echo "  ╔══════════════════════════════════════╗"
+echo "  ║  DHCP will assign 10.0.2.15         ║"
+echo "  ║  Type 'test' in shell to run tests  ║"
+echo "  ╚══════════════════════════════════════╝"
+echo ""
+
+exec qemu-system-arm \
+    -machine "${MACHINE}" \
+    -cpu "${CPU}" \
     -m size=32 \
     -global stm32f2xx-flash.sector-size=4096 \
     -display none \
-    -chardev socket,id=ymodem0,host=${HOST},port=${PORT},server=off \
-    -serial chardev:ymodem0 \
-    -kernel "${PROJECT_DIR}/mkrtos_img/out/kernel.img"
+    -serial stdio \
+    "${NET_ARGS[@]}" \
+    "${PCAP_ARGS[@]}" \
+    -kernel "${KERNEL}"

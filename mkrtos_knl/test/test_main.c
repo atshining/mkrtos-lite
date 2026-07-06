@@ -93,6 +93,9 @@ extern test_suite_t uart_test_suite;
 #if IS_ENABLED(CONFIG_SIGNAL)
 extern test_suite_t signal_test_suite;
 #endif
+#if IS_ENABLED(CONFIG_NETWORK)
+extern test_suite_t net_test_suite;
+#endif
 extern test_suite_t chardev_open_count_test_suite;
 #if IS_ENABLED(CONFIG_VFS)
 extern test_suite_t vfs_ref_test_suite;
@@ -175,6 +178,9 @@ static const test_suite_t *test_suites[] = {
 #endif
 #if IS_ENABLED(CONFIG_SIGNAL)
         &signal_test_suite,
+#endif
+#if IS_ENABLED(CONFIG_NETWORK)
+        &net_test_suite,
 #endif
 };
 

@@ -91,5 +91,22 @@
 #define SYSCALL_SIGPROCMASK       76  /** arg0=how, arg1=set, arg2=oset_ptr */
 #define SYSCALL_SIGRETURN         77  /** 恢复信号中断前的上下文 */
 
+/* ---- 网络 Socket ---- */
+#define SYSCALL_SOCKET            79  /** arg0=domain, arg1=type, arg2=protocol */
+#define SYSCALL_BIND              80  /** arg0=sockfd, arg1=addr, arg2=addrlen */
+#define SYSCALL_LISTEN            81  /** arg0=sockfd, arg1=backlog */
+#define SYSCALL_ACCEPT            82  /** arg0=sockfd, arg1=addr, arg2=addrlen */
+#define SYSCALL_CONNECT           83  /** arg0=sockfd, arg1=addr, arg2=addrlen */
+#define SYSCALL_SEND              84  /** arg0=sockfd, arg1=buf, arg2=len, arg3=flags */
+#define SYSCALL_RECV              85  /** arg0=sockfd, arg1=buf, arg2=len, arg3=flags */
+#define SYSCALL_SENDTO            86  /** arg0=sockfd, arg1=packed_args_ptr */
+#define SYSCALL_RECVFROM          87  /** arg0=sockfd, arg1=packed_args_ptr */
+#define SYSCALL_SHUTDOWN          88  /** arg0=sockfd, arg1=how */
+#define SYSCALL_GETSOCKOPT        89  /** arg0=sockfd, arg1=level, arg2=optname, arg3=optval_ptr */
+#define SYSCALL_SETSOCKOPT        90  /** arg0=sockfd, arg1=level, arg2=optname, arg3=optval_ptr */
+#define SYSCALL_GETPEERNAME       91  /** arg0=sockfd, arg1=addr, arg2=addrlen */
+#define SYSCALL_GETSOCKNAME       92  /** arg0=sockfd, arg1=addr, arg2=addrlen */
+#define SYSCALL_SELECT            93  /** arg0=nfds, arg1=readfds, arg2=writefds, arg3=exceptfds+timeout */
+
 /* ---- 进程控制 ---- */
 #define SYSCALL_EXIT              78  /** arg0=exit_code, 终止整个 task */

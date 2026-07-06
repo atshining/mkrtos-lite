@@ -8,10 +8,10 @@ config SYS_TEXT_ADDR
     default 0x8000000
 
 config SYS_TEXT_SIZE
-    hex "Size of the kernel text segment."
-    default 0x100000
+    hex "Total internal Flash size."
+    default 0x200000
     help
-        Total internal Flash size. Netduino2 QEMU: 1MB (0x100000).
+        Total internal Flash size. Netduino2 QEMU: 2MB (0x200000).
 
 config SYS_DATA_ADDR
     hex "knl data addr."
@@ -36,8 +36,10 @@ config BOOTSTRAP_TEXT_SIZE
         A/B alternation system uses two slots of this size. Default 12KB.
 
 config KNL_TEXT_SIZE
-    hex "knl text size."
-    default 0x96000
+    hex "knl text size (kernel partition)."
+    default 0xC8000
+    help
+        Size of the kernel partition in Flash. Netduino2 QEMU: 800KB (0xC8000).
 
 config FLASH_SECTOR_SIZE
     hex "Flash sector (erase block) size"
@@ -49,9 +51,11 @@ config FLASH_SECTOR_SIZE
 
 config APPFS_TEXT_SIZE
     hex "AppFS partition size in Flash"
-    default 0x20000
+    default 0x12F000
     help
         Size reserved for the AppFS partition in on-chip Flash (bytes).
+        Netduino2 QEMU 2MB: ~1.18MB (0x12F000), the remainder after
+        boot (36KB) + kernel (800KB).
         Must be a multiple of Flash logic block size (16 KB = 0x4000).
         This value is used by both the bootloader partition table and the
         image packaging script.
@@ -227,7 +231,7 @@ config THREAD_STAT
 
 config KNL_STACK_SIZE
     int "Kernel stack size per thread (bytes)"
-    default 3072
+    default 4096
     range 2048 65536
     help
         Size of the kernel stack (MSP) allocated for each kernel or
@@ -1130,6 +1134,117 @@ menu "Module config"
             Each module consumes memory for its tracking structure
             (sizeof(mk_module_t) ≈ 64 bytes) plus the actual RAM cost
             for .data + .bss sections.
+endmenu
+
+menu "Network config"
+    config NETWORK
+        bool "Enable network subsystem (lwIP + socket API)"
+        default n
+        help
+            Enable the lwIP TCP/IP network stack and socket API.
+            Requires lwIP sources under src/net/lwip/.
+
+    config NET_IPV6
+        bool "Enable IPv6 support"
+        depends on NETWORK
+        default n
+        help
+            Enable lwIP IPv6 dual-stack support. Adds SLAAC, ND6, MLD6,
+            DHCPv6, and IPv6 fragment reassembly. When enabled, sockets
+            support both AF_INET and AF_INET6.
+
+            Memory cost: ~8-12 KB additional text + IPv6 PCB/pbuf overhead.
+
+    config DRV_STELLARIS_ENET
+        bool "stellaris_enet driver (netduino2 QEMU)"
+        depends on NETWORK
+        default y if BOARD_NETDUINO2
+        help
+            Ethernet driver for the stellaris_enet MAC in QEMU netduino2.
+            MMIO: 0x40028000, IRQ: 61 (NVIC ETH_IRQn).
+
+    config NET_DHCP
+        bool "Enable DHCP client"
+        depends on NETWORK
+        default y
+        help
+            Enable DHCP client for automatic IP configuration.
+
+    config NET_NUM_TCP_PCB
+        int "Maximum TCP connections"
+        depends on NETWORK
+        default 8
+        range 1 32
+
+    config NET_NUM_UDP_PCB
+        int "Maximum UDP connections"
+        depends on NETWORK
+        default 8
+        range 1 32
+
+    config NET_NUM_SOCKETS
+        int "Maximum open sockets (per-task)"
+        depends on NETWORK
+        default 8
+        range 4 32
+        help
+            Maximum number of simultaneously open sockets per task.
+
+    config NET_TCP_MSS
+        int "TCP MSS (Maximum Segment Size)"
+        depends on NETWORK
+        default 1460
+        range 536 1460
+
+    config NET_MEM_SIZE
+        int "lwIP heap memory size (bytes)"
+        depends on NETWORK
+        default 16384
+        range 4096 65536
+        help
+            Size of the lwIP mem heap. 10-16KB sufficient for basic TCP/UDP.
+
+    config NET_PBUF_POOL_SIZE
+        int "lwIP pbuf pool count"
+        depends on NETWORK
+        default 32
+        range 4 128
+        help
+            Number of buffers in the PBUF_POOL. Each buffer is
+            NET_PBUF_POOL_BUFSIZE bytes. Larger pool = more concurrent
+            packets. Default 32 × 512 = 16KB RAM.
+
+    config NET_PBUF_POOL_BUFSIZE
+        int "lwIP pbuf pool buffer size (bytes)"
+        depends on NETWORK
+        default 512
+        range 256 1536
+        help
+            Size of each pbuf in the pool. 512 is a good balance for
+            memory-constrained systems. Set to 1536 for full MTU-sized
+            buffers (requires PBUF_POOL_SIZE ≥ 4).
+
+    config NET_LOOPBACK
+        bool "Enable loopback interface (127.0.0.1)"
+        depends on NETWORK
+        default y
+        help
+            Enable lwIP loopback netif for local testing without hardware.
+
+    config NET_SOCKET_POLL
+        bool "Enable poll/select on sockets"
+        depends on NETWORK
+        default y
+        help
+            Enable poll() and select() support on socket descriptors.
+
+    config NET_LWIP_DEBUG
+        bool "Enable lwIP debug output"
+        depends on NETWORK
+        default n
+        help
+            Enable lwIP's internal debug macros. Verbose UART output.
+            Use only for development.
 endmenu
 
 endmenu

@@ -122,13 +122,25 @@ typedef enum
 #define FLASH_Sector_9     ((uint16_t)0x0048) /*!< Sector Number 9 */
 #define FLASH_Sector_10    ((uint16_t)0x0050) /*!< Sector Number 10 */
 #define FLASH_Sector_11    ((uint16_t)0x0058) /*!< Sector Number 11 */
+#define FLASH_Sector_12    ((uint16_t)0x0060) /*!< Sector Number 12 (SNB[3:0] only) */
+#define FLASH_Sector_13    ((uint16_t)0x0068) /*!< Sector Number 13 (SNB[3:0] only) */
+#define FLASH_Sector_14    ((uint16_t)0x0070) /*!< Sector Number 14 (SNB[3:0] only) */
+#define FLASH_Sector_15    ((uint16_t)0x0078) /*!< Sector Number 15 (SNB[3:0] only) */
+#define FLASH_Sector_16    ((uint16_t)0x0800) /*!< Sector Number 16 (SNB[3:0]=0, SNB[7:4]=1) */
+#define FLASH_Sector_17    ((uint16_t)0x0808) /*!< Sector Number 17 (SNB[3:0]=1, SNB[7:4]=1) */
+#define FLASH_Sector_18    ((uint16_t)0x0810) /*!< Sector Number 18 (SNB[3:0]=2, SNB[7:4]=1) */
+#define FLASH_Sector_19    ((uint16_t)0x0818) /*!< Sector Number 19 (SNB[3:0]=3, SNB[7:4]=1) */
 #define IS_FLASH_SECTOR(SECTOR) (((SECTOR) == FLASH_Sector_0) || ((SECTOR) == FLASH_Sector_1) ||\
                                  ((SECTOR) == FLASH_Sector_2) || ((SECTOR) == FLASH_Sector_3) ||\
                                  ((SECTOR) == FLASH_Sector_4) || ((SECTOR) == FLASH_Sector_5) ||\
                                  ((SECTOR) == FLASH_Sector_6) || ((SECTOR) == FLASH_Sector_7) ||\
                                  ((SECTOR) == FLASH_Sector_8) || ((SECTOR) == FLASH_Sector_9) ||\
-                                 ((SECTOR) == FLASH_Sector_10) || ((SECTOR) == FLASH_Sector_11))
-#define IS_FLASH_ADDRESS(ADDRESS) ((((ADDRESS) >= 0x08000000) && ((ADDRESS) < 0x080FFFFF)) ||\
+                                 ((SECTOR) == FLASH_Sector_10) || ((SECTOR) == FLASH_Sector_11) ||\
+                                 ((SECTOR) == FLASH_Sector_12) || ((SECTOR) == FLASH_Sector_13) ||\
+                                 ((SECTOR) == FLASH_Sector_14) || ((SECTOR) == FLASH_Sector_15) ||\
+                                 ((SECTOR) == FLASH_Sector_16) || ((SECTOR) == FLASH_Sector_17) ||\
+                                 ((SECTOR) == FLASH_Sector_18) || ((SECTOR) == FLASH_Sector_19))
+#define IS_FLASH_ADDRESS(ADDRESS) ((((ADDRESS) >= 0x08000000) && ((ADDRESS) < 0x081FFFFF)) ||\
                                    (((ADDRESS) >= 0x1FFF7800) && ((ADDRESS) < 0x1FFF7A0F)))  
 /**
   * @}
@@ -149,9 +161,17 @@ typedef enum
 #define OB_WRP_Sector_9       ((uint32_t)0x00000200) /*!< Write protection of Sector9 */
 #define OB_WRP_Sector_10      ((uint32_t)0x00000400) /*!< Write protection of Sector10 */
 #define OB_WRP_Sector_11      ((uint32_t)0x00000800) /*!< Write protection of Sector11 */
-#define OB_WRP_Sector_All     ((uint32_t)0x00000FFF) /*!< Write protection of all Sectors */
+#define OB_WRP_Sector_12      ((uint32_t)0x00001000) /*!< Write protection of Sector12 */
+#define OB_WRP_Sector_13      ((uint32_t)0x00002000) /*!< Write protection of Sector13 */
+#define OB_WRP_Sector_14      ((uint32_t)0x00004000) /*!< Write protection of Sector14 */
+#define OB_WRP_Sector_15      ((uint32_t)0x00008000) /*!< Write protection of Sector15 */
+#define OB_WRP_Sector_16      ((uint32_t)0x00010000) /*!< Write protection of Sector16 */
+#define OB_WRP_Sector_17      ((uint32_t)0x00020000) /*!< Write protection of Sector17 */
+#define OB_WRP_Sector_18      ((uint32_t)0x00040000) /*!< Write protection of Sector18 */
+#define OB_WRP_Sector_19      ((uint32_t)0x00080000) /*!< Write protection of Sector19 */
+#define OB_WRP_Sector_All     ((uint32_t)0x000FFFFF) /*!< Write protection of all Sectors */
 
-#define IS_OB_WRP(SECTOR)((((SECTOR) & (uint32_t)0xFFFFF000) == 0x00000000) && ((SECTOR) != 0x00000000))
+#define IS_OB_WRP(SECTOR)((((SECTOR) & (uint32_t)0xFFF00000) == 0x00000000) && ((SECTOR) != 0x00000000))
 /**
   * @}
   */
