@@ -16,6 +16,7 @@ set -e -x
 mkdir -p build
 cd build
 cmake -G Ninja ../
-ninja  && cmake --install .
+ninja
+cmake --install .
 cd "$PROJECT_DIR"
 bash mkrtos_img/package_img.sh

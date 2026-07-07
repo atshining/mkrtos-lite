@@ -181,24 +181,6 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         const mk_rtc_time_t *t = (const mk_rtc_time_t *)arg;
         RTC_TimeTypeDef hw_time;
         RTC_DateTypeDef hw_date;
-        ErrorStatus status;
-
-        /* 先禁用写保护 */
-        RTC_WriteProtectionCmd(DISABLE);
-
-        /* 进入初始化模式 */
-        status = RTC_EnterInitMode();
-        if (status != SUCCESS)
-        {
-            RTC_WriteProtectionCmd(ENABLE);
-            return -EIO;
-        }
-
-        /* 等待 INITF 标志 */
-        while (RTC_GetFlagStatus(RTC_FLAG_INITF) == RESET)
-        {
-            /* busy-wait (通常仅需几个 APB 周期) */
-        }
 
         /* 写入时间寄存器 (HAL RTC_Format_BIN 自动 binary→BCD) */
         RTC_TimeStructInit(&hw_time);
@@ -215,12 +197,6 @@ static int rtc_ioctl(void *priv, int cmd, void *arg)
         hw_date.RTC_Year    = (uint8_t)(t->tm_year - 100);
 
         RTC_SetDate(RTC_Format_BIN, &hw_date);
-
-        /* 退出初始化模式 */
-        RTC_ExitInitMode();
-
-        /* 恢复写保护 */
-        RTC_WriteProtectionCmd(ENABLE);
 
         return 0;
     }
