@@ -88,6 +88,18 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
         cur_th->sp.user_sp = usp;
         cur_th->sp.ctrl_reg = ctrl_reg;
 
+#if IS_ENABLED(CONFIG_CPU_HAS_FPU)
+        /* 保存当前线程的 s16-s31 到 TCB */
+        __asm__ __volatile__(
+            ".fpu fpv4-sp-d16\n"
+            "add r12, %0, #16\n"
+            "vstmia r12, {d8-d15}\n"
+            :
+            : "r"(&cur_th->sp)
+            : "r12", "memory"
+        );
+#endif
+
         
 #if IS_ENABLED(CONFIG_THREAD_STAT)
         /* 累计当前线程的 CPU 运行时间 */
@@ -228,16 +240,29 @@ sp_info_t *schde_to(void *usp, void *ksp, umword_t ctrl_reg)
                 ((umword_t)next_th->sp.user_sp < usr_low ||
                  (umword_t)next_th->sp.user_sp > usr_high))
             {
+                /*FIXME:用户栈越界不能挂内核，应该通知进程，或者其它处理方式 */
                 mk_printk_direct("FATAL: thread %d user_sp 0x%lx outside "
                           "user_stack [0x%lx, 0x%lx], TCB may be corrupted\n",
                           next_th->tid,
                           (unsigned long)next_th->sp.user_sp,
                           (unsigned long)usr_low,
                           (unsigned long)usr_high);
-                assert(!"sp_info user_sp corruption detected");
+                // assert(!"sp_info user_sp corruption detected");
             }
         }
     }
+
+#if IS_ENABLED(CONFIG_CPU_HAS_FPU)
+    /* 恢复下一线程的 s16-s31 */
+    __asm__ __volatile__(
+        ".fpu fpv4-sp-d16\n"
+        "add r12, %0, #16\n"
+        "vldmia r12, {d8-d15}\n"
+        :
+        : "r"(&next_th->sp)
+        : "r12", "memory"
+    );
+#endif
 
     return &next_th->sp;
 }

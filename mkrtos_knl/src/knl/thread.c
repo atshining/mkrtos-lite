@@ -205,6 +205,10 @@ mk_thread_t *mk_thread_create_without_stack(int prio)
 }
 /* 编译时校验 LDRD 对齐前提 */
 _Static_assert(sizeof(sp_info_t) % 8 == 0, "sp_info_t size must be multiple of 8");
+#if IS_ENABLED(CONFIG_CPU_HAS_FPU)
+/* 确保 fpu_high 在 sp_info_t 中的偏移与 sched_arch.c 中硬编码的 16 一致 */
+_Static_assert(__builtin_offsetof(sp_info_t, fpu_high) == 16, "fpu_high offset must be 16");
+#endif
 
 mk_thread_t *mk_thread_create(size_t stack_size, int prio)
 {

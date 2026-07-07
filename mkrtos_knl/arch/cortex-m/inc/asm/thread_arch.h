@@ -33,6 +33,14 @@ typedef struct __attribute__((aligned(8))) sp_info
     void *user_sp;    //!< 用户态的sp (offset 0)
     void *knl_sp;     //!< 内核sp (offset 4)
     mword_t ctrl_reg; //!< 使用的栈类型 (offset 8)
+#ifdef MKRTOS_USE_FPU
+    /*
+     * s16-s31 (d8-d15) 的保存区。Cortex-M4 硬件不保存这些寄存器，
+     * 栈上保存有 MSP/PSP 不对称问题，因此存在 TCB 中。
+     * 每个 double 8 字节，共 64 字节，8 字节对齐。
+     */
+    uint64_t fpu_high[8] __attribute__((aligned(8))); // offset 12 (16 for padding)
+#endif
 } sp_info_t;
 
 #define SC_REG0 8

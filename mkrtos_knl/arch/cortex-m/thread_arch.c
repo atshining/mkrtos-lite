@@ -112,6 +112,11 @@ void fault_kill_current_thread(void)
 }
 void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0)
 {
+#ifdef MKRTOS_USE_FPU
+    /* 清零 s16-s31 TCB 保存区 */
+    for (int i = 0; i < 8; i++)
+        cur_th->sp.fpu_high[i] = 0;
+#endif
     entry_frame_t *cur_pf = ((entry_frame_t *)((char *)cur_th->k_stack + cur_th->k_stack_size)) - 1;
 
     cur_pf->ef_hard.xpsr = 0x01000000L;
@@ -149,6 +154,10 @@ void thread_knl_ef_set(mk_thread_t *cur_th, void *pc, umword_t rg0)
 void thread_user_ef_set(mk_thread_t *th, void *entry_pc, umword_t ram_base,
                         void *user_sp_top, int argc, char **argv)
 {
+#ifdef MKRTOS_USE_FPU
+    for (int i = 0; i < 8; i++)
+        th->sp.fpu_high[i] = 0;
+#endif
     /*
      * 栈布局 (高地址在上):
      *   user_sp_top + 4 → argv (char **)

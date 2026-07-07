@@ -354,6 +354,10 @@ static int test_fpu_multithread_isolation(void)
     pthread_t ta, tb;
     struct fpu_thread_ctx ctx_a, ctx_b;
     float ref_a, ref_b;
+    pthread_attr_t attr;
+
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, FPU_THREAD_STACK);
 
 #define FPU_ITERATIONS 500
 
@@ -368,7 +372,8 @@ static int test_fpu_multithread_isolation(void)
     ctx_a.yield_interval  = 73;  /* 线程 A 专属 yield 间隔 */
     ctx_a.result          = 0.0f;
 
-    TEST_ASSERT_EQ(pthread_create(&ta, NULL, fpu_worker_sin_series, &ctx_a), 0,
+    pthread_attr_setstackaddr(&attr, g_fpu_stack_a);
+    TEST_ASSERT_EQ(pthread_create(&ta, &attr, fpu_worker_sin_series, &ctx_a), 0,
                    "ref: pthread_create A");
     TEST_ASSERT_EQ(pthread_join(ta, NULL), 0, "ref: pthread_join A");
     ref_a = ctx_a.result;
@@ -383,7 +388,8 @@ static int test_fpu_multithread_isolation(void)
     ctx_b.yield_interval  = 101;  /* 线程 B 专属 yield 间隔 */
     ctx_b.result          = 0.0f;
 
-    TEST_ASSERT_EQ(pthread_create(&tb, NULL, fpu_worker_cos_series, &ctx_b), 0,
+    pthread_attr_setstackaddr(&attr, g_fpu_stack_b);
+    TEST_ASSERT_EQ(pthread_create(&tb, &attr, fpu_worker_cos_series, &ctx_b), 0,
                    "ref: pthread_create B");
     TEST_ASSERT_EQ(pthread_join(tb, NULL), 0, "ref: pthread_join B");
     ref_b = ctx_b.result;
@@ -404,9 +410,11 @@ static int test_fpu_multithread_isolation(void)
     ctx_b.result = 0.0f;
 
     /* 先创建 B，再创建 A，确保两者真正并发 */
-    TEST_ASSERT_EQ(pthread_create(&tb, NULL, fpu_worker_cos_series, &ctx_b), 0,
+    pthread_attr_setstackaddr(&attr, g_fpu_stack_b);
+    TEST_ASSERT_EQ(pthread_create(&tb, &attr, fpu_worker_cos_series, &ctx_b), 0,
                    "concurrent: pthread_create B");
-    TEST_ASSERT_EQ(pthread_create(&ta, NULL, fpu_worker_sin_series, &ctx_a), 0,
+    pthread_attr_setstackaddr(&attr, g_fpu_stack_a);
+    TEST_ASSERT_EQ(pthread_create(&ta, &attr, fpu_worker_sin_series, &ctx_a), 0,
                    "concurrent: pthread_create A");
 
     /* 等待两个线程完成 */

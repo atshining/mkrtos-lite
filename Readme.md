@@ -275,6 +275,12 @@ size_t size = shm_getsize(fd);
 | 时间 | sleep_ns, clock_gettime/settime, timer_create/settime/gettime/delete |
 | 其他 | poll, klog_write, reboot, TLS 操作 |
 
+## 编译
+```
+export TOOLCHAIN=/home/zhangzheng/toolchains/gcc-arm-10.3-2021.07-x86_64-arm-none-eabi/bin/
+./build.sh netduino2 Release
+```
+
 ## 测试
 
 项目包含两层测试体系：
