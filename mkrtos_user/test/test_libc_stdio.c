@@ -2,8 +2,8 @@
  * @file test_libc_stdio.c
  * @brief libc 格式化 I/O 测试 (printf/sprintf/snprintf/puts)
  *
- * 此 printf 实现不支持浮点格式符 (%f/%g/%e)。
- * 支持: %d, %u, %x, %X, %o, %b, %c, %s, %p, %%
+ * 此 printf 实现支持浮点格式符 (%f/%e/%E)，不支持 long long (%lld)。
+ * 支持: %d, %u, %x, %X, %o, %b, %c, %s, %p, %f, %e, %E, %%
  * printf 输出到 stdout (UART)，无法在测试中捕获；
  * 所以主要用 sprintf/snprintf 验证格式化精度。
  */
@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define BUF_SIZE 256
+#define BUF_SIZE 128
 
 /* ================================================================
  * sprintf — 无限制格式化到缓冲区
@@ -250,6 +250,127 @@ static int test_puts_null(void)
 }
 
 /* ================================================================
+ * sprintf — 浮点格式化 %f / %e
+ * ================================================================ */
+
+static int test_sprintf_float_basic(void)
+{
+    char buf[BUF_SIZE];
+
+    int ret = sprintf(buf, "%.4f", 3.14159);
+    TEST_ASSERT_EQ(strcmp(buf, "3.1416"), 0, "sprintf float pi %.4f");
+
+    ret = sprintf(buf, "%.1f", 2.71828);
+    TEST_ASSERT_EQ(strcmp(buf, "2.7"), 0, "sprintf float e %.1f");
+
+    ret = sprintf(buf, "%.0f", 1.5);
+    TEST_ASSERT_EQ(strcmp(buf, "2"), 0, "sprintf float round up %.0f");
+
+    return 0;
+}
+
+static int test_sprintf_float_precision(void)
+{
+    char buf[BUF_SIZE];
+
+    /* 默认 6 位小数 */
+    int ret = sprintf(buf, "%f", 1.0);
+    TEST_ASSERT_EQ(strcmp(buf, "1.000000"), 0, "sprintf %f default precision");
+
+    ret = sprintf(buf, "%.6f", 0.0);
+    TEST_ASSERT_EQ(strcmp(buf, "0.000000"), 0, "sprintf zero %.6f");
+
+    ret = sprintf(buf, "%.2f", 0.005);
+    TEST_ASSERT_EQ(strcmp(buf, "0.01"), 0, "sprintf float round 0.005");
+
+    return 0;
+}
+
+static int test_sprintf_float_negative(void)
+{
+    char buf[BUF_SIZE];
+
+    int ret = sprintf(buf, "%.2f", -42.5);
+    TEST_ASSERT_EQ(strcmp(buf, "-42.50"), 0, "sprintf float negative");
+
+    ret = sprintf(buf, "%.2f", -0.001);
+    TEST_ASSERT_EQ(strcmp(buf, "-0.00"), 0, "sprintf float negative small");
+
+    return 0;
+}
+
+static int test_sprintf_float_large(void)
+{
+    char buf[BUF_SIZE];
+
+    int ret = sprintf(buf, "%.1f", 123456.7);
+    TEST_ASSERT_EQ(strcmp(buf, "123456.7"), 0, "sprintf float large");
+
+    return 0;
+}
+
+static int test_sprintf_scientific(void)
+{
+    char buf[BUF_SIZE];
+
+    int ret = sprintf(buf, "%.4e", 3.14159);
+    TEST_ASSERT_EQ(strcmp(buf, "3.1416e+00"), 0, "sprintf %e pi");
+
+    ret = sprintf(buf, "%.4e", 299792458.0);
+    TEST_ASSERT_EQ(strcmp(buf, "2.9979e+08"), 0, "sprintf %e large");
+
+    return 0;
+}
+
+/**
+ * 验证 printf 在只有一个命名参数（fmt）时，variadic double 的对齐问题已修复。
+ *
+ * printf(fmt, double) 中 variadic double 位于 r1:r2（偏移 4），
+ * 若直接使用 va_arg(double) 会因 8 字节对齐从偏移 8 读取（跳过 4 字节）。
+ * 修复方案：xvfprintf 中用 union { double d; unsigned int w[2]; } 分两次
+ * va_arg(unsigned int) 读取，避免对齐跳字节。
+ *
+ * 此测试同时验证 printf 返回值和 snprintf 返回值一致
+ * （两者共用 xvfprintf 格式化引擎）。
+ */
+static int test_printf_float(void)
+{
+    char buf[BUF_SIZE];
+    int snprintf_ret, printf_ret;
+
+    /*
+     * 场景 1: 多参数 — sprintf 天然对齐，验证引擎一致性
+     */
+    snprintf_ret = snprintf(buf, sizeof(buf),
+        "printf float: %.2f, %.4f\n", 3.14, 1.6180);
+    printf_ret = printf("printf float: %.2f, %.4f\n", 3.14, 1.6180);
+
+    TEST_ASSERT_FMT(printf_ret == snprintf_ret,
+        "printf float ret == snprintf ret: snprintf=%d, printf=%d",
+        snprintf_ret, printf_ret);
+    /* 验证 snprintf 输出内容 */
+    TEST_ASSERT_FMT(strstr(buf, "3.14") != NULL,
+        "snprintf float content contains 3.14: got '%s'", buf);
+    TEST_ASSERT_FMT(strstr(buf, "1.6180") != NULL,
+        "snprintf float content contains 1.6180: got '%s'", buf);
+
+    /*
+     * 场景 2: 仅一个命名参数 — 复现 alignment bug 的条件
+     * printf("%.4f", 3.14159) → variadic double 在 r1:r2（偏移 4）
+     */
+    snprintf_ret = snprintf(buf, sizeof(buf), "%.4f", 3.14159);
+    printf_ret = printf("%.4f", 3.14159);
+
+    TEST_ASSERT_FMT(printf_ret == snprintf_ret,
+        "printf single-named-param ret match: snprintf=%d, printf=%d",
+        snprintf_ret, printf_ret);
+    TEST_ASSERT_EQ(strcmp(buf, "3.1416"), 0,
+        "snprintf single-named-param content");
+
+    return 0;
+}
+
+/* ================================================================
  * 测试套件
  * ================================================================ */
 
@@ -274,6 +395,14 @@ static const test_case_t tests_libc_stdio[] = {
     /* printf (不崩溃+返回值检查) */
     TEST_CASE(test_printf_basic),
     TEST_CASE(test_printf_empty),
+    /* sprintf %f/%e 浮点 */
+    TEST_CASE(test_sprintf_float_basic),
+    TEST_CASE(test_sprintf_float_precision),
+    TEST_CASE(test_sprintf_float_negative),
+    TEST_CASE(test_sprintf_float_large),
+    TEST_CASE(test_sprintf_scientific),
+    /* printf %f 浮点 */
+    TEST_CASE(test_printf_float),
     /* puts */
     TEST_CASE(test_puts_basic),
     TEST_CASE(test_puts_null),

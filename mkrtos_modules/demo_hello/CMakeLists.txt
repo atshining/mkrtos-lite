@@ -25,7 +25,7 @@ target_include_directories(${MOD_NAME}.elf PRIVATE
 
 # PIC 编译 (位置无关代码)
 target_compile_options(${MOD_NAME}.elf PRIVATE
-    -fPIC -fPIE -fpic -fpie
+    -fPIC -fPIE -fpic -fpie -fno-merge-constants -fno-section-anchors
     -msingle-pic-base -mno-pic-data-is-text-relative
     -mthumb -nostdlib -ffreestanding
 )

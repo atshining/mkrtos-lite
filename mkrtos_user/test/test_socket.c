@@ -18,6 +18,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <poll.h>
+static char send_buf[4096], recv_buf[2048];
 
 /* ---- 测试 1: socket 创建 ---- */
 static int test_socket_create(void)
@@ -250,7 +251,6 @@ static int test_tcp_large(void)
     test_cleanup_fds();
     int svr = -1, cli = -1, acp = -1;
     struct sockaddr_in addr;
-    char send_buf[4096], recv_buf[2048];
     ssize_t n;
     int total = 0;
 

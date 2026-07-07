@@ -21,7 +21,7 @@ target_include_directories(${MOD_NAME}.elf PRIVATE
 )
 
 target_compile_options(${MOD_NAME}.elf PRIVATE
-    -fPIC -fPIE -fpic -fpie
+    -fPIC -fPIE -fpic -fpie -fno-merge-constants -fno-section-anchors
     -msingle-pic-base -mno-pic-data-is-text-relative
     -mthumb -nostdlib -ffreestanding
 )

@@ -12,6 +12,8 @@
 /* ================================================================
  * 测试用例
  * ================================================================ */
+static uint8_t pattern[4096];
+static uint8_t rbuf[1024];
 
 /**
  * @brief 验证可以打开 /dev/fb0
@@ -64,7 +66,6 @@ static int test_fb_write_pattern(void)
     TEST_ASSERT(fd >= 0, "open /dev/fb0");
 
     /* 写入棋盘格图案: 交替的 0xF0 和 0x0F */
-    uint8_t pattern[4096];
     for (int i = 0; i < 4096; i++)
     {
         pattern[i] = (i & 1) ? 0x0F : 0xF0;
@@ -81,7 +82,6 @@ static int test_fb_write_pattern(void)
     ret = ioctl(fd, DISP_IOC_SEEK, &pos);
     TEST_ASSERT(ret == 0, "DISP_IOC_SEEK(0)");
 
-    uint8_t rbuf[1024];
     for (int i = 0; i < 4; i++)
     {
         ssize_t r = read(fd, rbuf, 1024);
@@ -113,11 +113,10 @@ static int test_fb_clear(void)
     TEST_ASSERT(fd >= 0, "open /dev/fb0");
 
     /* 先写入非零数据 */
-    uint8_t fill[512];
-    memset(fill, 0xFF, sizeof(fill));
+    memset(rbuf, 0xFF, sizeof(rbuf));
     for (int i = 0; i < 8; i++)
     {
-        write(fd, fill, 512);
+        write(fd, rbuf, 512);
     }
 
     /* 清屏 */
@@ -128,7 +127,6 @@ static int test_fb_clear(void)
     uint32_t pos = 0;
     ioctl(fd, DISP_IOC_SEEK, &pos);
 
-    uint8_t rbuf[512];
     for (int i = 0; i < 8; i++)
     {
         ssize_t r = read(fd, rbuf, 512);

@@ -337,7 +337,7 @@ int mk_app_lunch_ext(const char *name, int argc, char *argv[],
             goto fail_thread;
         }
     }
-
+    // mk_printk("app %s: stack_opt:0x%x\n", name, user_sp_top);
     thread_user_ef_set(th, (void *)text_addr, ram_base,
                        (void *)user_sp_top, argc, argv_user);
 

@@ -98,10 +98,17 @@ target_include_directories(c PUBLIC
 )
 
 # 内部头文件路径 (仅编译 libc 时可见)
+# arch 子目录：cortex-m4 → cortex-m, cortex-m3 → cortex-m
+if(${CONFIG_ARCH} MATCHES "cortex-m")
+    set(USER_ARCH_DIR "cortex-m")
+else()
+    set(USER_ARCH_DIR ${CONFIG_ARCH})
+endif()
 target_include_directories(c PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/src/internal
     ${CMAKE_CURRENT_LIST_DIR}/src/malloc
     ${CMAKE_CURRENT_LIST_DIR}/src/pthread
+    ${CMAKE_CURRENT_LIST_DIR}/arch/${USER_ARCH_DIR}
 )
 
 add_subdirectory(test)

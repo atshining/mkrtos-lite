@@ -21,9 +21,9 @@ extern "C" {
 #define EOF (-1)
 
 /* 基本 I/O 函数声明 (由应用或调试库提供实现) */
-int printf(const char *__restrict, ...);
-int sprintf(char *__restrict, const char *__restrict, ...);
-int snprintf(char *__restrict, size_t, const char *__restrict, ...);
+int printf(const char *restrict fmt, ...);
+int sprintf(char *restrict buf, const char *restrict fmt, ...);
+int snprintf(char *restrict buf, size_t size, const char *restrict fmt, ...);
 int puts(const char *);
 
 /* FILE 类型桩 */

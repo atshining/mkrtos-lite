@@ -3,7 +3,7 @@
  * @brief 用户态 printf/sprintf/snprintf/puts 实现
  *
  * 格式化引擎移植自 ChaN xprintf (BSD-like license)，适配为用户态：
- *  - 去除浮点、long long、输入、dump 支持，精简代码体积
+ *  - 支持 %f/%e/%E 浮点格式化（已启用），不支持 long long、输入、dump
  *  - 输出通过 write(1, ...) 写入 stdout (内核预打开的 /dev/uart0)
  *  - \n 自动转换为 \r\n
  *  - 预留 __printf_lock/__printf_unlock 接口供未来多线程扩展
@@ -13,12 +13,14 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <stddef.h>
+#include <math.h>
 
 /* ================================================================
  * 配置
  * ================================================================ */
 
 #define XF_CRLF       1   /* \n -> \r\n */
+#define XF_DPC        '.'  /* 浮点数小数点字符 */
 #define SZB_OUTPUT    32   /* 数字转换缓冲区大小 */
 #define PRINTF_BUF_SIZE 128  /* printf 输出缓冲区 */
 
@@ -41,6 +43,22 @@ void __printf_unlock(void) { }
 static char *strptr;            /* sprintf/snprintf 目标缓冲区 */
 static size_t strptr_left;      /* snprintf 剩余空间 (0 表示无空间) */
 static int strptr_limited;      /* 是否启用长度限制 (snprintf) */
+
+/*
+ * PIC ABI 下 variadic 参数在栈/寄存器间的分配偏移数。
+ *
+ * 在 -fpic -fpie 模式下，当函数命名参数占据部分寄存器后，剩余空间不足以
+ * 容纳一个 double（2 字），编译器会将所有 variadic 参数放在栈上而非寄存器。
+ * 但 callee 的 va_arg 仍从寄存器保存区开始读取，导致前 N 个字读到垃圾。
+ *
+ * 各函数在调用 xvfprintf 前设置此值，xvfprintf 在读取 float 参数前
+ * 跳过对应数量的垃圾字，从栈溢出区读取真正的参数。
+ *
+ *   printf:  1 命名参数(r0)      → r1/r2/r3 空闲但未使用 → 跳过 3 字
+ *   sprintf: 2 命名参数(r0,r1)     → r2/r3 被 caller 使用  → 跳过 0 字
+ *   snprintf:3 命名参数(r0,r1,r2)  → r3 空闲但未使用      → 跳过 1 字
+ */
+static int g_float_va_skip = 0;
 
 /* ================================================================
  * 字符输出
@@ -78,6 +96,237 @@ static void __putc(int chr)
         /* 如果被调用，说明 printf 的缓冲逻辑有问题 */
     }
 }
+
+/* ================================================================
+ * 浮点辅助函数 (ilog10 / i10x / ftoa)
+ *
+ * 移植自内核 xprintf (ChaN)，用于支持 %f / %e / %E 格式化。
+ * 使用整数迭代代替 log10/pow，避免 libm 依赖。
+ * ================================================================ */
+
+/**
+ * @brief 计算 floor(log10(n))
+ *
+ * 防御性编程：n <= 0 时直接返回 0（安全默认值），避免死循环和未定义行为。
+ * 调用者 ftoa 已保证传入 n > 0，此检查仅作为纵深防御。
+ */
+__attribute__((noinline))
+static int ilog10(double n)
+{
+    int rv = 0;
+
+    if (n <= 0)
+        return 0;
+
+    while (n >= 10)
+    {
+        if (n >= 100000)
+        {
+            n /= 100000;
+            rv += 5;
+        }
+        else
+        {
+            n /= 10;
+            rv++;
+        }
+    }
+    while (n < 1)
+    {
+        if (n < 0.00001)
+        {
+            n *= 100000;
+            rv -= 5;
+        }
+        else
+        {
+            n *= 10;
+            rv--;
+        }
+    }
+    return rv;
+}
+
+/**
+ * @brief 计算 10^n (n 可为负数)
+ */
+__attribute__((noinline))
+static double i10x(int n)
+{
+    double rv = 1;
+
+    while (n > 0)
+    {
+        if (n >= 5)
+        {
+            rv *= 100000;
+            n -= 5;
+        }
+        else
+        {
+            rv *= 10;
+            n--;
+        }
+    }
+    while (n < 0)
+    {
+        if (n <= -5)
+        {
+            rv /= 100000;
+            n += 5;
+        }
+        else
+        {
+            rv /= 10;
+            n++;
+        }
+    }
+    return rv;
+}
+
+/**
+ * @brief 浮点数转字符串
+ *
+ * 使用 union 做 IEEE 754 位检测，避免依赖 math.h 宏或算术运算
+ * （val != val / val - val != 0 在 softfp 平台上可能不可靠）。
+ *
+ * @param buf  输出缓冲区 (至少 SZB_OUTPUT 字节)
+ * @param val  待转换的浮点数
+ * @param prec 小数位数 (默认 6)
+ * @param fmt  'f'=定点, 'e'/'E'=科学计数法
+ */
+__attribute__((noinline))
+static void ftoa(char *buf, double val, int prec, char fmt)
+{
+    int d;
+    int e = 0, m = 0;
+    char sign = 0;
+    double w;
+    const char *er = 0;
+
+    /* ================================================================
+     * NaN / INF 检测 — 用 union 访问 IEEE 754 位表示，不依赖算术
+     * ================================================================ */
+    union {
+        double   f;
+        struct {
+            unsigned int lo;
+            unsigned int hi;
+        } w;
+    } u;
+    u.f = val;
+    /* IEEE 754 double: exp=0x7FF 为 NaN 或 INF */
+    unsigned int exp = (u.w.hi >> 20) & 0x7FF;
+    /* 非零尾数 → NaN；零尾数 → INF */
+    int is_nan = (exp == 0x7FF) && (u.w.lo != 0 || (u.w.hi & 0xFFFFF) != 0);
+    int is_inf = (exp == 0x7FF) && (u.w.lo == 0 && (u.w.hi & 0xFFFFF) == 0);
+
+    if (is_nan)
+    {
+        er = "NaN";
+    }
+    else
+    {
+        if (prec < 0)
+            prec = 6;
+        if (val < 0)
+        {
+            val = -val;
+            sign = '-';
+        }
+        /* 正数/零不设 sign，避免错误路径输出多余的 '+' */
+        if (is_inf)
+        {
+            er = "INF";
+        }
+        else
+        {
+            if (fmt == 'f')
+            {
+                /* ====================================================
+                 * 定点格式: 四舍五入后逐位输出
+                 * ==================================================== */
+                if (val > 0)
+                {
+                    val += i10x(-prec) / 2;
+                    m = ilog10(val);
+                }
+                else
+                {
+                    /* val == 0: 避免 ilog10(0) 死循环 */
+                    val = i10x(-prec) / 2; /* 仅保留舍入增量 */
+                    m = ilog10(val);       /* val > 0，安全 */
+                }
+                if (m < 0)
+                    m = 0;
+                if (m + prec + 3 >= SZB_OUTPUT)
+                    er = "OV";
+            }
+            else
+            {
+                /* ====================================================
+                 * 科学计数法: 归一化到 [1, 10)
+                 * ==================================================== */
+                if (val > 0)
+                {
+                    val += i10x(ilog10(val) - prec) / 2;
+                    e = ilog10(val);
+                    if (e > 99 || prec + 6 >= SZB_OUTPUT)
+                    {
+                        er = "OV";
+                    }
+                    else
+                    {
+                        if (e < -99)
+                            e = -99;
+                        val /= i10x(e);
+                    }
+                }
+                /* val == 0 时保持 val=0, e=0, m=0，输出 "0.0...0e+00" */
+            }
+        }
+        if (!er)
+        {
+            if (sign == '-')
+                *buf++ = sign;
+            do
+            {
+                w = i10x(m);
+                d = (int)(val / w + 1e-12); /* 加微小数防止 softfp 精度误差导致截断 */
+                val -= d * w;
+                if (m == -1)
+                    *buf++ = XF_DPC;
+                *buf++ = (char)('0' + d);
+            } while (--m >= -prec);
+
+            if (fmt != 'f')
+            {
+                *buf++ = fmt;
+                if (e < 0)
+                {
+                    e = -e;
+                    *buf++ = '-';
+                }
+                else
+                {
+                    *buf++ = '+';
+                }
+                *buf++ = (char)('0' + e / 10);
+                *buf++ = (char)('0' + e % 10);
+            }
+        }
+    }
+    if (er)
+    {
+        if (sign == '-')
+            *buf++ = sign;
+        do
+            *buf++ = *er++;
+        while (*er);
+    }
+    *buf = '\0';
+}
+
 
 /* ================================================================
  * 格式化引擎 (移植自 ChaN xprintf)
@@ -213,6 +462,38 @@ static void xvfprintf(
             r = 16;
             c = 'x';
             break;
+        case 'f': /* 浮点数 (定点) */
+        case 'e': /* 浮点数 (科学计数法，e 小写) */
+        case 'E': /* 浮点数 (科学计数法，E 大写) */
+        {
+            /*
+             * 分两次 va_arg(unsigned int) 读取 double，解决两个 AAPCS 问题：
+             *
+             * 1) va_arg(double) 的 8 字节对齐会跳过 4 字节（若 va_list 偏移
+             *    非对齐），导致 double 高低字错位。
+             * 2) PIC (-fpic) 模式下，当命名参数占用多数寄存器以致剩余空间
+             *    不足放下 double 时，caller 将所有 variadic 参数放栈上而非
+             *    寄存器。但 callee 的 va_arg 仍从寄存器保存区开始读取，前
+             *    N 个字为垃圾。外围函数（printf/sprintf/snprintf）在调用
+             *    xvfprintf 前设置了 g_float_va_skip，此处跳过垃圾字后从栈
+             *    溢出区读取真正的参数。
+             */
+            union { double d; unsigned int w[2]; } fp_u;
+            while (g_float_va_skip > 0) {
+                va_arg(arp, unsigned int);
+                g_float_va_skip--;
+            }
+            fp_u.w[0] = va_arg(arp, unsigned int);
+            fp_u.w[1] = va_arg(arp, unsigned int);
+            ftoa(str, fp_u.d, prec, c);
+        }
+            for (j = strlen(str); !(f & 2) && j < w; j++)
+                __putc(pad);
+            for (i = 0; str[i]; i++)
+                __putc(str[i]);
+            while (j++ < w)
+                __putc(' ');
+            continue;
         default: /* 未知类型，原样输出 */
             __putc(c);
             continue;
@@ -286,23 +567,23 @@ static void xvfprintf(
 /**
  * @brief 格式化输出到 stdout (fd 1)
  */
-int printf(const char *fmt, ...)
+int printf(const char *restrict fmt, ...)
 {
-    char buf[PRINTF_BUF_SIZE];
-    char *p = buf;
-    size_t remaining = sizeof(buf);
     va_list arp;
+    char buf[PRINTF_BUF_SIZE];
     int total = 0;
 
     __printf_lock();
 
     va_start(arp, fmt);
-
     /* 使用内存模式格式化到栈缓冲区 */
     strptr = buf;
     strptr_left = sizeof(buf);
     strptr_limited = 1;
 
+    /* printf 仅有 1 个命名参数(r0)，r1/r2/r3 空闲但 caller 在 PIC 下
+     * 将 double 放栈上，va_arg 需跳过 3 个寄存器字才能读到栈上的值 */
+    g_float_va_skip = 3;
     xvfprintf(fmt, arp);
 
     va_end(arp);
@@ -329,7 +610,7 @@ int printf(const char *fmt, ...)
 /**
  * @brief 格式化输出到字符串 (无长度限制)
  */
-int sprintf(char *buf, const char *fmt, ...)
+int sprintf(char *restrict buf, const char *restrict fmt, ...)
 {
     va_list arp;
     int total;
@@ -341,6 +622,9 @@ int sprintf(char *buf, const char *fmt, ...)
     strptr_limited = 0;
 
     va_start(arp, fmt);
+    /* sprintf 有 2 个命名参数(r0,r1)，caller 将 double 放在 r2:r3，
+     * va_arg 直接从寄存器保存区读取即可，无需跳过 */
+    g_float_va_skip = 0;
     xvfprintf(fmt, arp);
     va_end(arp);
 
@@ -360,7 +644,7 @@ int sprintf(char *buf, const char *fmt, ...)
  *
  * 最多写入 size-1 个字符，末尾始终添加 '\0'。
  */
-int snprintf(char *buf, size_t size, const char *fmt, ...)
+int snprintf(char *restrict buf, size_t size, const char *restrict fmt, ...)
 {
     va_list arp;
     int total;
@@ -375,6 +659,9 @@ int snprintf(char *buf, size_t size, const char *fmt, ...)
     strptr_limited = 1;
 
     va_start(arp, fmt);
+    /* snprintf 有 3 个命名参数(r0,r1,r2)，仅 r3 空闲不足以放 double，
+     * PIC 下 caller 将 double 放栈上，va_arg 需跳过 1 个寄存器字 */
+    g_float_va_skip = 1;
     xvfprintf(fmt, arp);
     va_end(arp);
 

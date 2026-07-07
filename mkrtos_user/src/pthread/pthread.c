@@ -17,6 +17,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "pthread_impl.h"
+#include <pthread_arch.h>
 
 /* ================================================================
  * TLS 共享槽 — 内核在上下文切换时写入当前线程的 pthread_ptr
@@ -255,6 +256,9 @@ static void __pthread_trampoline(void *arg)
     pthread_internal_t *p = (pthread_internal_t *)arg;
     /* tid 在 pthread_create 返回前可能是 0, 此处用 syscall 补正确值 */
     p->tid = (int)__syscall(SYS_thread_self, 0, 0, 0);
+
+    pthread_trampoline_arch_init();
+
     void *result = p->start(p->arg);
     pthread_exit(result);
 }

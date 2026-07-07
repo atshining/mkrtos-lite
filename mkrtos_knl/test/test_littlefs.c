@@ -806,15 +806,21 @@ static int test_deep_nesting(void)
     mk_vfs_write(fd, (const uint8_t *)data, strlen(data));
     mk_vfs_close(fd);
 
+        mk_printk("%s:%d\n", __func__, __LINE__);
     /* 从嵌套结构中读取 */
     uint8_t buf[64];
+    memset(buf, 0, sizeof(buf));
     fd = mk_vfs_open("/data/deep/dir1/dir2/dir3/dir4/deep_file.txt", O_RDONLY);
+        mk_printk("%s:%d\n", __func__, __LINE__);
     TEST_ASSERT(fd >= 0, "open deep file");
     ret = mk_vfs_read(fd, buf, sizeof(buf));
+        mk_printk("%s:%d\n", __func__, __LINE__);
     TEST_ASSERT(ret == (int)strlen(data), "read deep file");
+        mk_printk("%s:%d\n", __func__, __LINE__);
     TEST_ASSERT(strcmp((char *)buf, data) == 0, "deep content");
+        mk_printk("%s:%d\n", __func__, __LINE__);
     mk_vfs_close(fd);
-
+        mk_printk("%s:%d\n", __func__, __LINE__);
     littlefs_test_cleanup();
     return 0;
 }
