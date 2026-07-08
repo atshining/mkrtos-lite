@@ -16,6 +16,12 @@
 #include <fcntl.h>
 #include <err.h>
 #include <poll.h>
+
+/* HardTree */
+#define MK_HT_COMPAT  st_stm32_i2c
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#include "htree/mk_ht_pinctrl.h"
 #include <stm32f2xx_i2c.h>
 #include <stm32f2xx_rcc.h>
 
@@ -50,29 +56,21 @@ typedef struct i2c_pin_desc
     uint8_t af;       //!< 复用功能编号 (4=AF4，即 I2C)
 } i2c_pin_desc_t;
 
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C1)
-/** I2C1 引脚: PB6 (SCL), PB7 (SDA) */
-static const i2c_pin_desc_t i2c1_pins[] = {
-    {1, 6, 4},  /* PB6, AF4 (SCL) */
-    {1, 7, 4},  /* PB7, AF4 (SDA) */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C2)
-/** I2C2 引脚: PB10 (SCL), PB11 (SDA) */
-static const i2c_pin_desc_t i2c2_pins[] = {
-    {1, 10, 4}, /* PB10, AF4 (SCL) */
-    {1, 11, 4}, /* PB11, AF4 (SDA) */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C3)
-/** I2C3 引脚: PA8 (SCL), PC9 (SDA) — 注意：不在同端口 */
-static const i2c_pin_desc_t i2c3_pins[] = {
-    {0, 8, 4},  /* PA8, AF4 (SCL) */
-    {2, 9, 4},  /* PC9, AF4 (SDA) */
-};
-#endif
+/* 引脚表从设备树 pinctrl-0 自动生成
+ * pinctrl-0: <chip_id pin af chip_id pin af> — 每组 3 元
+ * SCL: [0]=chip_id, [1]=pin, [2]=af; SDA: [3]=chip_id, [4]=pin, [5]=af */
+#define MK_I2C_PINS_DECLARE(_id) \
+    static const i2c_pin_desc_t MK_CAT(i2c_pins_, _id)[] = { \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 0), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 1),  /* SCL pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 2) },/* SCL af */  \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 3), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 4),  /* SDA pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 5) },/* SDA af */  \
+    }
+MK_HT_DRIVER_FOREACH(MK_I2C_PINS_DECLARE);
 
 /* ================================================================
  * GPIO 引脚配置（通过 gpio_core 子系统）
@@ -651,22 +649,22 @@ static int stm32_i2c_init(mk_i2c_bus_t *bus)
 
         switch (bus->bus_id)
         {
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C1)
+#if MK_HT_DRIVER_NUM() > 0
         case 0:
-            pins = i2c1_pins;
-            pin_count = (int)ARRARY_LEN(i2c1_pins);
+            pins = MK_CAT(i2c_pins_, 0);
+            pin_count = (int)ARRARY_LEN(MK_CAT(i2c_pins_, 0));
             break;
 #endif
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C2)
+#if MK_HT_DRIVER_NUM() > 1
         case 1:
-            pins = i2c2_pins;
-            pin_count = (int)ARRARY_LEN(i2c2_pins);
+            pins = MK_CAT(i2c_pins_, 1);
+            pin_count = (int)ARRARY_LEN(MK_CAT(i2c_pins_, 1));
             break;
 #endif
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C3)
+#if MK_HT_DRIVER_NUM() > 2
         case 2:
-            pins = i2c3_pins;
-            pin_count = (int)ARRARY_LEN(i2c3_pins);
+            pins = MK_CAT(i2c_pins_, 2);
+            pin_count = (int)ARRARY_LEN(MK_CAT(i2c_pins_, 2));
             break;
 #endif
         default:
@@ -945,17 +943,10 @@ static const mk_i2c_bus_ops_t stm32_i2c_ops = {
  * 各 I2C 总线静态实例
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C1)
-static mk_i2c_bus_t i2c0_bus;
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C2)
-static mk_i2c_bus_t i2c1_bus;
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C3)
-static mk_i2c_bus_t i2c2_bus;
-#endif
+/* 由设备树 MK_HT_DRIVER_FOREACH 展开 */
+#define MK_I2C_BUS_DECLARE(_id) \
+    static mk_i2c_bus_t MK_CAT(i2c, _id, _bus);
+MK_HT_DRIVER_FOREACH(MK_I2C_BUS_DECLARE);
 
 /* ================================================================
  * 单个总线初始化
@@ -990,15 +981,11 @@ static void i2c_bus_init_one(mk_i2c_bus_t *bus, int bus_id, const char *name,
  */
 static void i2c_stm32_init(void)
 {
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C1)
-    i2c_bus_init_one(&i2c0_bus, 0, "i2c0", I2C1);
-#endif
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C2)
-    i2c_bus_init_one(&i2c1_bus, 1, "i2c1", I2C2);
-#endif
-#if IS_ENABLED(CONFIG_DRV_I2C_STM32_I2C3)
-    i2c_bus_init_one(&i2c2_bus, 2, "i2c2", I2C3);
-#endif
+#define MK_I2C_BUS_INIT(_id) \
+    i2c_bus_init_one(&MK_CAT(i2c, _id, _bus), _id, \
+                      "i2c" MK_STR(_id), \
+                      (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0));
+    MK_HT_DRIVER_FOREACH(MK_I2C_BUS_INIT);
 }
 
 MK_INIT_HIGH_HAD(i2c_stm32_init);

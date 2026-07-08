@@ -19,6 +19,11 @@
 #include <util.h>
 #include <err.h>
 
+/* HardTree 设备树集成 */
+#define MK_HT_COMPAT  st_stm32_gpio
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+
 #include "gpio_stm32_fast.h"
 
 #include <stm32f2xx_gpio.h>
@@ -729,41 +734,23 @@ static const mk_gpio_chip_ops_t stm32_gpio_ops = {
  * 各 GPIO 端口静态实例
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOA)
 static mk_gpio_chip_t gpioa_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOB)
 static mk_gpio_chip_t gpiob_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOC)
 static mk_gpio_chip_t gpioc_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOD)
 static mk_gpio_chip_t gpiod_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOE)
 static mk_gpio_chip_t gpioe_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOF)
 static mk_gpio_chip_t gpiof_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOG)
 static mk_gpio_chip_t gpiog_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOH)
 static mk_gpio_chip_t gpioh_chip;
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOI)
 static mk_gpio_chip_t gpioi_chip;
-#endif
 
 /* ================================================================
  * 单端口初始化辅助
@@ -787,41 +774,23 @@ static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id)
 
 static void gpio_stm32_init(void)
 {
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOA)
     gpio_chip_init_one(&gpioa_chip, 0);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOB)
     gpio_chip_init_one(&gpiob_chip, 1);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOC)
     gpio_chip_init_one(&gpioc_chip, 2);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOD)
     gpio_chip_init_one(&gpiod_chip, 3);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOE)
     gpio_chip_init_one(&gpioe_chip, 4);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOF)
     gpio_chip_init_one(&gpiof_chip, 5);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOG)
     gpio_chip_init_one(&gpiog_chip, 6);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOH)
     gpio_chip_init_one(&gpioh_chip, 7);
-#endif
 
-#if IS_ENABLED(CONFIG_DRV_GPIO_STM32_GPIOI)
     gpio_chip_init_one(&gpioi_chip, 8);
-#endif
 }
 
 MK_INIT_HIGH_HAD(gpio_stm32_init);

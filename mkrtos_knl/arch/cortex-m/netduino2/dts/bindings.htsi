@@ -1,0 +1,57 @@
+//
+// mkrtos-lite 驱动绑定定义
+//
+// 为每种驱动类型 (compatible) 定义标准属性。
+// 用于 HTC 编译器的类型检查（当前阶段为文档性质）。
+//
+
+/ {
+    compatible = "binding";
+
+    // GPIO 绑定
+    st_stm32_gpio: st,stm32-gpio {
+        properties {
+            reg: reg { type = "int"; };
+            label: label { type = "string"; };
+            ngpios: ngpios { type = "int"; };
+            port-source: port-source { type = "int"; };
+        };
+    };
+
+    // USART 绑定
+    st_stm32_usart: st,stm32-usart {
+        properties {
+            reg: reg { type = "int"; };
+            irq: irq { type = "int"; };
+            bus: bus { type = "string"; };
+            pinctrl-0: pinctrl-0 {
+                type = "phandle-array";
+            };
+        };
+    };
+
+    // I2C 绑定
+    st_stm32_i2c: st,stm32-i2c {
+        properties {
+            reg: reg { type = "int"; };
+            irq-ev: irq-ev { type = "int"; };
+            irq-er: irq-er { type = "int"; };
+            bus: bus { type = "string"; };
+            pinctrl-0: pinctrl-0 {
+                type = "phandle-array";
+            };
+        };
+    };
+
+    // SPI 绑定
+    st_stm32_spi: st,stm32-spi {
+        properties {
+            reg: reg { type = "int"; };
+            irq: irq { type = "int"; };
+            bus: bus { type = "string"; };
+            pinctrl-0: pinctrl-0 {
+                type = "phandle-array";
+            };
+        };
+    };
+};

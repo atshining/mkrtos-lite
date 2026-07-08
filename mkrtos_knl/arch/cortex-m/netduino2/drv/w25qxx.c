@@ -15,7 +15,7 @@
  *   MOSI → SPI2 MOSI (PB15)
  *   MISO → SPI2 MISO (PB14)
  *   CS#  → SPI2 NSS  (PB12) — 默认硬件 NSS + SPE 开关控制；
- *           启用 CONFIG_W25QXX_GPIO_CS 后由 GPIO 手动控制
+ *           当设备树有 cs-gpios 属性时使用 GPIO 手动控制
  *
  * 设备规格（JEDEC ID 自动检测）：
  *   block_size   = 4096 (4KB, 与 Sector Erase 一致)
@@ -40,7 +40,13 @@
 
 #include <stm32f2xx_spi.h>
 
-#if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
+/* HardTree */
+#define MK_HT_COMPAT  winbond_w25qxx
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#define W25QXX_NODE  MK_HT_INST(winbond_w25qxx, 0)
+
+#if MK_HT_NODE_HAS_PROP(W25QXX_NODE, cs_gpios)
 #include <gpio_core.h>
 #include <stm32f2xx_gpio.h>
 #endif
@@ -145,7 +151,7 @@ static int w25qxx_lookup_capacity(uint16_t device_id, uint32_t *capacity,
 typedef struct w25qxx_dev_priv {
     mk_spi_bus_t   *spi;           /* SPI 总线指针 */
     uint32_t     capacity;      /* 检测到的容量（字节） */
-#if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
+#if MK_HT_NODE_HAS_PROP(W25QXX_NODE, cs_gpios)
     mk_gpio_chip_t *cs_gpio;       /* CS GPIO 芯片 */
     uint8_t      cs_pin;        /* CS GPIO 引脚号 */
 #endif
@@ -157,7 +163,7 @@ static w25qxx_dev_priv_t w25qxx_priv;
  * CS 片选控制
  *
  * 两种模式：
- *   1. GPIO CS (CONFIG_W25QXX_GPIO_CS=y)：通过 GPIO 引脚手动控制，
+ *   1. GPIO CS (设备树 cs-gpios 存在时)：通过 GPIO 引脚手动控制，
  *      适用于真实硬件多设备 SPI 总线。
  *   2. SSI 位控制 (默认)：在 SPI_NSS_Soft 模式 (SSM=1) 下，
  *      通过操作 SPI_CR1 的 SSI 位控制 NSS 信号。
@@ -165,7 +171,7 @@ static w25qxx_dev_priv_t w25qxx_priv;
  *      反映到 Flash 的 ssi-gpio-cs 线。
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
+#if MK_HT_NODE_HAS_PROP(W25QXX_NODE, cs_gpios)
 
 /**
  * @brief 拉低 CS（选中芯片）— GPIO 模式
@@ -185,7 +191,7 @@ static inline int w25qxx_cs_deassert(void)
         w25qxx_priv.cs_gpio, w25qxx_priv.cs_pin, 1);
 }
 
-#else  /* !CONFIG_W25QXX_GPIO_CS：SSI 位控制 */
+#else  /* SSI 位控制 (no cs-gpios in DT) */
 
 /**
  * @brief 拉低 CS（选中芯片）— 置位 SSI，QEMU update_cs() 驱动 flash CS 为低
@@ -212,7 +218,7 @@ static inline int w25qxx_cs_deassert(void)
     return 0;
 }
 
-#endif /* CONFIG_W25QXX_GPIO_CS */
+#endif /* cs-gpios */
 
 /* ================================================================
  * SPI 底层通信辅助函数
@@ -760,6 +766,26 @@ out:
  * 初始化 & 去初始化
  * ================================================================ */
 
+/*
+ * 根据目标频率选择最合适的 SPI prescaler
+ * APB1=30MHz (SPI2/3), APB2=60MHz (SPI1)
+ */
+static uint16_t w25qxx_prescaler_from_freq(uint32_t freq_hz)
+{
+    const uint32_t apb_clk = 30000000;
+    uint32_t div;
+    if (freq_hz == 0) return SPI_BaudRatePrescaler_256;
+    div = apb_clk / freq_hz;
+    if (div <= 2)   return SPI_BaudRatePrescaler_2;
+    if (div <= 4)   return SPI_BaudRatePrescaler_4;
+    if (div <= 8)   return SPI_BaudRatePrescaler_8;
+    if (div <= 16)  return SPI_BaudRatePrescaler_16;
+    if (div <= 32)  return SPI_BaudRatePrescaler_32;
+    if (div <= 64)  return SPI_BaudRatePrescaler_64;
+    if (div <= 128) return SPI_BaudRatePrescaler_128;
+    return SPI_BaudRatePrescaler_256;
+}
+
 static void w25qxx_init(void)
 {
     int               ret;
@@ -790,7 +816,10 @@ static void w25qxx_init(void)
         .cpol      = SPI_CPOL_Low,
         .cpha      = SPI_CPHA_1Edge,
         .first_bit = SPI_FirstBit_MSB,
-        .prescaler = SPI_BaudRatePrescaler_2,
+        .prescaler = MK_HT_NODE_HAS_PROP(W25QXX_NODE, spi_max_frequency) \
+            ? w25qxx_prescaler_from_freq( \
+                (uint32_t)MK_HT_NODE_PROP_ELEM(W25QXX_NODE, spi_max_frequency, 0, 0)) \
+            : SPI_BaudRatePrescaler_2,
         .nss       = SPI_NSS_Soft,
         .crc_poly  = 0,
     };
@@ -812,15 +841,17 @@ static void w25qxx_init(void)
     }
 
     /* 4. 可选：GPIO CS 初始化 */
-#if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
+#if MK_HT_NODE_HAS_PROP(W25QXX_NODE, cs_gpios)
     {
-        const char *cs_port = CONFIG_W25QXX_CS_GPIO_PORT;
-        uint8_t     cs_pin  = (uint8_t)CONFIG_W25QXX_CS_GPIO_PIN;
+        int cs_chip = (int)MK_HT_NODE_PROP_ELEM(\
+                MK_HT_NODE_PROP_ELEM(W25QXX_NODE, cs_gpios, 0, 0), port_source, 0, 0);
+        uint8_t cs_pin = (uint8_t)MK_HT_NODE_PROP_ELEM(W25QXX_NODE, cs_gpios, 0, 1);
 
-        w25qxx_priv.cs_gpio = gpio_chip_find_by_name(cs_port);
+        w25qxx_priv.cs_gpio = mk_gpio_chip_find(cs_chip);
+        w25qxx_priv.cs_pin  = cs_pin;
         if (!w25qxx_priv.cs_gpio)
         {
-            mk_printk("w25qxx: CS GPIO port \"%s\" not found\n", cs_port);
+            mk_printk("w25qxx: CS GPIO chip %d not found\n", cs_chip);
             goto err_deinit;
         }
 
@@ -918,7 +949,7 @@ static void w25qxx_deinit(void)
     w25qxx_priv.spi->ops->deinit(w25qxx_priv.spi);
     w25qxx_priv.spi = NULL;
 
-#if IS_ENABLED(CONFIG_W25QXX_GPIO_CS)
+#if MK_HT_NODE_HAS_PROP(W25QXX_NODE, cs_gpios)
     w25qxx_priv.cs_gpio = NULL;
     w25qxx_priv.cs_pin  = 0;
 #endif

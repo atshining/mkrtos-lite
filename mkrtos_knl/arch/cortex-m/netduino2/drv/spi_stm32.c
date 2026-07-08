@@ -24,6 +24,12 @@
 #include <err.h>
 #include <poll.h>
 
+/* HardTree */
+#define MK_HT_COMPAT  st_stm32_spi
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#include "htree/mk_ht_pinctrl.h"
+
 #include <stm32f2xx_spi.h>
 #include <stm32f2xx_rcc.h>
 #include <misc.h>
@@ -64,35 +70,29 @@ typedef struct spi_pin_desc
     uint8_t af;       /**< 复用功能编号 (GPIO_AF_SPIx) */
 } spi_pin_desc_t;
 
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
-/** SPI1: PA4(NSS), PA5(SCK), PA6(MISO), PA7(MOSI) — AF5 */
-static const spi_pin_desc_t spi1_pins[] = {
-    { 0, 4,  5 },  /* NSS  */
-    { 0, 5,  5 },  /* SCK  */
-    { 0, 6,  5 },  /* MISO */
-    { 0, 7,  5 },  /* MOSI */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
-/** SPI2: PB12(NSS), PB13(SCK), PB14(MISO), PB15(MOSI) — AF5 */
-static const spi_pin_desc_t spi2_pins[] = {
-    { 1, 12, 5 },  /* NSS  */
-    { 1, 13, 5 },  /* SCK  */
-    { 1, 14, 5 },  /* MISO */
-    { 1, 15, 5 },  /* MOSI */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
-/** SPI3: PA15(NSS), PB3(SCK), PB4(MISO), PB5(MOSI) — AF6 */
-static const spi_pin_desc_t spi3_pins[] = {
-    { 0, 15, 6 },  /* NSS  */
-    { 1, 3,  6 },  /* SCK  */
-    { 1, 4,  6 },  /* MISO */
-    { 1, 5,  6 },  /* MOSI */
-};
-#endif
+/* 引脚表从设备树 pinctrl-0 自动生成
+ * pinctrl-0: <chip_id pin af ...> — 每组 3 元
+ * NSS:[0,1,2] SCK:[3,4,5] MISO:[6,7,8] MOSI:[9,10,11] */
+#define MK_SPI_PINS_DECLARE(_id) \
+    static const spi_pin_desc_t MK_CAT(spi_pins_, _id)[] = { \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 0), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 1),  /* NSS pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 2) },/* NSS af */  \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 3), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 4),  /* SCK pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 5) },/* SCK af */  \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 6), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 7),  /* MISO pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 8) },/* MISO af */ \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 9), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 10), /* MOSI pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 11) },/* MOSI af */ \
+    }
+MK_HT_DRIVER_FOREACH(MK_SPI_PINS_DECLARE);
 
 /**
  * @brief 通过 GPIO 子系统配置 SPI 总线的所有引脚
@@ -262,22 +262,22 @@ static int stm32_spi_init(mk_spi_bus_t *bus)
 
         switch (bus->bus_id)
         {
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
+#if MK_HT_DRIVER_NUM() > 0
         case 0:
-            pins = spi1_pins;
-            pin_count = (int)ARRARY_LEN(spi1_pins);
+            pins = MK_CAT(spi_pins_, 0);
+            pin_count = (int)ARRARY_LEN(MK_CAT(spi_pins_, 0));
             break;
 #endif
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
+#if MK_HT_DRIVER_NUM() > 1
         case 1:
-            pins = spi2_pins;
-            pin_count = (int)ARRARY_LEN(spi2_pins);
+            pins = MK_CAT(spi_pins_, 1);
+            pin_count = (int)ARRARY_LEN(MK_CAT(spi_pins_, 1));
             break;
 #endif
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
+#if MK_HT_DRIVER_NUM() > 2
         case 2:
-            pins = spi3_pins;
-            pin_count = (int)ARRARY_LEN(spi3_pins);
+            pins = MK_CAT(spi_pins_, 2);
+            pin_count = (int)ARRARY_LEN(MK_CAT(spi_pins_, 2));
             break;
 #endif
         default:
@@ -525,38 +525,12 @@ static const mk_spi_bus_ops_t stm32_spi_ops = {
  * 各 SPI 总线静态实例
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
-
-#define SPI0_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
-#define SPI0_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
-
-static mk_spi_bus_t spi0_bus;
-static uint8_t spi0_rx_mq_pool[SPI0_RX_BUF_SIZE * 1];
-static uint8_t spi0_tx_done_mq_pool[SPI0_TX_DONE_SIZE * 1];
-
-#endif /* CONFIG_DRV_SPI_STM32_SPI1 */
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
-
-#define SPI1_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
-#define SPI1_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
-
-static mk_spi_bus_t spi1_bus;
-static uint8_t spi1_rx_mq_pool[SPI1_RX_BUF_SIZE * 1];
-static uint8_t spi1_tx_done_mq_pool[SPI1_TX_DONE_SIZE * 1];
-
-#endif /* CONFIG_DRV_SPI_STM32_SPI2 */
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
-
-#define SPI2_RX_BUF_SIZE  CONFIG_SPI_RX_BUF_SIZE
-#define SPI2_TX_DONE_SIZE CONFIG_SPI_TX_DONE_QUEUE_SIZE
-
-static mk_spi_bus_t spi2_bus;
-static uint8_t spi2_rx_mq_pool[SPI2_RX_BUF_SIZE * 1];
-static uint8_t spi2_tx_done_mq_pool[SPI2_TX_DONE_SIZE * 1];
-
-#endif /* CONFIG_DRV_SPI_STM32_SPI3 */
+/* 由设备树 MK_HT_DRIVER_FOREACH 展开 */
+#define MK_SPI_INST_DECLARE(_id) \
+    static mk_spi_bus_t MK_CAT(spi, _id, _bus); \
+    static uint8_t MK_CAT(spi, _id, _rx_mq_pool)[CONFIG_SPI_RX_BUF_SIZE * 1]; \
+    static uint8_t MK_CAT(spi, _id, _tx_done_mq_pool)[CONFIG_SPI_TX_DONE_QUEUE_SIZE * 1]
+MK_HT_DRIVER_FOREACH(MK_SPI_INST_DECLARE);
 
 /* ================================================================
  * 单个总线初始化
@@ -604,24 +578,15 @@ static void spi_bus_init_one(mk_spi_bus_t *bus, int bus_id, const char *name,
  */
 static void spi_stm32_init(void)
 {
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI1)
-    spi_bus_init_one(&spi0_bus, 0, "spi0", SPI1,
-                      spi0_rx_mq_pool, sizeof(spi0_rx_mq_pool),
-                      spi0_tx_done_mq_pool, sizeof(spi0_tx_done_mq_pool));
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI2)
-    spi_bus_init_one(&spi1_bus, 1, "spi1", SPI2,
-                      spi1_rx_mq_pool, sizeof(spi1_rx_mq_pool),
-                      spi1_tx_done_mq_pool, sizeof(spi1_tx_done_mq_pool));
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_SPI_STM32_SPI3)
-    spi_bus_init_one(&spi2_bus, 2, "spi2", SPI3,
-                      spi2_rx_mq_pool, sizeof(spi2_rx_mq_pool),
-                      spi2_tx_done_mq_pool, sizeof(spi2_tx_done_mq_pool));
-#endif
+#define MK_SPI_BUS_INIT(_id) \
+    spi_bus_init_one(&MK_CAT(spi, _id, _bus), _id, \
+                      "spi" MK_STR(_id), \
+                      (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0), \
+                      MK_CAT(spi, _id, _rx_mq_pool), \
+                      sizeof(MK_CAT(spi, _id, _rx_mq_pool)), \
+                      MK_CAT(spi, _id, _tx_done_mq_pool), \
+                      sizeof(MK_CAT(spi, _id, _tx_done_mq_pool)))
+    MK_HT_DRIVER_FOREACH(MK_SPI_BUS_INIT);
 }
 
 MK_INIT_HIGH_HAD(spi_stm32_init);
