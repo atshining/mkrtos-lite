@@ -64,6 +64,7 @@ extern test_suite_t spi_test_suite;
 #if IS_ENABLED(CONFIG_GPIO)
 extern test_suite_t gpio_test_suite;
 #endif
+extern test_suite_t hardtree_test_suite;
 #if IS_ENABLED(CONFIG_DISP)
 extern test_suite_t disp_test_suite;
 #endif
@@ -158,6 +159,7 @@ static const test_suite_t *test_suites[] = {
 #if IS_ENABLED(CONFIG_GPIO)
         &gpio_test_suite,
 #endif
+        &hardtree_test_suite,
 #if IS_ENABLED(CONFIG_DISP)
         &disp_test_suite,
 #endif

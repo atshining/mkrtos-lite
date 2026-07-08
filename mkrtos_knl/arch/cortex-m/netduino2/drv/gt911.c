@@ -20,9 +20,9 @@
  *
  * 实现方式:
  *   - 支持两种模式:
- *     * 中断模式 (CONFIG_DRV_GT911_INTERRUPT): EXTI 下降沿触发,
+ *     * 中断模式 (设备树 interrupt-mode): EXTI 下降沿触发,
  *       ISR 唤醒 workqueue，I2C 读在线程上下文中完成
- *     * 轮询模式 (默认): workqueue 延时工作项, 50ms 周期
+ *     * 轮询模式 (默认): workqueue 延时工作项, 设备树 poll-interval 控制周期
  *   - 支持 MT 多点触控协议 (ABS_MT_POSITION_X/Y, ABS_MT_TRACKING_ID)
  *   - 支持错误计数和日志记录
  *   - 支持运行时 deinit
@@ -41,17 +41,31 @@
 
 #if IS_ENABLED(CONFIG_DRV_GT911)
 
-#if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+
+/* HardTree */
+#define MK_HT_COMPAT  goodix_gt911
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#define GT911_NODE  MK_HT_INST(goodix_gt911, 0)
+#define __GT911_INTR MK_HT_NODE_HAS_PROP(GT911_NODE, interrupt_mode)
+#if __GT911_INTR
+#define GT911_INTR_ENABLED 1
+#else
+#define GT911_INTR_ENABLED 0
+#endif
+
+#if GT911_INTR_ENABLED
 #include <stm32f2xx_exti.h>
 #include <stm32f2xx_syscfg.h>
 #include <stm32f2xx_rcc.h>
+
 #endif
 
 /* ================================================================
  * GT911 寄存器地址和常量
  * ================================================================ */
 
-#define GT911_I2C_ADDR            0x5D  //!< I2C 7-bit 地址
+#define GT911_I2C_ADDR            ((uint8_t)MK_HT_NODE_PROP_ELEM(GT911_NODE, reg, 0, 0))
 
 #define GT911_REG_PRODUCT_ID      0x8047 //!< 产品 ID (固定 "911")
 #define GT911_REG_CONFIG_VERSION  0x8040 //!< 配置版本号
@@ -75,14 +89,18 @@
 #define GT911_POINT_DATA_LEN  8    //!< 单点数据长度
 
 /* 轮询周期 */
-#define GT911_POLL_INTERVAL_MS  50
+#define GT911_POLL_INTERVAL_MS  ((int)MK_HT_NODE_PROP_ELEM(GT911_NODE, poll_interval, 0, 0))
 #define GT911_POLL_INTERVAL_NS  (GT911_POLL_INTERVAL_MS * 1000000ULL)
 
-/* EXTI 中断线 */
-#define GT911_EXTI_LINE      EXTI_Line0     //!< GPIOB pin 0 → EXTI0
-#define GT911_EXTI_PORT      EXTI_PortSourceGPIOB
-#define GT911_EXTI_PIN_SRC   EXTI_PinSource0
-#define GT911_IRQ_INX        6              //!< EXTI0_IRQn = 6
+/*
+ * EXTI 中断配置 — 运行时从设备树计算
+ * irq-gpios = <&gpiox pin>, irq = <N>
+ * EXTI_Line = (1 << pin), EXTI_PortSource = chip_id, EXTI_PinSource = pin
+ */
+static uint32_t gt911_exti_line;     /* EXTI_LineX = (1 << pin) */
+static uint8_t  gt911_exti_port;     /* EXTI_PortSourceGPIOx = chip_id */
+static uint8_t  gt911_exti_pin_src;  /* EXTI_PinSourceX = pin */
+static int      gt911_irq_inx;       /* NVIC IRQ number */
 
 /* 错误计数阈值 */
 #define GT911_MAX_CONSECUTIVE_ERRORS  10    //!< 连续错误超过此值时暂停轮询
@@ -141,7 +159,7 @@ static mk_input_event_t gt911_ev_buf[16];
 
 /** 缓存的 I2C/GPIO 指针 (init 时填充) */
 static mk_i2c_bus_t   *gt911_i2c   = NULL;
-static mk_gpio_chip_t *gt911_gpiob = NULL;
+static mk_gpio_chip_t *gt911_gpio = NULL;
 
 /** 工作队列和轮询工作项 */
 static mk_workqueue_t  gt911_wq;
@@ -358,6 +376,15 @@ static void gt911_process_point(const uint8_t *data)
                        (data[GT911_POINT_X_H] << 8));
         y = (uint16_t)(data[GT911_POINT_Y_L] |
                        (data[GT911_POINT_Y_H] << 8));
+#if IS_ENABLED(CONFIG_KNL_TEST)
+        {
+            static int cnt = 0;
+            if (++cnt >= 40) {  /* 50ms × 40 = 2s */
+                mk_printk("gt911: id=%d x=%u y=%u\n", track_id, x, y);
+                cnt = 0;
+            }
+        }
+#endif
         touched = TRUE;
     }
     else if (track_id == 0xFF)
@@ -482,7 +509,7 @@ static void gt911_poll_func(mk_work_item_t *work)
 
     (void)work;
 
-    if (!gt911_gpiob || !gt911_i2c)
+    if (!gt911_gpio || !gt911_i2c)
     {
         return;
     }
@@ -498,7 +525,7 @@ static void gt911_poll_func(mk_work_item_t *work)
     }
 
     /* 读取 INT 引脚 */
-    ret = gt911_gpiob->ops->read_pin(gt911_gpiob, 0, &pin_val);
+    ret = gt911_gpio->ops->read_pin(gt911_gpio, 0, &pin_val);
     if (ret < 0)
     {
         gt911_gpio_errors++;
@@ -520,7 +547,11 @@ static void gt911_poll_func(mk_work_item_t *work)
  * 中断处理 (仅 CONFIG_DRV_GT911_INTERRUPT 启用时编译)
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+
+/* HardTree */
+
+
+#if GT911_INTR_ENABLED
 
 /**
  * @brief EXTI0 中断服务例程
@@ -533,7 +564,7 @@ static void gt911_intr_handler(mk_irq_entry_t *irq)
     (void)irq;
 
     /* 清除 EXTI 挂起标志 */
-    EXTI_ClearITPendingBit(GT911_EXTI_LINE);
+    EXTI_ClearITPendingBit(gt911_exti_line);
 
     /* 在线程上下文中调度 I2C 读取工作 */
     mk_schedule_work_from_isr(&gt911_wq, &gt911_work);
@@ -554,13 +585,13 @@ static void gt911_intr_work_func(mk_work_item_t *work)
 
     (void)work;
 
-    if (!gt911_gpiob || !gt911_i2c)
+    if (!gt911_gpio || !gt911_i2c)
     {
         return;
     }
 
     /* 确认 INT 仍为低电平 (防抖) */
-    ret = gt911_gpiob->ops->read_pin(gt911_gpiob, 0, &pin_val);
+    ret = gt911_gpio->ops->read_pin(gt911_gpio, 0, &pin_val);
     if (ret < 0)
     {
         gt911_gpio_errors++;
@@ -601,15 +632,19 @@ static void gt911_drv_deinit(void)
            (unsigned long)gt911_events_reported,
            (unsigned long)gt911_i2c_errors);
 
-#if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+
+/* HardTree */
+
+
+#if GT911_INTR_ENABLED
     /* 禁用并释放 EXTI 中断 */
-    mk_irq_disable(GT911_IRQ_INX);
-    mk_irq_free(GT911_IRQ_INX);
+    mk_irq_disable(gt911_irq_inx);
+    mk_irq_free(gt911_irq_inx);
 
     /* 禁用 EXTI 线 */
     {
         EXTI_InitTypeDef exti_init;
-        exti_init.EXTI_Line    = GT911_EXTI_LINE;
+        exti_init.EXTI_Line    = gt911_exti_line;
         exti_init.EXTI_Mode    = EXTI_Mode_Interrupt;
         exti_init.EXTI_Trigger = EXTI_Trigger_Falling;
         exti_init.EXTI_LineCmd = DISABLE;
@@ -631,7 +666,7 @@ static void gt911_drv_deinit(void)
 
     /* 清理状态 */
     gt911_i2c        = NULL;
-    gt911_gpiob      = NULL;
+    gt911_gpio      = NULL;
     gt911_initialized = FALSE;
     gt911_last_touched = FALSE;
 }
@@ -650,7 +685,7 @@ static void gt911_drv_init(void)
     int ret;
 
     /* 1. 查找 I2C1 总线 */
-    gt911_i2c = i2c_bus_find_by_name("i2c0");
+    gt911_i2c = i2c_bus_find_by_name(MK_HT_NODE_PROP(GT911_NODE, bus));
     if (!gt911_i2c)
     {
         mk_printk("gt911: I2C1 (i2c0) not found\n");
@@ -658,11 +693,26 @@ static void gt911_drv_init(void)
     }
 
     /* 2. 查找 GPIOB 芯片 */
-    gt911_gpiob = gpio_chip_find_by_name("gpioB");
-    if (!gt911_gpiob)
+    gt911_gpio = mk_gpio_chip_find((int)MK_HT_NODE_PROP_ELEM(\
+            MK_HT_NODE_PROP_ELEM(GT911_NODE, irq_gpios, 0, 0), port_source, 0, 0));
+    if (!gt911_gpio)
     {
-        mk_printk("gt911: GPIOB (gpioB) not found\n");
+        mk_printk("gt911: GPIO chip for irq not found\n");
         return;
+    }
+
+    /* 从设备树计算 EXTI 配置:
+     * irq-gpios = <&gpiox pin> → EXTI_Line=(1<<pin), PortSource=chip_id, PinSource=pin
+     * irq = <N> → NVIC IRQ number */
+    {
+        int chip = (int)MK_HT_NODE_PROP_ELEM(
+                       MK_HT_NODE_PROP_ELEM(GT911_NODE, irq_gpios, 0, 0),
+                       port_source, 0, 0);
+        int pin  = (int)MK_HT_NODE_PROP_ELEM(GT911_NODE, irq_gpios, 0, 1);
+        gt911_exti_line   = (uint32_t)(1 << pin);
+        gt911_exti_port   = (uint8_t)chip;
+        gt911_exti_pin_src = (uint8_t)pin;
+        gt911_irq_inx     = (int)MK_HT_NODE_PROP_ELEM(GT911_NODE, irq, 0, 0);
     }
 
     /* 3. 打开 I2C1 chardev (触发硬件初始化: 时钟、GPIO 引脚) */
@@ -676,14 +726,14 @@ static void gt911_drv_init(void)
     /* 4. 配置 GPIOB pin 0 为输入模式 (上拉, 用于检测 INT 低电平) */
     {
         mk_gpio_pin_config_t pin_cfg = {
-            .pin   = 0,
+            .pin   = (uint8_t)MK_HT_NODE_PROP_ELEM(GT911_NODE, irq_gpios, 0, 1),
             .mode  = 0x00, /* GPIO_Mode_IN */
             .otype = 0x00, /* GPIO_OType_PP */
             .speed = 0x00, /* GPIO_Speed_2MHz */
             .pupd  = 0x01, /* GPIO_PuPd_UP */
             .af    = 0,
         };
-        ret = gt911_gpiob->ops->configure_pin(gt911_gpiob, &pin_cfg);
+        ret = gt911_gpio->ops->configure_pin(gt911_gpio, &pin_cfg);
         if (ret < 0)
         {
             mk_printk("gt911: GPIOB pin 0 config failed: %d\n", ret);
@@ -767,24 +817,28 @@ static void gt911_drv_init(void)
     mk_input_dev_enable_blocking(&gt911_input_dev);
 
     /* 9. 根据配置选择中断或轮询模式 */
-#if IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+
+/* HardTree */
+
+
+#if GT911_INTR_ENABLED
     {
         /* ---- 中断模式 ---- */
         bool_t irq_ok;
 
         RCC_APB2PeriphClockCmd(RCC_APB2Periph_SYSCFG, ENABLE);
-        SYSCFG_EXTILineConfig(GT911_EXTI_PORT, GT911_EXTI_PIN_SRC);
+        SYSCFG_EXTILineConfig(gt911_exti_port, gt911_exti_pin_src);
 
         {
             EXTI_InitTypeDef exti_init;
-            exti_init.EXTI_Line    = GT911_EXTI_LINE;
+            exti_init.EXTI_Line    = gt911_exti_line;
             exti_init.EXTI_Mode    = EXTI_Mode_Interrupt;
             exti_init.EXTI_Trigger = EXTI_Trigger_Falling;
             exti_init.EXTI_LineCmd = ENABLE;
             EXTI_Init(&exti_init);
         }
 
-        irq_ok = mk_irq_alloc(GT911_IRQ_INX, &gt911_input_dev,
+        irq_ok = mk_irq_alloc(gt911_irq_inx, &gt911_input_dev,
                            gt911_intr_handler);
         if (!irq_ok)
         {
@@ -792,7 +846,7 @@ static void gt911_drv_init(void)
             goto err_deinit_wq;
         }
 
-        mk_irq_enable(GT911_IRQ_INX);
+        mk_irq_enable(gt911_irq_inx);
         mk_work_item_init(&gt911_work, gt911_intr_work_func, 0);
 
         gt911_initialized = TRUE;
@@ -817,7 +871,7 @@ err_deinit_wq:
 err_close_i2c:
     mk_chardev_close(&gt911_i2c->dev);
     gt911_i2c = NULL;
-    gt911_gpiob = NULL;
+    gt911_gpio = NULL;
 }
 
 MK_INIT_ONBOOT(gt911_drv_init);
@@ -827,7 +881,7 @@ MK_INIT_ONBOOT(gt911_drv_init);
  */
 void gt911_poll_timer_restart(void)
 {
-#if !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+#if !GT911_INTR_ENABLED
     if (!gt911_initialized)
         return;
     mk_timer_start_periodic(&gt911_poll_timer, GT911_POLL_INTERVAL_NS);
@@ -837,7 +891,7 @@ void gt911_poll_timer_restart(void)
 /*
  * 轮询启动 — MK_INIT_STAGE2 (109).
  */
-#if !IS_ENABLED(CONFIG_DRV_GT911_INTERRUPT)
+#if !GT911_INTR_ENABLED
 static void gt911_poll_start(void)
 {
     if (!gt911_initialized)

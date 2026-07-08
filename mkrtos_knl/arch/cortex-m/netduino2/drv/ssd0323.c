@@ -20,12 +20,20 @@
  */
 #include <disp_core.h>
 #include <spi_core.h>
+
+/* HardTree */
+#define MK_HT_COMPAT  solomon_ssd0323
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#define SSD0323_NODE  MK_HT_INST(solomon_ssd0323, 0)
 #include <gpio_core.h>
+#include "stm32f2xx_spi.h"
+#include "stm32f2xx_gpio.h"
 #include <auto_call.h>
 #include <err.h>
 #include <string.h>
-#include "stm32f2xx_spi.h"
-#include "stm32f2xx_gpio.h"
+
+#if IS_ENABLED(CONFIG_DRV_SSD0323)
 
 /* ================================================================
  * 静态分配
@@ -36,7 +44,7 @@ static uint8_t ssd0323_fb[4096];
 
 /* 缓存的 SPI/GPIO 指针 (init 时填充) */
 static mk_spi_bus_t   *ssd0323_spi   = NULL;
-static mk_gpio_chip_t *ssd0323_gpiod = NULL;
+static mk_gpio_chip_t *ssd0323_gpio = NULL;
 
 /* ================================================================
  * 底层硬件操作
@@ -51,7 +59,7 @@ static int ssd0323_write_cmd(uint8_t cmd)
     int ret;
 
     /* D/C# = LOW (命令模式) */
-    ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
+    ret = ssd0323_gpio->ops->write_pin(ssd0323_gpio, 10, 0);
     if (ret < 0) return ret;
 
     ret = mk_spi_transfer(ssd0323_spi, &cmd, NULL, 1, 0);
@@ -67,7 +75,7 @@ static int ssd0323_write_data(const uint8_t *data, size_t len)
     int ret;
 
     /* D/C# = HIGH (数据模式) */
-    ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 1);
+    ret = ssd0323_gpio->ops->write_pin(ssd0323_gpio, 10, 1);
     if (ret < 0) return ret;
 
     ret = mk_spi_transfer(ssd0323_spi, data, NULL, len, 0);
@@ -85,7 +93,7 @@ static int ssd0323_set_column(uint8_t start, uint8_t end)
     uint8_t seq[3] = { 0x15, start, end };
     int ret;
 
-    ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
+    ret = ssd0323_gpio->ops->write_pin(ssd0323_gpio, 10, 0);
     if (ret < 0) return ret;
 
     ret = mk_spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
@@ -103,7 +111,7 @@ static int ssd0323_set_row(uint8_t start, uint8_t end)
     uint8_t seq[3] = { 0x75, start, end };
     int ret;
 
-    ret = ssd0323_gpiod->ops->write_pin(ssd0323_gpiod, 10, 0);
+    ret = ssd0323_gpio->ops->write_pin(ssd0323_gpio, 10, 0);
     if (ret < 0) return ret;
 
     ret = mk_spi_transfer(ssd0323_spi, seq, NULL, 3, 0);
@@ -118,7 +126,7 @@ static int ssd0323_init(mk_disp_dev_t *dev)
 {
     (void)dev;
 
-    if (!ssd0323_spi || !ssd0323_gpiod)
+    if (!ssd0323_spi || !ssd0323_gpio)
     {
         return -ENODEV;
     }
@@ -341,15 +349,16 @@ static void ssd0323_drv_init(void)
     int ret;
 
     /* 1. 查找 SPI1 总线 */
-    ssd0323_spi = mk_spi_bus_find_by_name("spi0");
+    ssd0323_spi = mk_spi_bus_find_by_name(MK_HT_NODE_PROP(SSD0323_NODE, bus));
     if (!ssd0323_spi)
     {
         return; /* SPI1 未注册 (spi_stm32_init 尚未执行或 SPI1 未使能) */
     }
 
     /* 2. 查找 GPIOD 芯片 */
-    ssd0323_gpiod = gpio_chip_find_by_name("gpioD");
-    if (!ssd0323_gpiod)
+    ssd0323_gpio = mk_gpio_chip_find((int)MK_HT_NODE_PROP_ELEM(\
+            MK_HT_NODE_PROP_ELEM(SSD0323_NODE, dc_gpios, 0, 0), port_source, 0, 0));
+    if (!ssd0323_gpio)
     {
         return; /* GPIOD 未注册 (gpio_stm32_init 尚未执行或 GPIOD 未使能) */
     }
@@ -387,14 +396,14 @@ static void ssd0323_drv_init(void)
     /* 5. 配置 GPIOD pin 10 为推挽输出 (OLED D/C# 控制线) */
     {
         mk_gpio_pin_config_t pin_cfg = {
-            .pin   = 10,
+            .pin   = (uint8_t)MK_HT_NODE_PROP_ELEM(SSD0323_NODE, dc_gpios, 0, 1),  /* from phandle */
             .mode  = GPIO_Mode_OUT,
             .otype = GPIO_OType_PP,
             .speed = GPIO_Speed_50MHz,
             .pupd  = GPIO_PuPd_NOPULL,
             .af    = 0,
         };
-        ret = ssd0323_gpiod->ops->configure_pin(ssd0323_gpiod, &pin_cfg);
+        ret = ssd0323_gpio->ops->configure_pin(ssd0323_gpio, &pin_cfg);
         if (ret < 0)
         {
             return;
@@ -417,3 +426,6 @@ static void ssd0323_drv_init(void)
 }
 
 MK_INIT_ONBOOT(ssd0323_drv_init);
+
+
+#endif /* CONFIG_DRV_SSD0323 */

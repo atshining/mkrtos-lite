@@ -30,6 +30,12 @@
 #include <irq.h>
 #include <cpulock.h>
 #include <arch.h>
+
+/* HardTree */
+#define MK_HT_COMPAT  stellaris_enet
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#define ENET_NODE  MK_HT_INST(stellaris_enet, 0)
 #include <printk.h>
 #include <err.h>
 
@@ -43,8 +49,8 @@
  * 寄存器定义
  * ================================================================ */
 
-#define ENET_BASE              0x40028000
-#define ENET_IRQ               61
+#define ENET_BASE  ((uint32_t)MK_HT_NODE_PROP_ELEM(ENET_NODE, reg, 0, 0))
+#define ENET_IRQ   ((int)MK_HT_NODE_PROP_ELEM(ENET_NODE, irq, 0, 0))
 
 #define ENET_RIS               0x00
 #define ENET_IM                0x04
@@ -352,11 +358,7 @@ static void stellaris_enet_init(void)
 {
     struct stellaris_enet *drv;
 
-#ifdef CONFIG_DRV_STELLARIS_ENET
-    /* continue */
-#else
-    return;
-#endif
+    /* device tree driven */
 
     mk_printkln("stellaris_enet: initializing driver...");
 
@@ -456,3 +458,4 @@ int stellaris_enet_add_to_lwip(mk_netif_t *nif)
 
     return 0;
 }
+

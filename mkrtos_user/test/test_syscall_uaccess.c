@@ -425,8 +425,19 @@ static int test_uart_ioctl_bad_set_tx_mode(void)
     cleanup();
     int fd = open("/dev/uart0", O_RDWR);
     if (fd < 0) { printf("  [SKIP] /dev/uart0 not available\n"); return 0; }
-    errno=0;int r=ioctl(fd,UIO_SET_TX_MODE,BAD_PTR);if(r==-1&&errno==ENOSYS){printf("  [SKIP] TX_MODE not compiled\n");close(fd);return 0;}TEST_ASSERT_ERRNO(r==-1?r:r, EFAULT,
-                      "uart ioctl set_tx_mode bad ptr");
+    errno = 0;
+    int r = ioctl(fd, UIO_SET_TX_MODE, BAD_PTR);
+    int saved = errno;
+    if (r == -1 && saved == ENOSYS) {
+        printf("  [SKIP] TX_MODE not compiled\n");
+        close(fd);
+        return 0;
+    }
+    if (r != -1 || saved != EFAULT) {
+        printf("  [FAIL] uart ioctl set_tx_mode bad ptr: expected errno=%d, got %d\n", EFAULT, saved);
+        close(fd);
+        return -1;
+    }
     close(fd);
     return 0;
 }
@@ -437,8 +448,19 @@ static int test_uart_ioctl_bad_get_tx_mode(void)
     cleanup();
     int fd = open("/dev/uart0", O_RDWR);
     if (fd < 0) { printf("  [SKIP] /dev/uart0 not available\n"); return 0; }
-    errno=0;int r=ioctl(fd,UIO_GET_TX_MODE,BAD_PTR);if(r==-1&&errno==ENOSYS){printf("  [SKIP] TX_MODE not compiled\n");close(fd);return 0;}TEST_ASSERT_ERRNO(r==-1?r:r, EFAULT,
-                      "uart ioctl get_tx_mode bad ptr");
+    errno = 0;
+    int r = ioctl(fd, UIO_GET_TX_MODE, BAD_PTR);
+    int saved = errno;
+    if (r == -1 && saved == ENOSYS) {
+        printf("  [SKIP] TX_MODE not compiled\n");
+        close(fd);
+        return 0;
+    }
+    if (r != -1 || saved != EFAULT) {
+        printf("  [FAIL] uart ioctl get_tx_mode bad ptr: expected errno=%d, got %d\n", EFAULT, saved);
+        close(fd);
+        return -1;
+    }
     close(fd);
     return 0;
 }

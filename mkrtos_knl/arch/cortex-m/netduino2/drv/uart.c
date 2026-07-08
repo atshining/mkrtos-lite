@@ -28,6 +28,14 @@
 #include <err.h>
 #include <poll.h>
 #include <util.h>
+
+/* 设备树端口使能 — 替代 Kconfig 端口选项 */
+
+/* HardTree */
+#define MK_HT_COMPAT  st_stm32_usart
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#include "htree/mk_ht_pinctrl.h"
 #include <uaccess.h>
 #include <atomics.h>
 
@@ -43,17 +51,45 @@
 #define USART2_IRQ_INX  38
 #define USART3_IRQ_INX  39
 
+/* 从设备树检测是否启用中断 TX（任意 USART 实例有 interrupt-tx 属性即启用） */
+/* 设备树 interrupt-tx 属性检测: 用 MK_HT_NODE_HAS_PROP 替代 MK_HT_DRIVER_HAS_PROP */
+#define __UART_INTR_TX_0 MK_HT_NODE_HAS_PROP(MK_HT_DRIVER(0), interrupt_tx)
+#define __UART_INTR_TX_1 MK_HT_NODE_HAS_PROP(MK_HT_DRIVER(1), interrupt_tx)
+#define __UART_INTR_TX_2 MK_HT_NODE_HAS_PROP(MK_HT_DRIVER(2), interrupt_tx)
+#if (MK_HT_DRIVER_NUM() > 0 && __UART_INTR_TX_0) \
+    || (MK_HT_DRIVER_NUM() > 1 && __UART_INTR_TX_1) \
+    || (MK_HT_DRIVER_NUM() > 2 && __UART_INTR_TX_2)
+#define UART_INTR_TX_ENABLED 1
+#else
+#define UART_INTR_TX_ENABLED 0
+#endif
+
 /* ================================================================
- * 默认 UART 硬件配置
+ * 默认 UART 硬件配置 — 从设备树 HTS 获取，编译时常量
  * ================================================================ */
 
-static const mk_uart_config_t uart_default_config = {
-    .baudrate  = 115200,
-    .word_len  = USART_WordLength_8b,
-    .stop_bits = USART_StopBits_1,
-    .parity    = USART_Parity_No,
-    .flow_ctrl = USART_HardwareFlowControl_None,
-};
+/*
+ * 缓冲区大小从 per-USART 设备树属性获取，不再使用 Kconfig 全局值。
+ * 设备树: tx-buf-size = <256>; rx-buf-size = <256>;
+ */
+#define MK_UART_RX_BUF_SIZE(_id)   MK_HT_DRIVER_PROP_ELEM_OR(_id, rx_buf_size, 0, 0, 256)
+#define MK_UART_TX_BUF_SIZE(_id)   MK_HT_DRIVER_PROP_ELEM_OR(_id, tx_buf_size, 0, 0, 256)
+
+/*
+ * 每实例默认配置宏（编译时从 HTS 展开）。
+ * parity: 0=none, 1=odd, 2=even
+ */
+#define MK_UART_PER_INST_CONFIG(_id) \
+    (mk_uart_config_t){ \
+        .baudrate  = MK_HT_DRIVER_PROP_ELEM_OR(_id, current_speed, 0, 0, 115200), \
+        .word_len  = USART_WordLength_8b, \
+        .stop_bits = USART_StopBits_1, \
+        .parity    = (MK_HT_DRIVER_PROP_ELEM_OR(_id, parity, 0, 0, 0) == 1 \
+                        ? USART_Parity_Odd \
+                        : MK_HT_DRIVER_PROP_ELEM_OR(_id, parity, 0, 0, 0) == 2 \
+                            ? USART_Parity_Even : USART_Parity_No), \
+        .flow_ctrl = USART_HardwareFlowControl_None, \
+    }
 
 /* ================================================================
  * UART 设备结构体
@@ -73,15 +109,17 @@ typedef struct uart_dev {
     /* --- RX 路径 --- */
     mk_message_queue_t rx_mq;        /**< 接收消息队列 */
     uint8_t *rx_mq_pool;             /**< RX 缓冲区内存池 */
+    int rx_buf_size;                 /**< RX 缓冲区大小（来自设备树） */
 
     /* --- TX 中断模式 --- */
     bool_t irq_mode;                 /**< TRUE = 中断驱动 TX 激活 */
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
     mk_semaphore_t tx_done;          /**< TX 完成信号量 */
     uint8_t *tx_buf;                 /**< TX 环形缓冲区 */
     volatile int tx_head;            /**< ISR 读取位置 */
     volatile int tx_tail;            /**< write() 写入位置 */
     volatile int tx_count;           /**< 缓冲区中待发送字节数 */
+    int tx_buf_size;                 /**< TX 缓冲区大小（来自设备树） */
 #endif
 
     /* --- 状态标志 --- */
@@ -94,29 +132,21 @@ typedef struct uart_dev {
  * 各 USART 引脚描述表（通过 gpio_core 子系统配置）
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART1)
-/** USART1: PA9(TX), PA10(RX) — AF7 */
-static const mk_uart_pin_desc_t usart1_pins[] = {
-    { 0,  9, 0x07 },  /* TX: GPIOA pin 9,  AF7 */
-    { 0, 10, 0x07 },  /* RX: GPIOA pin 10, AF7 */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART2)
-/** USART2: PA2(TX), PA3(RX) — AF7 */
-static const mk_uart_pin_desc_t usart2_pins[] = {
-    { 0, 2, 0x07 },  /* TX: GPIOA pin 2, AF7 */
-    { 0, 3, 0x07 },  /* RX: GPIOA pin 3, AF7 */
-};
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART3)
-/** USART3: PB10(TX), PB11(RX) — AF7 */
-static const mk_uart_pin_desc_t usart3_pins[] = {
-    { 1, 10, 0x07 },  /* TX: GPIOB pin 10, AF7 */
-    { 1, 11, 0x07 },  /* RX: GPIOB pin 11, AF7 */
-};
-#endif
+/* 引脚表从设备树 pinctrl-0 自动生成
+ * pinctrl-0: <chip_id pin af chip_id pin af>
+ * TX: [0]=chip_id, [1]=pin, [2]=af; RX: [3]=chip_id, [4]=pin, [5]=af */
+#define MK_UART_PINS_DECLARE(_id) \
+    static const mk_uart_pin_desc_t MK_CAT(uart_pins_, _id)[] = { \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 0), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 1),  /* TX pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 2) },/* TX af */  \
+        { (uint8_t)MK_HT_NODE_PROP_ELEM( \
+              MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 3), port_source, 0, 0), \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 4),  /* RX pin */ \
+          (uint8_t)MK_HT_DRIVER_PROP_ELEM(_id, pinctrl_0, 0, 5) },/* RX af */  \
+    }
+MK_HT_DRIVER_FOREACH(MK_UART_PINS_DECLARE);
 
 /* ================================================================
  * GPIO 引脚配置（通过 gpio_core 子系统）
@@ -322,7 +352,7 @@ static void uart_irq_handler(mk_irq_entry_t *irq)
         }
     }
 
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
     /* ---- TXE: 发送缓冲区空（仅中断模式） ---- */
     if (dev->irq_mode &&
         USART_GetFlagStatus(usart, USART_FLAG_TXE) != RESET)
@@ -331,7 +361,7 @@ static void uart_irq_handler(mk_irq_entry_t *irq)
         {
             /* 从 TX 环形缓冲区取下一个字节发送 */
             USART_SendData(usart, dev->tx_buf[dev->tx_head]);
-            dev->tx_head = (dev->tx_head + 1) % CONFIG_UART_TX_BUF_SIZE;
+            dev->tx_head = (dev->tx_head + 1) % dev->tx_buf_size;
             dev->tx_count--;
 
             if (dev->tx_count == 0)
@@ -358,7 +388,7 @@ static void uart_irq_handler(mk_irq_entry_t *irq)
     }
 #else
     (void)dev;
-#endif /* CONFIG_UART_INTERRUPT_TX */
+#endif /* UART_INTR_TX */
 }
 
 /* ================================================================
@@ -432,7 +462,7 @@ static void uart_hw_deinit(uart_dev_t *dev)
     }
 
     /* 1. 若中断 TX 模式，先停止 TX */
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
     if (dev->irq_mode)
     {
         USART_ITConfig(usart, USART_IT_TXE, DISABLE);
@@ -598,7 +628,7 @@ static int uart_write_poll(USART_TypeDef *usart, const uint8_t *buf,
     return (int)len;
 }
 
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
 /**
  * @brief UART 写操作 — 中断模式（ISR 驱动 TX）
  *
@@ -610,7 +640,7 @@ static int uart_write_irq(USART_TypeDef *usart, uart_dev_t *dev,
                           const uint8_t *buf, size_t len, int flags)
 {
     int total = 0;
-    int buf_size = CONFIG_UART_TX_BUF_SIZE;
+    int buf_size = dev->tx_buf_size;
 
     if (flags & O_NONBLOCK)
     {
@@ -690,7 +720,7 @@ static int uart_write_irq(USART_TypeDef *usart, uart_dev_t *dev,
 
     return total;
 }
-#endif /* CONFIG_UART_INTERRUPT_TX */
+#endif /* UART_INTR_TX */
 
 /**
  * @brief UART 写操作 — 根据 TX 模式分发
@@ -711,7 +741,7 @@ static int uart_write(void *priv, const uint8_t *buf, size_t len, int flags)
         return -EINVAL;
     }
 
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
     if (dev->irq_mode)
     {
         return uart_write_irq(usart, dev, buf, len, flags);
@@ -860,7 +890,7 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
         if (mk_access_ok(VERIFY_WRITE, arg, sizeof(mk_uart_buf_info_t))) return -EFAULT;
         info = (mk_uart_buf_info_t *)arg;
         info->rx_count = (int)mk_mq_get_count(&dev->rx_mq);
-        info->rx_size = CONFIG_UART_RX_BUF_SIZE;
+        info->rx_size = dev->rx_buf_size;
         return 0;
     }
 
@@ -874,7 +904,7 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
     }
 
     /* ---- TX 模式切换 ---- */
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
     case MK_UART_IOC_SET_TX_MODE:
         if (!arg) return -EINVAL;
         if (mk_access_ok(VERIFY_READ, arg, sizeof(int))) return -EFAULT;
@@ -912,7 +942,7 @@ static int uart_ioctl(void *priv, int cmd, void *arg)
         if (mk_access_ok(VERIFY_WRITE, arg, sizeof(int))) return -EFAULT;
         *(int *)arg = dev->irq_mode ? 1 : 0;
         return 0;
-#endif /* CONFIG_UART_INTERRUPT_TX */
+#endif /* UART_INTR_TX */
 
     default:
         return -ENOSYS;
@@ -949,11 +979,11 @@ static int uart_poll(void *priv, int events)
 
     if (events & POLLOUT)
     {
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
+#if UART_INTR_TX_ENABLED
         if (dev->irq_mode)
         {
             /* 中断模式：TX 环形缓冲区有空位即就绪 */
-            if (dev->tx_count < CONFIG_UART_TX_BUF_SIZE)
+            if (dev->tx_count < dev->tx_buf_size)
             {
                 revents |= POLLOUT;
             }
@@ -986,44 +1016,19 @@ static const mk_chardev_ops_t uart_ops = {
  * 各 USART 设备静态实例与缓冲区
  * ================================================================ */
 
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART1)
-
-#define UART0_RX_POOL_SIZE  CONFIG_UART_RX_BUF_SIZE
-
-static uart_dev_t uart0_dev_data;
-static uint8_t uart0_rx_pool[UART0_RX_POOL_SIZE];
-
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-static uint8_t uart0_tx_buf[CONFIG_UART_TX_BUF_SIZE];
+/* 由设备树 MK_HT_DRIVER_FOREACH 展开 — 仅编译 enabled 的实例 */
+/* 缓冲区大小从 per-USART 设备树属性获取，编译时常量，无运行时开销 */
+#if UART_INTR_TX_ENABLED
+#define MK_UART_INST_DECLARE(_id) \
+    static uart_dev_t MK_CAT(uart, _id, _dev_data); \
+    static uint8_t MK_CAT(uart, _id, _rx_pool)[MK_UART_RX_BUF_SIZE(_id)]; \
+    static uint8_t MK_CAT(uart, _id, _tx_buf)[MK_UART_TX_BUF_SIZE(_id)]
+#else
+#define MK_UART_INST_DECLARE(_id) \
+    static uart_dev_t MK_CAT(uart, _id, _dev_data); \
+    static uint8_t MK_CAT(uart, _id, _rx_pool)[MK_UART_RX_BUF_SIZE(_id)]
 #endif
-
-#endif /* CONFIG_DRV_UART_STM32_USART1 */
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART2)
-
-#define UART1_RX_POOL_SIZE  CONFIG_UART_RX_BUF_SIZE
-
-static uart_dev_t uart1_dev_data;
-static uint8_t uart1_rx_pool[UART1_RX_POOL_SIZE];
-
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-static uint8_t uart1_tx_buf[CONFIG_UART_TX_BUF_SIZE];
-#endif
-
-#endif /* CONFIG_DRV_UART_STM32_USART2 */
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART3)
-
-#define UART2_RX_POOL_SIZE  CONFIG_UART_RX_BUF_SIZE
-
-static uart_dev_t uart2_dev_data;
-static uint8_t uart2_rx_pool[UART2_RX_POOL_SIZE];
-
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-static uint8_t uart2_tx_buf[CONFIG_UART_TX_BUF_SIZE];
-#endif
-
-#endif /* CONFIG_DRV_UART_STM32_USART3 */
+MK_HT_DRIVER_FOREACH(MK_UART_INST_DECLARE);
 
 /* ================================================================
  * 单个设备初始化
@@ -1038,9 +1043,10 @@ static uint8_t uart2_tx_buf[CONFIG_UART_TX_BUF_SIZE];
 static void uart_dev_init_one(uart_dev_t *dev, int id, const char *name,
                               USART_TypeDef *usart, int irq_inx,
                               const mk_uart_pin_desc_t *pins, int pin_count,
+                              mk_uart_config_t cfg,
                               uint8_t *rx_pool, size_t rx_pool_size
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-                              , uint8_t *tx_buf
+#if UART_INTR_TX_ENABLED
+                              , uint8_t *tx_buf, int tx_buf_size
 #endif
                               )
 {
@@ -1050,12 +1056,13 @@ static void uart_dev_init_one(uart_dev_t *dev, int id, const char *name,
     dev->irq_inx  = irq_inx;
     dev->pins     = pins;
     dev->pin_count = pin_count;
-    dev->cur_config = uart_default_config;
+    dev->cur_config = cfg;
     dev->irq_mode = FALSE;
     dev->irq_allocated = FALSE;
     dev->hw_configured = FALSE;
     dev->flags    = 0;
     dev->rx_mq_pool = rx_pool;
+    dev->rx_buf_size = (int)rx_pool_size;
 
     /* 嵌入式 chardev 初始化 */
     dev->dev.name = name;
@@ -1066,11 +1073,12 @@ static void uart_dev_init_one(uart_dev_t *dev, int id, const char *name,
     (void)mk_mq_init(&dev->rx_mq, rx_pool, rx_pool_size,
                   rx_pool_size, 1);
 
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-    dev->tx_buf   = tx_buf;
-    dev->tx_head  = 0;
-    dev->tx_tail  = 0;
-    dev->tx_count = 0;
+#if UART_INTR_TX_ENABLED
+    dev->tx_buf      = tx_buf;
+    dev->tx_buf_size = tx_buf_size;
+    dev->tx_head     = 0;
+    dev->tx_tail     = 0;
+    dev->tx_count    = 0;
     mk_sem_init(&dev->tx_done, 0, 1);
 #endif
 
@@ -1090,39 +1098,27 @@ static void uart_dev_init_one(uart_dev_t *dev, int id, const char *name,
  */
 static void uart_init(void)
 {
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART1)
-    uart_dev_init_one(&uart0_dev_data, 0, "uart0",
-                      USART1, USART1_IRQ_INX,
-                      usart1_pins, (int)ARRARY_LEN(usart1_pins),
-                      uart0_rx_pool, sizeof(uart0_rx_pool)
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-                      , uart0_tx_buf
+#if UART_INTR_TX_ENABLED
+#define MK_UART_INIT_ONE(_id) \
+    uart_dev_init_one(&MK_CAT(uart, _id, _dev_data), _id, \
+        "uart" MK_STR(_id), \
+        (USART_TypeDef *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0), \
+        (int)MK_HT_DRIVER_PROP_ELEM(_id, irq, 0, 0), \
+        MK_CAT(uart_pins_, _id), (int)ARRARY_LEN(MK_CAT(uart_pins_, _id)), \
+        MK_UART_PER_INST_CONFIG(_id), \
+        MK_CAT(uart, _id, _rx_pool), sizeof(MK_CAT(uart, _id, _rx_pool)), \
+        MK_CAT(uart, _id, _tx_buf), MK_UART_TX_BUF_SIZE(_id))
+#else
+#define MK_UART_INIT_ONE(_id) \
+    uart_dev_init_one(&MK_CAT(uart, _id, _dev_data), _id, \
+        "uart" MK_STR(_id), \
+        (USART_TypeDef *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0), \
+        (int)MK_HT_DRIVER_PROP_ELEM(_id, irq, 0, 0), \
+        MK_CAT(uart_pins_, _id), (int)ARRARY_LEN(MK_CAT(uart_pins_, _id)), \
+        MK_UART_PER_INST_CONFIG(_id), \
+        MK_CAT(uart, _id, _rx_pool), sizeof(MK_CAT(uart, _id, _rx_pool)))
 #endif
-                      );
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART2)
-    uart_dev_init_one(&uart1_dev_data, 1, "uart1",
-                      USART2, USART2_IRQ_INX,
-                      usart2_pins, (int)ARRARY_LEN(usart2_pins),
-                      uart1_rx_pool, sizeof(uart1_rx_pool)
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-                      , uart1_tx_buf
-#endif
-                      );
-#endif
-
-#if IS_ENABLED(CONFIG_DRV_UART_STM32_USART3)
-    uart_dev_init_one(&uart2_dev_data, 2, "uart2",
-                      USART3, USART3_IRQ_INX,
-                      usart3_pins, (int)ARRARY_LEN(usart3_pins),
-                      uart2_rx_pool, sizeof(uart2_rx_pool)
-#if IS_ENABLED(CONFIG_UART_INTERRUPT_TX)
-                      , uart2_tx_buf
-#endif
-                      );
-#endif
+    MK_HT_DRIVER_FOREACH(MK_UART_INIT_ONE);
 }
 
 MK_INIT_HIGH_HAD(uart_init);

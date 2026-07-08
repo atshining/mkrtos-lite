@@ -36,11 +36,20 @@
 
 #include <stm32f2xx_flash.h>
 
+/* HardTree 设备树集成 */
+#define MK_HT_COMPAT  st_stm32_flash
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+#define FLASH_NODE  MK_HT_INST(st_stm32_flash, 0)
+
 /* ================================================================
  * Flash 几何参数
  * ================================================================ */
 
-#define FLASH_BASE          ((uint32_t)0x08000000)
+/* 编译时验证：设备树 Flash 基址与 BSP 宏一致 */
+_Static_assert((uint32_t)MK_HT_NODE_PROP_ELEM(FLASH_NODE, reg, 0, 0) == FLASH_BASE,
+               "Device tree Flash base != BSP FLASH_BASE");
+
 #define FLASH_SIZE          CONFIG_SYS_TEXT_SIZE  /* from Kconfig, default 1MB */
 
 /*

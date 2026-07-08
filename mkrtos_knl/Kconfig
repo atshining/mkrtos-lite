@@ -482,24 +482,8 @@ menu "BLKDEV config"
             blkdev framework.
 
             Capacity is auto-detected by reading JEDEC ID at init time
-            (supports W25Q16/32/64/128/256). Falls back to
-            CONFIG_W25QXX_FLASH_SIZE_MB for unrecognized devices.
-
-    config W25QXX_FLASH_SIZE_MB
-        int "W25Qxx fallback flash capacity (MB)"
-        depends on DRV_W25QXX
-        default 16
-        help
-            Fallback flash capacity when JEDEC ID is unrecognized.
-            Default 16 MB (W25Q128).
-
-    config W25QXX_GPIO_CS
-        bool "Use GPIO for manual CS (Chip Select) control"
-        depends on DRV_W25QXX && GPIO
-        default n
-        help
-            Manually control the CS pin via GPIO instead of relying
-            on the SPI framework's Software NSS mode.
+            (supports W25Q16/32/64/128/256). Falls back to the device
+            tree 'size' property (in bytes) for unrecognized devices.
 
             Enable this for real hardware where the SPI NSS pin does
             not reliably assert/deassert between transfers, or when
@@ -509,23 +493,7 @@ menu "BLKDEV config"
             When enabled, the CS pin is configured as a GPIO output
             and manually toggled around each SPI command sequence.
 
-    config W25QXX_CS_GPIO_PORT
-        string "CS GPIO port name"
-        depends on W25QXX_GPIO_CS
-        default "gpioB"
-        help
-            GPIO port name for the CS pin.
-            For SPI2 (spi1), the NSS pin is PB12 → "gpioB".
-
-    config W25QXX_CS_GPIO_PIN
-        int "CS GPIO pin number"
-        depends on W25QXX_GPIO_CS
-        default 12
-        help
-            GPIO pin number for the CS pin.
-            For SPI2 (spi1), the NSS pin is PB12 → 12.
 endmenu
-
 menu "Shell config"
     config SHELL
         bool "Enable Letter Shell"
@@ -665,53 +633,8 @@ menu "UART config"
             GPIO pin configuration uses the GPIO subsystem (gpio_core)
             and is deferred to chardev open() time.
 
-    config DRV_UART_STM32_USART1
-        bool "Enable USART1 (/dev/uart0)"
-        depends on DRV_UART_STM32
-        depends on DRV_GPIO_STM32_GPIOA
-        default y
-        help
-            Enable USART1. Default pins: PA9 (TX), PA10 (RX), AF7.
-            USART1 is on APB2 and is the default console port.
-
-    config DRV_UART_STM32_USART2
-        bool "Enable USART2 (/dev/uart1)"
-        depends on DRV_UART_STM32
-        depends on DRV_GPIO_STM32_GPIOA
-        default n
-        help
-            Enable USART2. Default pins: PA2 (TX), PA3 (RX), AF7.
-            USART2 is on APB1.
-
-    config DRV_UART_STM32_USART3
-        bool "Enable USART3 (/dev/uart2)"
-        depends on DRV_UART_STM32
-        depends on DRV_GPIO_STM32_GPIOB
-        default n
-        help
-            Enable USART3. Default pins: PB10 (TX), PB11 (RX), AF7.
-            USART3 is on APB1.
-
-    config UART_RX_BUF_SIZE
-        int "UART RX buffer size per instance (bytes)"
-        depends on UART
-        default 256
-        help
-            Number of bytes each UART can buffer in its RX message queue.
-            Increase for high-throughput applications, decrease to save RAM.
-            Each enabled USART allocates UART_RX_BUF_SIZE bytes for RX.
-
-    config UART_TX_BUF_SIZE
-        int "UART TX ring buffer size per instance (bytes)"
-        depends on UART && UART_INTERRUPT_TX
-        default 256
-        help
-            Size of the TX ring buffer for interrupt-driven transmission.
-            Should be large enough to hold the largest single write
-            (e.g. Ymodem 1K packet = 1029 bytes).
-
-            Each enabled USART in interrupt TX mode allocates
-            UART_TX_BUF_SIZE bytes for the TX ring buffer.
+            Buffer sizes (RX/TX) are configured per-instance in the
+            device tree via tx-buf-size / rx-buf-size properties.
 endmenu
 
 menu "SPI config"
@@ -739,30 +662,6 @@ menu "SPI config"
             data size (8/16-bit), CPOL/CPHA mode, bit order, and
             optional interrupt mode.
 
-    config DRV_SPI_STM32_SPI1
-        bool "Enable SPI1 bus (/dev/spi0)"
-        depends on DRV_SPI_STM32
-        default n
-        help
-            Enable SPI1 bus. Uses PA5 (SCK), PA6 (MISO), PA7 (MOSI),
-            PA4 (NSS) on AF5. SPI1 is on APB2.
-
-    config DRV_SPI_STM32_SPI2
-        bool "Enable SPI2 bus (/dev/spi1)"
-        depends on DRV_SPI_STM32
-        default n
-        help
-            Enable SPI2 bus. Uses PB13 (SCK), PB14 (MISO), PB15 (MOSI),
-            PB12 (NSS) on AF5. SPI2 is on APB1.
-
-    config DRV_SPI_STM32_SPI3
-        bool "Enable SPI3 bus (/dev/spi2)"
-        depends on DRV_SPI_STM32
-        default n
-        help
-            Enable SPI3 bus. Uses PB3 (SCK), PB4 (MISO), PB5 (MOSI),
-            PA15 (NSS) on AF6. SPI3 is on APB1.
-
     config SPI_INTERRUPT
         bool "Enable SPI interrupt-driven transfers"
         depends on SPI
@@ -773,14 +672,8 @@ menu "SPI config"
             When enabled, runtime switching between polling and interrupt
             mode is supported via SPI_IOC_SET_MODE ioctl.
 
-    config SPI_RX_BUF_SIZE
-        int "SPI RX buffer size per bus (bytes)"
-        depends on SPI
-        default 256
-        help
-            Number of bytes each SPI bus can buffer in its RX message queue.
-            Increase for high-throughput applications, decrease to save RAM.
-            Each enabled bus allocates (SPI_RX_BUF_SIZE × 1 byte) for RX.
+            Buffer size is configured per-instance in the device tree
+            via the rx-buf-size property.
 
     config SPI_TX_DONE_QUEUE_SIZE
         int "SPI TX completion queue size per bus"
@@ -827,29 +720,7 @@ menu "I2C config"
             fast (400 kHz) modes, 7-bit and 10-bit addressing,
             and optional interrupt-driven transfers.
 
-    config DRV_I2C_STM32_I2C1
-        bool "Enable I2C1 bus (/dev/i2c0)"
-        depends on DRV_I2C_STM32
-        default n
-        help
-            Enable I2C1 bus. Uses PB6 (SCL), PB7 (SDA) on AF4.
-
-    config DRV_I2C_STM32_I2C2
-        bool "Enable I2C2 bus (/dev/i2c1)"
-        depends on DRV_I2C_STM32
-        default n
-        help
-            Enable I2C2 bus. Uses PB10 (SCL), PB11 (SDA) on AF4.
-
-    config DRV_I2C_STM32_I2C3
-        bool "Enable I2C3 bus (/dev/i2c2)"
-        depends on DRV_I2C_STM32
-        default n
-        help
-            Enable I2C3 bus. Uses PA8 (SCL), PC9 (SDA) on AF4.
-            Note: SCL and SDA are on different GPIO ports.
 endmenu
-
 menu "GPIO config"
     config GPIO
         bool "Enable GPIO subsystem"
@@ -881,70 +752,7 @@ menu "GPIO config"
             Supports pin mode configuration, read/write/toggle,
             pull-up/pull-down, and output speed settings.
 
-    config DRV_GPIO_STM32_GPIOA
-        bool "Enable GPIOA port (/dev/gpioA)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOA port (pins 0-15) as /dev/gpioA.
-
-    config DRV_GPIO_STM32_GPIOB
-        bool "Enable GPIOB port (/dev/gpioB)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOB port (pins 0-15) as /dev/gpioB.
-
-    config DRV_GPIO_STM32_GPIOC
-        bool "Enable GPIOC port (/dev/gpioC)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOC port (pins 0-15) as /dev/gpioC.
-
-    config DRV_GPIO_STM32_GPIOD
-        bool "Enable GPIOD port (/dev/gpioD)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOD port (pins 0-15) as /dev/gpioD.
-
-    config DRV_GPIO_STM32_GPIOE
-        bool "Enable GPIOE port (/dev/gpioE)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOE port (pins 0-15) as /dev/gpioE.
-
-    config DRV_GPIO_STM32_GPIOF
-        bool "Enable GPIOF port (/dev/gpioF)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOF port (pins 0-15) as /dev/gpioF.
-
-    config DRV_GPIO_STM32_GPIOG
-        bool "Enable GPIOG port (/dev/gpioG)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOG port (pins 0-15) as /dev/gpioG.
-
-    config DRV_GPIO_STM32_GPIOH
-        bool "Enable GPIOH port (/dev/gpioH)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOH port (pins 0-15) as /dev/gpioH.
-
-    config DRV_GPIO_STM32_GPIOI
-        bool "Enable GPIOI port (/dev/gpioI)"
-        depends on DRV_GPIO_STM32
-        default n
-        help
-            Enable GPIOI port (pins 0-15) as /dev/gpioI.
 endmenu
-
 menu "Display config"
     config DISP
         bool "Enable Display subsystem"

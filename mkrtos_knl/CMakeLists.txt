@@ -67,6 +67,39 @@ endif()
 # 导出为 CACHE 变量，供 mkrtos_modules 使用（架构相关头文件路径）
 set(MKRTOS_ARCH_STRIP ${CONFIG_ARCH_STRIP} CACHE INTERNAL "Architecture subdirectory name")
 
+# ================================================================
+# HardTree 设备树编译 (.hts → mk_hardgen.h)
+# ================================================================
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+set(DTS_INPUT  ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/${CONFIG_BOARD_NAME}/dts/${CONFIG_BOARD_NAME}.hts)
+set(HARDGEN_OUTPUT ${CMAKE_BINARY_DIR}/generated/mk_hardgen.h)
+
+# 收集 HTC 编译器源文件列表（用于 DEPENDS）
+file(GLOB_RECURSE HTC_SOURCES
+    ${CMAKE_SOURCE_DIR}/mkrtos_tool/htc/*.py
+)
+
+add_custom_command(
+    OUTPUT ${HARDGEN_OUTPUT}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/generated
+    COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_SOURCE_DIR}/mkrtos_tool/htc_compile.py
+        -i ${DTS_INPUT}
+        -o ${HARDGEN_OUTPUT}
+    DEPENDS ${DTS_INPUT} ${HTC_SOURCES}
+        ${CMAKE_SOURCE_DIR}/mkrtos_tool/htc_compile.py
+    COMMENT "HTC: Compiling device tree → mk_hardgen.h"
+)
+
+# 虚拟目标 — 所有库依赖此目标，确保设备树先生成
+add_custom_target(hardgen DEPENDS ${HARDGEN_OUTPUT})
+
+# 将生成目录加入 include path（驱动通过 #include "htree/..." 引用时能找到 mk_hardgen.h）
+include_directories(${CMAKE_BINARY_DIR}/generated)
+
+
+
 include_directories(
     ${CMAKE_CURRENT_LIST_DIR}/inc/
     ${CMAKE_CURRENT_LIST_DIR}/inc/knl/
@@ -90,6 +123,11 @@ endif()
 if(CONFIG_KNL_TEST)
 add_subdirectory(test)
 endif()
+
+	# 所有库依赖 hardgen（设备树头文件）
+	add_dependencies(arch hardgen)
+	add_dependencies(knl hardgen)
+	add_dependencies(drv hardgen)
 
 add_executable(mkrtos.elf
    ${deps}
