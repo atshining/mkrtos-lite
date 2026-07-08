@@ -13,9 +13,9 @@ backend-ready semantic node records.
 """
 
 from ..common import ArrayMode, ArrayValue, Diagnostics, ErrorCode, \
-    NodeDecl, PropertyDecl, RootNode, SourceSpan, STATUS_DISABLED, \
-    STATUS_OKAY, VALID_STATUS_VALUES, StringValue, ValueExpr, \
-    parse_priority_status
+    NodeDecl, OverlayNode, PropertyDecl, RootNode, SourceSpan, \
+    STATUS_DISABLED, STATUS_OKAY, VALID_STATUS_VALUES, StringValue, \
+    ValueExpr, parse_priority_status
 from dataclasses import dataclass, field
 from collections import OrderedDict
 
@@ -85,6 +85,10 @@ class SemanticBuilder:
             for child in root.children:
                 self._add_node(child, tree, parent_path="/",
                                parent_status=root_status)
+
+        # Apply overlay/extend blocks after all nodes are built
+        for root in roots:
+            self._apply_overlays(tree, root.overlays)
 
         return tree
 
@@ -262,6 +266,22 @@ class SemanticBuilder:
                        prop.value.span or prop.span)
         return self.STATUS_DISABLED
 
+    def _get_status_value(self, prop: PropertyDecl) -> str | None:
+        """Extract status from a PropertyDecl for overlay status updates."""
+        if not isinstance(prop.value, StringValue):
+            return None
+        value = prop.value.value
+        if value in self.VALID_STATUS_VALUES:
+            return value
+        if value.startswith("prio(") and value.endswith(")"):
+            try:
+                priority = parse_priority_status(value)
+                if priority is not None and 0 <= priority <= 9:
+                    return value
+            except ValueError:
+                pass
+        return None
+
     def _extract_compatible(self, path: str, node: NodeDecl) -> list[str]:
         """Extract normalized compatible strings from a node property."""
         prop = node.get_property(self.PROP_COMPATIBLE)
@@ -304,6 +324,148 @@ class SemanticBuilder:
             value.span or prop.span,
         )
         return []
+
+    def _apply_overlays(self, tree: HardTree,
+                        overlays: list[OverlayNode]) -> None:
+        """Apply all overlay nodes to the target semantic tree."""
+        for overlay in overlays:
+            self._apply_one_overlay(tree, overlay)
+
+    def _apply_one_overlay(self, tree: HardTree,
+                           overlay: OverlayNode) -> None:
+        """Resolve one overlay's target and merge its contents into the tree."""
+        # Resolve target path
+        if overlay.target_type == "label":
+            target_path = tree.labels.get(overlay.target)
+            if target_path is None:
+                self._error_at(ErrorCode.UNDEFINED_OVERLAY_TARGET,
+                               f"undefined overlay target label: "
+                               f"&{overlay.target}",
+                               overlay.span)
+                return
+        else:
+            target_path = overlay.target
+
+        node = tree.nodes_by_path.get(target_path)
+        if node is None:
+            self._error_at(ErrorCode.UNDEFINED_OVERLAY_TARGET,
+                           f"overlay target not found: {target_path}",
+                           overlay.span)
+            return
+
+        # Add new label alias for the target node when specified
+        if overlay.new_label:
+            if overlay.new_label in tree.labels:
+                self._error_at(ErrorCode.DUPLICATE_LABEL,
+                               f"duplicate label: {overlay.new_label}",
+                               overlay.span)
+            else:
+                tree.labels[overlay.new_label] = target_path
+                if node.label is None:
+                    node.label = overlay.new_label
+
+        # Delete specified properties (no error when absent)
+        for prop_name in overlay.del_props:
+            node.properties[:] = [p for p in node.properties
+                                  if p.name != prop_name]
+
+        # Delete specified child nodes by name (no error when absent)
+        for child_name in overlay.del_nodes:
+            for child_path in list(node.children):
+                child_node = tree.nodes_by_path.get(child_path)
+                if child_node is not None:
+                    # Match name@address (Zephyr PROPNODENAME compat)
+                    full_name = child_node.name
+                    if child_node.address:
+                        full_name = f"{full_name}@{child_node.address}"
+                    if full_name == child_name:
+                        node.children.remove(child_path)
+                        break
+
+        # Merge properties (overwrite existing, append new)
+        for prop in overlay.properties:
+            node.properties[:] = [p for p in node.properties
+                                  if p.name != prop.name]
+            node.properties.append(
+                NodeProperty(prop.name, prop.value, prop.span))
+
+            # Update effective_status when status is overridden by overlay
+            if prop.name == self.PROP_STATUS:
+                new_status = self._get_status_value(prop)
+                if new_status is not None:
+                    node.declared_status = new_status
+                    node.effective_status = new_status
+
+        # Merge children (recursive merge for existing, add for new)
+        for child in overlay.children:
+            self._merge_child(tree, node, child, target_path)
+
+    def _merge_child(self, tree: HardTree, parent_node: HardNode,
+                     child_decl: NodeDecl, parent_path: str) -> None:
+        """Merge one overlay child into the target tree node, recursively."""
+        segment = self._path_segment(child_decl)
+        child_path = f"{parent_path}/{segment}"
+
+        existing = tree.nodes_by_path.get(child_path)
+        if existing is not None:
+            # Recursively merge properties into existing node
+            for prop in child_decl.properties:
+                existing.properties[:] = [p for p in existing.properties
+                                          if p.name != prop.name]
+                existing.properties.append(
+                    NodeProperty(prop.name, prop.value, prop.span))
+            for sub_child in child_decl.children:
+                self._merge_child(tree, existing, sub_child, child_path)
+            if child_decl.label:
+                if child_decl.label in tree.labels:
+                    self._error_at(ErrorCode.DUPLICATE_LABEL,
+                                   f"duplicate label: {child_decl.label}",
+                                   child_decl.span)
+                else:
+                    tree.labels[child_decl.label] = child_path
+            return
+
+        # Add brand-new child node
+        self._verify_unique_properties(child_decl)
+        declared_status = self._get_status(child_decl)
+        if parent_node.effective_status == self.STATUS_DISABLED:
+            if declared_status != self.STATUS_DISABLED:
+                self._warn_at(
+                    ErrorCode.CHILD_OF_DISABLED_NODE,
+                    f"node '{child_path}' inherits disabled status "
+                    f"from its parent",
+                    child_decl.span,
+                )
+            effective_status = self.STATUS_DISABLED
+        else:
+            effective_status = declared_status
+
+        hard_node = HardNode(
+            path=child_path,
+            name=child_decl.name,
+            label=child_decl.label,
+            address=child_decl.address,
+            declared_status=declared_status,
+            effective_status=effective_status,
+            span=child_decl.span,
+            parent_path=parent_path,
+            compatible=self._extract_compatible(child_path, child_decl),
+            properties=self._copy_properties(child_decl.properties),
+        )
+        tree.nodes_by_path[child_path] = hard_node
+        parent_node.children.append(child_path)
+
+        if child_decl.label:
+            if child_decl.label in tree.labels:
+                self._error_at(ErrorCode.DUPLICATE_LABEL,
+                               f"duplicate label: {child_decl.label}",
+                               child_decl.span)
+            else:
+                tree.labels[child_decl.label] = child_path
+
+        # Recursively add grandchildren
+        for grandchild in child_decl.children:
+            self._merge_child(tree, hard_node, grandchild, child_path)
 
     def _error_at(self, code: ErrorCode, message: str,
                   span: SourceSpan | None) -> None:

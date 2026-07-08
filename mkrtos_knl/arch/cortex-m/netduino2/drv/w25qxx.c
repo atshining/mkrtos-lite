@@ -85,7 +85,7 @@
 #define W25Q_BLOCK_SIZE             4096
 
 /* SPI 总线配置 */
-#define W25Q_SPI_BUS_NAME           "spi1"  /* SPI2 硬件 */
+#define W25Q_SPI_BUS_NAME           MK_HT_NODE_PROP(W25QXX_NODE, bus)
 
 /* ================================================================
  * 自定义 IOCTL 命令
@@ -886,9 +886,9 @@ static void w25qxx_init(void)
     ret = w25qxx_detect_capacity(&capacity, &model);
     if (ret < 0)
     {
-        capacity = (uint32_t)CONFIG_W25QXX_FLASH_SIZE_MB * 1024 * 1024;
+        capacity = (uint32_t)MK_HT_NODE_PROP_ELEM(W25QXX_NODE, size, 0, 0);
         mk_printk("w25qxx: using fallback capacity %u MB\n",
-               (unsigned int)CONFIG_W25QXX_FLASH_SIZE_MB);
+               (unsigned int)(MK_HT_NODE_PROP_ELEM(W25QXX_NODE, size, 0, 0) / (1024 * 1024)));
     }
     else
     {

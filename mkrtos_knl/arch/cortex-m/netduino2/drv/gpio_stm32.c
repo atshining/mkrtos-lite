@@ -23,6 +23,7 @@
 #define MK_HT_COMPAT  st_stm32_gpio
 #include "htree/mk_hardtree.h"
 #include "htree/mk_hardtree_driver.h"
+#include "htree/mk_ht_gpio.h"
 
 #include "gpio_stm32_fast.h"
 
@@ -33,34 +34,33 @@
 #include <misc.h>
 
 /* ================================================================
- * 端口常量
+ * 端口常量 — 由设备树 MK_HT_DRIVER_FOREACH 展开，不再硬编码
  * ================================================================ */
 
-#define STM32_GPIO_MAX_CHIPS  9 /* GPIOA ~ GPIOI */
+/*
+ * STM32F2xx GPIO RCC 使能位与端口索引存在恒等映射：
+ *   chip_id=0 (GPIOA) -> RCC_AHB1Periph_GPIOA = 0x01 = 1<<0
+ *   chip_id=1 (GPIOB) -> RCC_AHB1Periph_GPIOB = 0x02 = 1<<1
+ *   ...
+ * 因此 RCC 时钟使能可通过 1UL << chip->chip_id 直接计算，
+ * 无需硬编码数组或设备树时钟属性。
+ *
+ * EXTI port source 同理：EXTI_PortSourceGPIOx 恒等于 chip_id。
+ */
 
-/** 端口名称与硬件基址对照表 */
-static const char *stm32_gpio_names[STM32_GPIO_MAX_CHIPS] = {
-    "gpioA", "gpioB", "gpioC", "gpioD", "gpioE",
-    "gpioF", "gpioG", "gpioH", "gpioI"
-};
+/* 编译时验证 RCC 位映射假设 */
+_Static_assert(RCC_AHB1Periph_GPIOA == 0x00000001UL, "GPIOA RCC bit != 1");
+_Static_assert(RCC_AHB1Periph_GPIOB == 0x00000002UL, "GPIOB RCC bit != 2");
+_Static_assert(RCC_AHB1Periph_GPIOC == 0x00000004UL, "GPIOC RCC bit != 4");
+_Static_assert(RCC_AHB1Periph_GPIOD == 0x00000008UL, "GPIOD RCC bit != 8");
+_Static_assert(RCC_AHB1Periph_GPIOH == 0x00000080UL, "GPIOH RCC bit != 128");
 
-static GPIO_TypeDef *stm32_gpio_bases[STM32_GPIO_MAX_CHIPS] = {
-    GPIOA, GPIOB, GPIOC, GPIOD, GPIOE,
-    GPIOF, GPIOG, GPIOH, GPIOI
-};
+/* 验证 EXTI port source 恒等映射 */
+_Static_assert(EXTI_PortSourceGPIOA == 0x00, "EXTI GPIOA port source != 0");
+_Static_assert(EXTI_PortSourceGPIOB == 0x01, "EXTI GPIOB port source != 1");
+_Static_assert(EXTI_PortSourceGPIOC == 0x02, "EXTI GPIOC port source != 2");
 
-static uint32_t stm32_gpio_rcc[STM32_GPIO_MAX_CHIPS] = {
-    RCC_AHB1Periph_GPIOA, RCC_AHB1Periph_GPIOB, RCC_AHB1Periph_GPIOC,
-    RCC_AHB1Periph_GPIOD, RCC_AHB1Periph_GPIOE, RCC_AHB1Periph_GPIOF,
-    RCC_AHB1Periph_GPIOG, RCC_AHB1Periph_GPIOH, RCC_AHB1Periph_GPIOI
-};
-
-/* SYSCFG 端口源映射 */
-static uint8_t stm32_gpio_port_sources[STM32_GPIO_MAX_CHIPS] = {
-    EXTI_PortSourceGPIOA, EXTI_PortSourceGPIOB, EXTI_PortSourceGPIOC,
-    EXTI_PortSourceGPIOD, EXTI_PortSourceGPIOE, EXTI_PortSourceGPIOF,
-    EXTI_PortSourceGPIOG, EXTI_PortSourceGPIOH, EXTI_PortSourceGPIOI
-};
+#define STM32_GPIO_MAX_CHIPS  MK_HT_DRIVER_NUM() /* 由设备树决定 */
 
 /* ================================================================
  * EXTI 中断管理
@@ -434,7 +434,7 @@ static int stm32_gpio_init(mk_gpio_chip_t *chip)
         return -EINVAL;
     }
 
-    RCC_AHB1PeriphClockCmd(stm32_gpio_rcc[chip->chip_id], ENABLE);
+    RCC_AHB1PeriphClockCmd(1UL << chip->chip_id, ENABLE);
 
     return 0;
 }
@@ -449,7 +449,7 @@ static void stm32_gpio_deinit(mk_gpio_chip_t *chip)
         return;
     }
 
-    RCC_AHB1PeriphClockCmd(stm32_gpio_rcc[chip->chip_id], DISABLE);
+    RCC_AHB1PeriphClockCmd(1UL << chip->chip_id, DISABLE);
 }
 
 /**
@@ -642,7 +642,7 @@ static int stm32_gpio_intr_enable(mk_gpio_chip_t *chip, uint8_t pin,
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_SYSCFG, ENABLE);
 
     /* 配置 SYSCFG：将 GPIO 端口映射到 EXTI 线 */
-    SYSCFG_EXTILineConfig(stm32_gpio_port_sources[chip->chip_id], pin);
+    SYSCFG_EXTILineConfig(chip->chip_id, pin);
 
     /* 配置 EXTI */
     exti_init.EXTI_Line    = (uint32_t)pin_mask;
@@ -731,36 +731,23 @@ static const mk_gpio_chip_ops_t stm32_gpio_ops = {
 };
 
 /* ================================================================
- * 各 GPIO 端口静态实例
+ * 各 GPIO 端口静态实例 — 由设备树 MK_HT_DRIVER_FOREACH 展开
  * ================================================================ */
 
-static mk_gpio_chip_t gpioa_chip;
-
-static mk_gpio_chip_t gpiob_chip;
-
-static mk_gpio_chip_t gpioc_chip;
-
-static mk_gpio_chip_t gpiod_chip;
-
-static mk_gpio_chip_t gpioe_chip;
-
-static mk_gpio_chip_t gpiof_chip;
-
-static mk_gpio_chip_t gpiog_chip;
-
-static mk_gpio_chip_t gpioh_chip;
-
-static mk_gpio_chip_t gpioi_chip;
+#define MK_GPIO_CHIP_DECLARE(_id) \
+    static mk_gpio_chip_t MK_CAT(gpio_chip_, _id);
+MK_HT_DRIVER_FOREACH(MK_GPIO_CHIP_DECLARE);
 
 /* ================================================================
  * 单端口初始化辅助
  * ================================================================ */
 
-static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id)
+static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id,
+                                const char *name, void *hw_base)
 {
     chip->chip_id = (uint8_t)id;
-    chip->name    = stm32_gpio_names[id];
-    chip->hw_base = (void *)stm32_gpio_bases[id];
+    chip->name    = name;
+    chip->hw_base = hw_base;
     chip->ops     = &stm32_gpio_ops;
     chip->flags   = 0;
 
@@ -774,23 +761,11 @@ static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id)
 
 static void gpio_stm32_init(void)
 {
-    gpio_chip_init_one(&gpioa_chip, 0);
-
-    gpio_chip_init_one(&gpiob_chip, 1);
-
-    gpio_chip_init_one(&gpioc_chip, 2);
-
-    gpio_chip_init_one(&gpiod_chip, 3);
-
-    gpio_chip_init_one(&gpioe_chip, 4);
-
-    gpio_chip_init_one(&gpiof_chip, 5);
-
-    gpio_chip_init_one(&gpiog_chip, 6);
-
-    gpio_chip_init_one(&gpioh_chip, 7);
-
-    gpio_chip_init_one(&gpioi_chip, 8);
+#define MK_GPIO_INIT_ONE(_id) \
+    gpio_chip_init_one(&MK_CAT(gpio_chip_, _id), _id, \
+        MK_HT_DRIVER_PROP(_id, label), \
+        (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0))
+    MK_HT_DRIVER_FOREACH(MK_GPIO_INIT_ONE);
 }
 
 MK_INIT_HIGH_HAD(gpio_stm32_init);

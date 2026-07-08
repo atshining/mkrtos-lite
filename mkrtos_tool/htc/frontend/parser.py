@@ -23,6 +23,7 @@ from ..common import (
     IdentifierValue,
     NodeDecl,
     NumberValue,
+    OverlayNode,
     PropertyDecl,
     ReferenceValue,
     RootNode,
@@ -67,7 +68,15 @@ class Parser:
                      "expected '{' after '/'")
         properties: list[PropertyDecl] = []
         children: list[NodeDecl] = []
+        overlays: list[OverlayNode] = []
         while not self._check(TokenType.RBRACE, TokenType.EOF):
+            # Overlay: &label { } or &{/path} { }
+            if self._check(TokenType.AMPERSAND):
+                overlay = self._parse_overlay()
+                if overlay is not None:
+                    overlays.append(overlay)
+                continue
+
             if not self._check(TokenType.IDENTIFIER):
                 token = self._peek()
                 self._error(ErrorCode.INVALID_NODE_DECL,
@@ -81,6 +90,13 @@ class Parser:
                 self._sync()
                 continue
 
+            # Check for "new_label: &existing_label { }" overlay syntax
+            if self._starts_overlay_with_label():
+                overlay = self._parse_overlay_with_label()
+                if overlay is not None:
+                    overlays.append(overlay)
+                continue
+
             if self._starts_property():
                 prop = self._parse_property()
                 if prop is not None:
@@ -92,7 +108,10 @@ class Parser:
                 children.append(node)
         self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
                      "expected '}' to close root node")
+        # Optional semicolon after '}' for compatibility
+        self._match(TokenType.SEMICOLON)
         return RootNode(properties=properties, children=children,
+                        overlays=overlays,
                         span=slash.span if slash else None)
 
     def _parse_node(self) -> NodeDecl | None:
@@ -155,6 +174,8 @@ class Parser:
         # Expect '}'
         self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
                      f"expected '}}' to close node '{name_token.value}'")
+        # Optional semicolon after '}' for compatibility
+        self._match(TokenType.SEMICOLON)
         return NodeDecl(
             name=name_token.value,
             label=label,
@@ -163,6 +184,168 @@ class Parser:
             children=children,
             span=name_token.span,
         )
+
+    def _starts_overlay_with_label(self) -> bool:
+        """Return True when tokens look like ``new_label: &existing_label``."""
+        t0 = self._peek(0)
+        t1 = self._peek(1)
+        t2 = self._peek(2)
+        if t0 is None or t1 is None or t2 is None:
+            return False
+        return (t0.type == TokenType.IDENTIFIER
+                and t1.type == TokenType.COLON
+                and t2.type == TokenType.AMPERSAND)
+
+    def _parse_overlay_with_label(self) -> OverlayNode | None:
+        """Parse ``new_label: &existing_label { ... }`` overlay."""
+        label_token = self._advance()  # new_label identifier
+        self._expect(TokenType.COLON, ErrorCode.EXPECTED_TOKEN,
+                     "expected ':' after label in overlay")
+        return self._parse_overlay(new_label=label_token.value)
+
+    def _parse_overlay(self, new_label: str | None = None) -> OverlayNode | None:
+        """Parse ``&label { ... }`` or ``&{/path} { ... }`` overlay node."""
+        amp = self._expect(TokenType.AMPERSAND, ErrorCode.EXPECTED_AMPERSAND,
+                           "expected '&' for overlay")
+        if amp is None:
+            return None
+
+        # Path reference: &{/path/to/node}
+        if self._match(TokenType.LBRACE):
+            self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
+                         "expected '/' after '{' in overlay path reference")
+            parts = ["/"]
+            while not self._check(TokenType.RBRACE, TokenType.EOF):
+                if self._match(TokenType.SLASH):
+                    parts.append("/")
+                    continue
+                segment = self._parse_reference_segment(
+                    "expected identifier in overlay path reference")
+                if segment is None:
+                    return None
+                parts.append(segment)
+            self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
+                         "expected '}' to close overlay path reference")
+            target = "".join(parts)
+            target_type = "path"
+        else:
+            # Label reference: &label
+            label_token = self._expect(TokenType.IDENTIFIER,
+                                       ErrorCode.EXPECTED_IDENTIFIER,
+                                       "expected label name after '&'")
+            if label_token is None:
+                return None
+            target = label_token.value
+            target_type = "label"
+
+        # Parse the overlay block { ... }
+        self._expect(TokenType.LBRACE, ErrorCode.EXPECTED_LBRACE,
+                     "expected '{' to open overlay block")
+        props, children, del_props, del_nodes = self._parse_overlay_block()
+        self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
+                     "expected '}' to close overlay block")
+        # Optional semicolon after '}' for compatibility
+        self._match(TokenType.SEMICOLON)
+
+        return OverlayNode(
+            target=target,
+            target_type=target_type,
+            new_label=new_label,
+            properties=props,
+            children=children,
+            del_props=del_props,
+            del_nodes=del_nodes,
+            span=amp.span,
+        )
+
+    def _parse_overlay_block(self):
+        """Parse contents inside an overlay ``{ ... }`` block.
+
+        Returns:
+            Tuple of (properties, children, del_props, del_nodes).
+        """
+        properties: list[PropertyDecl] = []
+        children: list[NodeDecl] = []
+        del_props: list[str] = []
+        del_nodes: list[str] = []
+
+        while not self._check(TokenType.RBRACE, TokenType.EOF):
+            token = self._peek()
+            if token is None:
+                break
+
+            # /delete-node/ name; or /delete-property/ name;
+            if token.type == TokenType.SLASH:
+                directive = self._parse_delete_directive()
+                if directive is None:
+                    continue
+                keyword, name = directive
+                if keyword == "delete-node":
+                    del_nodes.append(name)
+                elif keyword == "delete-property":
+                    del_props.append(name)
+                continue
+
+            if token.type != TokenType.IDENTIFIER:
+                self._error(ErrorCode.INVALID_NODE_DECL,
+                            "expected property or child node in overlay block",
+                            token.span)
+                self._sync()
+                continue
+
+            # Property
+            if self._starts_property():
+                prop = self._parse_property()
+                if prop is not None:
+                    properties.append(prop)
+                continue
+
+            # Child node
+            child = self._parse_node()
+            if child is not None:
+                children.append(child)
+
+        return properties, children, del_props, del_nodes
+
+    def _parse_delete_directive(self):
+        """Parse ``/delete-node/ name;`` or ``/delete-property/ name;``.
+
+        Supports optional @address for delete-node (aligns with Zephyr dtlib
+        PROPNODENAME token handling).
+
+        Returns:
+            Tuple of (keyword, name) or None on error.
+        """
+        self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
+                     "expected '/' for delete directive")
+        keyword_token = self._expect(TokenType.IDENTIFIER,
+                                     ErrorCode.EXPECTED_IDENTIFIER,
+                                     "expected 'delete-node' or 'delete-property'")
+        if keyword_token is None:
+            self._sync()
+            return None
+        keyword = keyword_token.value
+        self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
+                     f"expected '/' after '{keyword}'")
+        name_token = self._expect(TokenType.IDENTIFIER,
+                                  ErrorCode.EXPECTED_IDENTIFIER,
+                                  "expected node or property name")
+        if name_token is None:
+            self._sync()
+            return None
+
+        # Support /delete-node/ name@address; (Zephyr PROPNODENAME compat)
+        name = name_token.value
+        if keyword == "delete-node" and self._match(TokenType.AT):
+            addr_token = self._expect(TokenType.NUMBER,
+                                       ErrorCode.EXPECTED_NUMBER,
+                                       "expected address after '@'")
+            if addr_token is not None:
+                name = f"{name}@{addr_token.value}"
+
+        self._expect(TokenType.SEMICOLON, ErrorCode.EXPECTED_SEMICOLON,
+                     f"expected ';' after /{keyword}/ {name}")
+        return (keyword, name)
 
     def _parse_property(self) -> PropertyDecl | None:
         """Parse a property assignment or bare property flag."""

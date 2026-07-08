@@ -54,4 +54,27 @@
             };
         };
     };
+
+    // RTC 绑定
+    st_stm32_rtc: st,stm32-rtc {
+        properties {
+            reg: reg { type = "int"; };
+        };
+    };
+
+    // 内部 Flash 绑定
+    st_stm32_flash: st,stm32-flash {
+        properties {
+            reg: reg { type = "int"; };
+            label: label { type = "string"; };
+        };
+    };
+
+    // 以太网绑定
+    stellaris_enet: stellaris,enet {
+        properties {
+            reg: reg { type = "int"; };
+            irq: irq { type = "int"; };
+        };
+    };
 };

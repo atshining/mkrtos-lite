@@ -1,7 +1,11 @@
 //
 // Netduino2 板级设备树 (STM32F205)
 //
-// 使能板载外设并指定引脚映射。
+// 模式:
+//   1. soc { #include "stm32f2xx.htsi" } — inline 引入 SoC 模板 (全部 disabled)
+//   2. &label { } — root 级覆盖使能并配置外设 (对齐 Zephyr 标准模式)
+//   3. 板载设备直接定义在 soc { } 内
+//
 // pinctrl-0 格式: <&gpiox pin af ...> 每组 [phandle pin af]
 //
 
@@ -15,165 +19,12 @@
 
     soc {
         // ============================================================
-        // GPIO (AHB1) — 使能全部 9 个端口
+        // SoC 外设模板 (全部 status = "disabled")
         // ============================================================
-
-        gpioa: gpio@0x40020000 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40020000>;
-            label = "gpioA";
-            ngpios = <16>;
-            port-source = <0x00>;
-            status = "okay";
-        }
-
-        gpiob: gpio@0x40020400 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40020400>;
-            label = "gpioB";
-            ngpios = <16>;
-            port-source = <0x01>;
-            status = "okay";
-        }
-
-        gpioc: gpio@0x40020800 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40020800>;
-            label = "gpioC";
-            ngpios = <16>;
-            port-source = <0x02>;
-            status = "okay";
-        }
-
-        gpiod: gpio@0x40020C00 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40020C00>;
-            label = "gpioD";
-            ngpios = <16>;
-            port-source = <0x03>;
-            status = "okay";
-        }
-
-        gpioe: gpio@0x40021000 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40021000>;
-            label = "gpioE";
-            ngpios = <16>;
-            port-source = <0x04>;
-            status = "okay";
-        }
-
-        gpiof: gpio@0x40021400 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40021400>;
-            label = "gpioF";
-            ngpios = <16>;
-            port-source = <0x05>;
-            status = "okay";
-        }
-
-        gpiog: gpio@0x40021800 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40021800>;
-            label = "gpioG";
-            ngpios = <16>;
-            port-source = <0x06>;
-            status = "okay";
-        }
-
-        gpioh: gpio@0x40021C00 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40021C00>;
-            label = "gpioH";
-            ngpios = <16>;
-            port-source = <0x07>;
-            status = "okay";
-        }
-
-        gpioi: gpio@0x40022000 {
-            compatible = "st,stm32-gpio";
-            reg = <0x40022000>;
-            label = "gpioI";
-            ngpios = <16>;
-            port-source = <0x08>;
-            status = "okay";
-        }
+#include "stm32f2xx.htsi"
 
         // ============================================================
-        // USART1 — Console (PA9=TX, PA10=RX, AF7)
-        // ============================================================
-
-        usart1: serial@0x40011000 {
-            compatible = "st,stm32-usart";
-            reg = <0x40011000>;
-            irq = <37>;
-            bus = "apb2";
-            status = "okay";
-            interrupt-tx;
-            pinctrl-0 = <&gpioa 9 7 &gpioa 10 7>;
-        }
-
-        // ============================================================
-        // I2C1 (PB6=SCL, PB7=SDA, AF4)
-        // ============================================================
-
-
-        usart2: serial@0x40004400 {
-            compatible = "st,stm32-usart";
-            reg = <0x40004400>;
-            irq = <38>;
-            bus = "apb1";
-            status = "okay";
-            pinctrl-0 = <&gpioa 2 7 &gpioa 3 7>;
-        }
-
-        usart3: serial@0x40004800 {
-            compatible = "st,stm32-usart";
-            reg = <0x40004800>;
-            irq = <39>;
-            bus = "apb1";
-            status = "okay";
-            pinctrl-0 = <&gpiob 10 7 &gpiob 11 7>;
-        }
-
-        i2c1: i2c@0x40005400 {
-            compatible = "st,stm32-i2c";
-            reg = <0x40005400>;
-            irq-ev = <31>;
-            irq-er = <32>;
-            bus = "apb1";
-            status = "okay";
-            pinctrl-0 = <&gpiob 6 4 &gpiob 7 4>;
-        }
-
-        // ============================================================
-        // SPI1 (PA4=NSS, PA5=SCK, PA6=MISO, PA7=MOSI, AF5)
-        // ============================================================
-
-        spi1: spi@0x40013000 {
-            compatible = "st,stm32-spi";
-            reg = <0x40013000>;
-            irq = <35>;
-            bus = "apb2";
-            status = "okay";
-            pinctrl-0 = <&gpioa 4 5 &gpioa 5 5 &gpioa 6 5 &gpioa 7 5>;
-        }
-
-        // ============================================================
-        // SPI2 (PB12=NSS, PB13=SCK, PB14=MISO, PB15=MOSI, AF5)
-        // ============================================================
-
-        spi2: spi@0x40003800 {
-            compatible = "st,stm32-spi";
-            reg = <0x40003800>;
-            irq = <36>;
-            bus = "apb1";
-            status = "okay";
-            pinctrl-0 = <&gpiob 12 5 &gpiob 13 5 &gpiob 14 5 &gpiob 15 5>;
-        }
-
-        // ============================================================
-        // 外设设备
+        // 板载外设设备 (不在 SoC 模板中)
         // ============================================================
 
         gt911: touchscreen@0x5d {
@@ -181,7 +32,6 @@
             reg = <0x5D>;
             bus = "i2c0";
             irq-gpios = <&gpiob 0>;
-            // interrupt-mode;
             irq = <6>;
             poll-interval = <50>;
         }
@@ -198,13 +48,117 @@
         w25qxx: flash@0x0 {
             compatible = "winbond,w25qxx";
             bus = "spi1";
+            size = <8388608>;
             spi-max-frequency = <40000000>;
         }
     }
+
+    // ============================================================
+    // GPIO — 使能全部 9 个端口
+    // ============================================================
+
+    &gpioa { status = "okay"; }
+    &gpiob { status = "okay"; }
+    &gpioc { status = "okay"; }
+    &gpiod { status = "okay"; }
+    &gpioe { status = "okay"; }
+    &gpiof { status = "okay"; }
+    &gpiog { status = "okay"; }
+    &gpioh { status = "okay"; }
+    &gpioi { status = "okay"; }
+
+    // ============================================================
+    // USART1 — Console (PA9=TX, PA10=RX, AF7)
+    // ============================================================
+
+    &usart1 {
+        status = "okay";
+        interrupt-tx;
+        current-speed = <115200>;
+        parity = <0>;
+        tx-buf-size = <256>;
+        rx-buf-size = <256>;
+        pinctrl-0 = <&gpioa 9 7 &gpioa 10 7>;
+    }
+
+    // ============================================================
+    // USART2 (PA2=TX, PA3=RX, AF7)
+    // ============================================================
+
+    &usart2 {
+        status = "okay";
+        current-speed = <115200>;
+        parity = <0>;
+        tx-buf-size = <256>;
+        rx-buf-size = <256>;
+        pinctrl-0 = <&gpioa 2 7 &gpioa 3 7>;
+    }
+
+    // ============================================================
+    // USART3 (PB10=TX, PB11=RX, AF7)
+    // ============================================================
+
+    &usart3 {
+        status = "okay";
+        current-speed = <115200>;
+        parity = <0>;
+        tx-buf-size = <256>;
+        rx-buf-size = <256>;
+        pinctrl-0 = <&gpiob 10 7 &gpiob 11 7>;
+    }
+
+    // ============================================================
+    // I2C1 (PB6=SCL, PB7=SDA, AF4)
+    // ============================================================
+
+    &i2c1 {
+        status = "okay";
+        clock-frequency = <100000>;
+        pinctrl-0 = <&gpiob 6 4 &gpiob 7 4>;
+    }
+
+    // ============================================================
+    // SPI1 (PA4=NSS, PA5=SCK, PA6=MISO, PA7=MOSI, AF5)
+    // ============================================================
+
+    &spi1 {
+        status = "okay";
+        spi-max-frequency = <4000000>;
+        rx-buf-size = <256>;
+        pinctrl-0 = <&gpioa 4 5 &gpioa 5 5 &gpioa 6 5 &gpioa 7 5>;
+    }
+
+    // ============================================================
+    // SPI2 (PB12=NSS, PB13=SCK, PB14=MISO, PB15=MOSI, AF5)
+    // ============================================================
+
+    &spi2 {
+        status = "okay";
+        spi-max-frequency = <4000000>;
+        rx-buf-size = <256>;
+        pinctrl-0 = <&gpiob 12 5 &gpiob 13 5 &gpiob 14 5 &gpiob 15 5>;
+    }
+
+    // ============================================================
+    // 顶层设备 (不在 soc 总线内)
+    // ============================================================
 
     enet: ethernet@40028000 {
         compatible = "stellaris,enet";
         reg = <0x40028000>;
         irq = <61>;
+    }
+
+    rtc: rtc@0x40002800 {
+        compatible = "st,stm32-rtc";
+        reg = <0x40002800>;
+        status = "okay";
+    }
+
+    flash0: flash@0x08000000 {
+        compatible = "st,stm32-flash";
+        reg = <0x08000000>;
+        label = "flash0";
+        status = "okay";
     }
 }

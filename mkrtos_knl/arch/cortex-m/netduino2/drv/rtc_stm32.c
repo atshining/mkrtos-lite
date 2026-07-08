@@ -24,6 +24,11 @@
 #include <stm32f2xx_rcc.h>
 #include <stm32f2xx_pwr.h>
 
+/* HardTree 设备树集成 */
+#define MK_HT_COMPAT  st_stm32_rtc
+#include "htree/mk_hardtree.h"
+#include "htree/mk_hardtree_driver.h"
+
 /* ================================================================
  * 常量
  * ================================================================ */

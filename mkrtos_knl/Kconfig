@@ -482,16 +482,8 @@ menu "BLKDEV config"
             blkdev framework.
 
             Capacity is auto-detected by reading JEDEC ID at init time
-            (supports W25Q16/32/64/128/256). Falls back to
-            CONFIG_W25QXX_FLASH_SIZE_MB for unrecognized devices.
-
-    config W25QXX_FLASH_SIZE_MB
-        int "W25Qxx fallback flash capacity (MB)"
-        depends on DRV_W25QXX
-        default 16
-        help
-            Fallback flash capacity when JEDEC ID is unrecognized.
-            Default 16 MB (W25Q128).
+            (supports W25Q16/32/64/128/256). Falls back to the device
+            tree 'size' property (in bytes) for unrecognized devices.
 
             Enable this for real hardware where the SPI NSS pin does
             not reliably assert/deassert between transfers, or when
@@ -641,26 +633,8 @@ menu "UART config"
             GPIO pin configuration uses the GPIO subsystem (gpio_core)
             and is deferred to chardev open() time.
 
-    config UART_RX_BUF_SIZE
-        int "UART RX buffer size per instance (bytes)"
-        depends on UART
-        default 256
-        help
-            Number of bytes each UART can buffer in its RX message queue.
-            Increase for high-throughput applications, decrease to save RAM.
-            Each enabled USART allocates UART_RX_BUF_SIZE bytes for RX.
-
-    config UART_TX_BUF_SIZE
-        int "UART TX ring buffer size per instance (bytes)"
-        depends on UART && UART_INTERRUPT_TX
-        default 256
-        help
-            Size of the TX ring buffer for interrupt-driven transmission.
-            Should be large enough to hold the largest single write
-            (e.g. Ymodem 1K packet = 1029 bytes).
-
-            Each enabled USART in interrupt TX mode allocates
-            UART_TX_BUF_SIZE bytes for the TX ring buffer.
+            Buffer sizes (RX/TX) are configured per-instance in the
+            device tree via tx-buf-size / rx-buf-size properties.
 endmenu
 
 menu "SPI config"
@@ -698,14 +672,8 @@ menu "SPI config"
             When enabled, runtime switching between polling and interrupt
             mode is supported via SPI_IOC_SET_MODE ioctl.
 
-    config SPI_RX_BUF_SIZE
-        int "SPI RX buffer size per bus (bytes)"
-        depends on SPI
-        default 256
-        help
-            Number of bytes each SPI bus can buffer in its RX message queue.
-            Increase for high-throughput applications, decrease to save RAM.
-            Each enabled bus allocates (SPI_RX_BUF_SIZE × 1 byte) for RX.
+            Buffer size is configured per-instance in the device tree
+            via the rx-buf-size property.
 
     config SPI_TX_DONE_QUEUE_SIZE
         int "SPI TX completion queue size per bus"

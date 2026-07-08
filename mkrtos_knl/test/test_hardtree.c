@@ -42,10 +42,22 @@
 #if MK_HT_INST_NUM(winbond_w25qxx) != 1
 #error "hardtree: w25qxx count != 1"
 #endif
+#if MK_HT_INST_NUM(st_stm32_rtc) != 1
+#error "hardtree: RTC count != 1"
+#endif
+#if MK_HT_INST_NUM(st_stm32_flash) != 1
+#error "hardtree: Flash count != 1"
+#endif
+#if MK_HT_INST_NUM(stellaris_enet) != 1
+#error "hardtree: ENET count != 1"
+#endif
 
 /* 寄存器基址 */
 #if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_gpio, 0), reg, 0, 0) != 0x40020000
 #error "hardtree: GPIOA base mismatch"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_gpio, 8), reg, 0, 0) != 0x40022000
+#error "hardtree: GPIOI base mismatch"
 #endif
 #if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_usart, 0), reg, 0, 0) != 0x40011000
 #error "hardtree: USART1 base mismatch"
@@ -56,12 +68,65 @@
 #if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_spi, 0), reg, 0, 0) != 0x40013000
 #error "hardtree: SPI1 base mismatch"
 #endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_rtc, 0), reg, 0, 0) != 0x40002800
+#error "hardtree: RTC base mismatch"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_flash, 0), reg, 0, 0) != 0x08000000
+#error "hardtree: Flash base mismatch"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(stellaris_enet, 0), reg, 0, 0) != 0x40028000
+#error "hardtree: ENET base mismatch"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(stellaris_enet, 0), irq, 0, 0) != 61
+#error "hardtree: ENET IRQ mismatch"
+#endif
+
+/* GPIO 属性验证 */
+#if MK_HT_NODE_HAS_PROP(MK_HT_INST(st_stm32_gpio, 0), label)
+/* label 是字符串属性，MK_HT_NODE_PROP 返回字符串字面量 */
+#if !MK_HT_NODE_HAS_PROP(MK_HT_INST(st_stm32_gpio, 0), label)
+#error "hardtree: GPIOA missing label"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_gpio, 0), ngpios, 0, 0) != 16
+#error "hardtree: GPIOA ngpios != 16"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_gpio, 0), port_source, 0, 0) != 0
+#error "hardtree: GPIOA port-source != 0"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_gpio, 8), port_source, 0, 0) != 8
+#error "hardtree: GPIOI port-source != 8"
+#endif
+#endif /* MK_HT_NODE_HAS_PROP */
 
 /* 设备树属性标志 */
 #define __HT_TX0 MK_HT_NODE_HAS_PROP(MK_HT_INST(st_stm32_usart, 0), interrupt_tx)
 #if !__HT_TX0
 #error "hardtree: USART1 missing interrupt-tx"
 #endif
+
+/* 外设配置参数验证 */
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_usart, 0), current_speed, 0, 0) != 115200
+#error "hardtree: USART1 current-speed != 115200"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_usart, 0), rx_buf_size, 0, 0) != 256
+#error "hardtree: USART1 rx-buf-size != 256"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_usart, 0), tx_buf_size, 0, 0) != 256
+#error "hardtree: USART1 tx-buf-size != 256"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_i2c, 0), clock_frequency, 0, 0) != 100000
+#error "hardtree: I2C1 clock-frequency != 100000"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_spi, 0), spi_max_frequency, 0, 0) != 4000000
+#error "hardtree: SPI1 spi-max-frequency != 4000000"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(st_stm32_spi, 0), rx_buf_size, 0, 0) != 256
+#error "hardtree: SPI1 rx-buf-size != 256"
+#endif
+#if MK_HT_NODE_PROP_ELEM(MK_HT_INST(winbond_w25qxx, 0), size, 0, 0) != 8388608
+#error "hardtree: w25qxx size != 8MB"
+#endif
+
 /* GT911 interrupt-mode 默认关闭 */
 
 /* ================================================================

@@ -48,6 +48,7 @@ class Preprocessor:
         self.include_dirs = [Path(directory).resolve() for directory in
                              include_dirs]
         self.diagnostics = diagnostics
+        self._inline_include_seen: set[str] = set()  # dedup inline includes
         self.directive_parser = DirectiveParser()
         self.resolver = SourceResolver(include_dirs, diagnostics)
         self.macro_expander = MacroExpander(diagnostics)
@@ -111,12 +112,15 @@ class Preprocessor:
             return
         source_index = len(unit.files) - 1
         next_stack = [*active_stack, normalized_path]
+        brace_depth = 0  # Track { } nesting for inline include detection
 
         for line_number, line in enumerate(raw_text.splitlines(keepends=True),
                                            start=1):
             self._scan_line(line, line_number, normalized_path, current_dir,
                             filtered_lines, conditional_stack, next_stack,
-                            unit, macros)
+                            unit, macros, brace_depth)
+            # Update brace depth after processing: count { and } outside comments
+            brace_depth = self._update_brace_depth(line, brace_depth)
 
         unit.files[source_index] = SourceFile(
             path=normalized_path,
@@ -138,6 +142,7 @@ class Preprocessor:
             active_stack: list[str],
             unit: CompilationUnit,
             macros: dict[str, str],
+            brace_depth: int = 0,
     ) -> None:
         """Process one physical source line during preprocessing."""
         directive = self.directive_parser.parse(line)
@@ -184,11 +189,17 @@ class Preprocessor:
             self._preserve_newline(filtered_lines, line)
             return
 
-        # Includes recurse into additional files and record graph edges
+        # Includes: inline inside node blocks, standalone at root level
         if isinstance(directive, IncludeDirective):
             self._preserve_newline(filtered_lines, line)
-            self._scan_include(directive, file_path, line_number, current_dir,
-                               unit, active_stack, macros, line)
+            if brace_depth > 0:
+                # Inline include: insert content directly into current context
+                # (aligns with Zephyr C preprocessor -include behavior)
+                self._inline_include(directive, file_path, line_number,
+                                      current_dir, filtered_lines, macros)
+            else:
+                self._scan_include(directive, file_path, line_number, current_dir,
+                                   unit, active_stack, macros, line)
             return
 
         # Ordinary source lines only participate in macro expansion
@@ -303,6 +314,74 @@ class Preprocessor:
             filtered_lines.append(Preprocessor.NEWLINE_CRLF)
         elif line.endswith(Preprocessor.NEWLINE_LF):
             filtered_lines.append(Preprocessor.NEWLINE_LF)
+
+    @staticmethod
+    def _update_brace_depth(line: str, depth: int) -> int:
+        """Update { } nesting depth, ignoring braces inside // comments."""
+        # Strip C++-style comments before counting braces
+        comment_idx = line.find("//")
+        stripped = line[:comment_idx] if comment_idx >= 0 else line
+        depth += stripped.count("{") - stripped.count("}")
+        return max(depth, 0)
+
+    def _inline_include(
+            self,
+            directive: IncludeDirective,
+            file_path: str,
+            line_number: int,
+            current_dir: Path,
+            filtered_lines: list[str],
+            macros: dict[str, str],
+    ) -> None:
+        """Inline an included file's content into the current parse context.
+
+        Unlike top-level includes (which create separate RootNode parse units),
+        inline includes insert raw node/property text directly into the parent
+        file's filtered output.  This aligns with Zephyr's C preprocessor
+        ``-include`` behaviour where all files are concatenated into a single
+        stream before parsing.
+        """
+        include_path = directive.path
+        if directive.kind != self.INCLUDE_KIND_QUOTE:
+            self._report_line_error(
+                ErrorCode.INCLUDE_ERROR,
+                f"unsupported include syntax: {include_path}",
+                file_path, line_number,
+                self._column_of(include_path, include_path))
+            return
+
+        # Resolve relative to the source file's directory
+        resolved = self.resolver.resolve_include(include_path, current_dir,
+                                                   directive.kind)
+        if resolved is None:
+            self._report_line_error(
+                ErrorCode.INCLUDE_ERROR,
+                f"file not found: '{include_path}'",
+                file_path, line_number,
+                self._column_of(include_path, include_path))
+            return
+
+        raw_text = self._read_source_text(resolved, None)
+        if raw_text is None:
+            return
+
+        # Circular / duplicate include detection for inline mode
+        resolved_path = str(resolved)
+        if resolved_path in self._inline_include_seen:
+            return  # already inlined, skip (prevents infinite recursion)
+        self._inline_include_seen.add(resolved_path)
+
+        # Insert every line after macro expansion; directives are ignored
+        # because inline content is already inside a live parse context.
+        for iline in raw_text.splitlines(keepends=True):
+            stripped = iline.strip()
+            if stripped.startswith("#"):
+                self._preserve_newline(filtered_lines, iline)
+                continue
+            filtered_lines.append(
+                self.macro_expander.expand_line(iline, macros,
+                                                 file_path=str(resolved),
+                                                 line_number=0))
 
     def _handle_conditional_directive(
             self,

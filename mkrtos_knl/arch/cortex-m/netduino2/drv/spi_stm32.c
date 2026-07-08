@@ -43,20 +43,32 @@
 #define SPI3_IRQ_INX  51
 
 /* ================================================================
- * 默认 SPI 配置
+ * 默认 SPI 配置 — cpol/cpha 从设备树获取，其余保持 BSP 默认值
  * ================================================================ */
 
-static const mk_spi_config_t spi_default_config = {
-    .mode       = 0x0104, /* SPI_Mode_Master */
-    .direction  = 0x0000, /* SPI_Direction_2Lines_FullDuplex */
-    .data_size  = 0x0000, /* SPI_DataSize_8b */
-    .cpol       = 0x0000, /* SPI_CPOL_Low */
-    .cpha       = 0x0000, /* SPI_CPHA_1Edge */
-    .first_bit  = 0x0000, /* SPI_FirstBit_MSB */
-    .prescaler  = 0x0038, /* SPI_BaudRatePrescaler_256 */
-    .nss        = 0x0200, /* SPI_NSS_Soft */
-    .crc_poly   = 0,
-};
+/*
+ * SPI RX 缓冲区大小从 per-SPI 设备树属性获取。
+ * 设备树: rx-buf-size = <256>;
+ */
+#define MK_SPI_RX_BUF_SIZE(_id)   MK_HT_DRIVER_PROP_ELEM_OR(_id, rx_buf_size, 0, 0, 256)
+
+/*
+ * CPOL/CPHA 从设备树标志属性获取：
+ *   spi-cpol; → CPOL=1 (High), 无此属性 → CPOL=0 (Low)
+ *   spi-cpha; → CPHA=1 (2Edge), 无此属性 → CPHA=0 (1Edge)
+ */
+#define MK_SPI_PER_INST_CONFIG(_id) \
+    (mk_spi_config_t){ \
+        .mode       = 0x0104, /* SPI_Mode_Master */ \
+        .direction  = 0x0000, /* SPI_Direction_2Lines_FullDuplex */ \
+        .data_size  = 0x0000, /* SPI_DataSize_8b */ \
+        .cpol       = MK_HT_DRIVER_HAS_PROP(_id, spi_cpol) ? 0x0002 : 0x0000, \
+        .cpha       = MK_HT_DRIVER_HAS_PROP(_id, spi_cpha) ? 0x0001 : 0x0000, \
+        .first_bit  = 0x0000, /* SPI_FirstBit_MSB */ \
+        .prescaler  = 0x0038, /* SPI_BaudRatePrescaler_256 */ \
+        .nss        = 0x0200, /* SPI_NSS_Soft */ \
+        .crc_poly   = 0, \
+    }
 
 /* ================================================================
  * GPIO 引脚描述表（通过 GPIO 子系统配置）
@@ -528,7 +540,7 @@ static const mk_spi_bus_ops_t stm32_spi_ops = {
 /* 由设备树 MK_HT_DRIVER_FOREACH 展开 */
 #define MK_SPI_INST_DECLARE(_id) \
     static mk_spi_bus_t MK_CAT(spi, _id, _bus); \
-    static uint8_t MK_CAT(spi, _id, _rx_mq_pool)[CONFIG_SPI_RX_BUF_SIZE * 1]; \
+    static uint8_t MK_CAT(spi, _id, _rx_mq_pool)[MK_SPI_RX_BUF_SIZE(_id)]; \
     static uint8_t MK_CAT(spi, _id, _tx_done_mq_pool)[CONFIG_SPI_TX_DONE_QUEUE_SIZE * 1]
 MK_HT_DRIVER_FOREACH(MK_SPI_INST_DECLARE);
 
@@ -540,13 +552,14 @@ MK_HT_DRIVER_FOREACH(MK_SPI_INST_DECLARE);
  * @brief 初始化单个 SPI 总线（通用）
  */
 static void spi_bus_init_one(mk_spi_bus_t *bus, int bus_id, const char *name,
-                              void *hw_base, uint8_t *rx_pool, size_t rx_pool_size,
+                              void *hw_base, mk_spi_config_t cfg,
+                              uint8_t *rx_pool, size_t rx_pool_size,
                               uint8_t *tx_done_pool, size_t tx_done_pool_size)
 {
     bus->bus_id   = bus_id;
     bus->name     = name;
     bus->hw_base  = hw_base;
-    bus->config   = spi_default_config;
+    bus->config   = cfg;
     bus->ops      = &stm32_spi_ops;
     bus->irq_mode = 0;
 
@@ -582,6 +595,7 @@ static void spi_stm32_init(void)
     spi_bus_init_one(&MK_CAT(spi, _id, _bus), _id, \
                       "spi" MK_STR(_id), \
                       (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0), \
+                      MK_SPI_PER_INST_CONFIG(_id), \
                       MK_CAT(spi, _id, _rx_mq_pool), \
                       sizeof(MK_CAT(spi, _id, _rx_mq_pool)), \
                       MK_CAT(spi, _id, _tx_done_mq_pool), \

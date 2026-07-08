@@ -1,28 +1,75 @@
 /**
  * @file mk_hardtree_driver.h
- * @brief HardTree 驱动集成宏
+ * @brief HardTree 驱动集成宏 — 编译时实例遍历与属性查询
  *
  * 移植自 mr-library mr_driver.h 中的 MR_HT_DRIVER_* 宏。
  *
- * 用法：驱动源文件顶部定义 MK_HT_COMPAT，然后用 MK_HT_DRIVER_FOREACH
- * 遍历所有匹配的实例。
+ * ## 驱动规范模式 (Canonical Pattern)
  *
+ * 以下模式已应用于 UART、SPI、I2C、GPIO 四个驱动，所有新驱动应遵循。
+ *
+ * ### 命名约定
+ * - 设备结构体:   `MK_CAT(drv_prefix, _id, _dev_data)` 或 `MK_CAT(drv_prefix, _id, _bus)`
+ * - 引脚表:       `MK_CAT(drv_prefix, _pins_, _id)`
+ * - 缓冲区:       `MK_CAT(drv_prefix, _id, _rx_pool)` 等
+ * - 初始化函数:   `MK_CAT(drv_prefix, _init_one)`
+ *
+ * ### HTS 查询规则
+ * - **编译时**: HTS 宏查询（`MK_HT_DRIVER_PROP_ELEM` 等）必须放在
+ *   `MK_HT_DRIVER_FOREACH` 展开的宏内部（如 `MK_xxx_INIT_ONE(_id)`），
+ *   因为 _id 必须是编译时常量。
+ * - **运行时**: 初始化函数通过参数接收编译时已解析的值，不应在函数体
+ *   内使用 HTS 宏。
+ *
+ * ### Kconfig vs HTS 职责边界
+ * ```
+ *  HTS (设备树)                   Kconfig
+ *  ├── reg/irq                     ├── 驱动编译开关 (CONFIG_DRV_*)
+ *  ├── pinctrl-*                   ├── 子系统开关 (CONFIG_NETWORK)
+ *  ├── clock-frequency             ├── 软件功能开关
+ *  ├── tx-buf-size/rx-buf-size     ├── 调度器参数
+ *  ├── current-speed/parity        ├── 文件系统参数
+ *  ├── spi-cpol/spi-cpha           └── 调试选项
+ *  ├── size (Flash 容量)
+ *  └── status (okay/disabled)
+ * ```
+ *
+ * ### 完整示例
  * @code
- *   // 在驱动文件中:
+ *   // 驱动文件中:
  *   #define MK_HT_COMPAT  st_stm32_gpio
+ *   #include "htree/mk_hardtree_driver.h"
  *
- *   // 声明实例
+ *   // 1. 声明 per-instance 静态数据
  *   #define MK_GPIO_CHIP_DECLARE(_id) \
- *       static mk_gpio_chip_t mk_gpio_chip_##_id;
+ *       static mk_gpio_chip_t MK_CAT(gpio_chip_, _id);
  *   MK_HT_DRIVER_FOREACH(MK_GPIO_CHIP_DECLARE);
  *
- *   // 初始化
- *   static void gpio_init(void) {
- *       #define MK_GPIO_CHIP_INIT(_id) \
- *           gpio_chip_init_one(&mk_gpio_chip_##_id, _id, ...);
- *       MK_HT_DRIVER_FOREACH(MK_GPIO_CHIP_INIT);
+ *   // 2. per-instance 引脚表（如有）
+ *   #define MK_GPIO_PINS_DECLARE(_id) \
+ *       static const pin_desc_t MK_CAT(gpio_pins_, _id)[] = { ... };
+ *   MK_HT_DRIVER_FOREACH(MK_GPIO_PINS_DECLARE);
+ *
+ *   // 3. 运行时初始化函数 — 接收编译时已解析的值
+ *   static void gpio_chip_init_one(mk_gpio_chip_t *chip, int id,
+ *                                   const char *name, void *hw_base)
+ *   {
+ *       chip->chip_id = (uint8_t)id;
+ *       chip->name    = name;    // 来自 HTS 编译时解析
+ *       chip->hw_base = hw_base;
+ *       mk_gpio_chip_register(chip);
  *   }
- *   MK_INIT_HIGH_HAD(gpio_init);
+ *
+ *   // 4. 自动初始化入口 — HTS 宏在 FOREACH 内部展开
+ *   static void gpio_stm32_init(void)
+ *   {
+ *   #define MK_GPIO_INIT_ONE(_id) \
+ *       gpio_chip_init_one(&MK_CAT(gpio_chip_, _id), _id, \
+ *           MK_HT_DRIVER_PROP(_id, label), \
+ *           (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0))
+ *       MK_HT_DRIVER_FOREACH(MK_GPIO_INIT_ONE);
+ *   }
+ *   MK_INIT_HIGH_HAD(gpio_stm32_init);
  * @endcode
  *
  * @copyright (c) 2024-2026, MacRsh (original)

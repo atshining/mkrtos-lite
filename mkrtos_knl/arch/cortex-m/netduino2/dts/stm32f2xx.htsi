@@ -1,10 +1,20 @@
 //
 // STM32F2xx SoC 设备树模板
 //
-// 注意: HTC 编译器当前不支持 &label { ... } 引用语法,
-// 因此此文件无法作为 include 被板级设备树引用。
-// 板级设备树 (netduino2.hts) 自行包含完整的节点定义。
-// 此文件保留作为外设寄存器地址和属性的参考。
+// 所有外设默认 status = "disabled"。
+// 板级设备树通过 #include 引用此文件，然后用 &label { } 覆盖语法
+// 使能需要的设备并配置引脚。
+//
+// 用法:
+//   soc {
+//       #include "stm32f2xx.htsi"
+//
+//       &gpioa { status = "okay"; }
+//       &usart1 {
+//           status = "okay";
+//           pinctrl-0 = <&gpioa 9 7 &gpioa 10 7>;
+//       }
+//   }
 //
 //
 // STM32F2xx SoC 外设定义片段

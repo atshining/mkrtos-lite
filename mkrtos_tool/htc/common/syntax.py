@@ -126,9 +126,43 @@ class NodeDecl:
 
 
 @dataclass(frozen=True)
+class OverlayNode:
+    """Overlay/extend node: &label { ... } or &{/path} { ... }.
+
+    Captures the parsed representation of a device-tree overlay block that
+    references an existing node by label or path and merges properties,
+    children, and optional deletions into it during semantic building.
+    """
+
+    target: str
+    """Label name or absolute path (e.g. ``/soc/uart0``)."""
+
+    target_type: str
+    """``"label"`` when referencing a label; ``"path"`` when using ``&{...}``."""
+
+    new_label: str | None = None
+    """Optional new label for ``new_label: &existing_label { }`` syntax."""
+
+    properties: list[PropertyDecl] = field(default_factory=list)
+    """Properties to merge into the target node."""
+
+    children: list[NodeDecl] = field(default_factory=list)
+    """Child nodes to merge (recursively) into the target node."""
+
+    del_props: list[str] = field(default_factory=list)
+    """Property names listed in ``/delete-property/`` directives."""
+
+    del_nodes: list[str] = field(default_factory=list)
+    """Child node names listed in ``/delete-node/`` directives."""
+
+    span: SourceSpan | None = None
+
+
+@dataclass(frozen=True)
 class RootNode:
     """Represents the parsed root of a single source file."""
 
     properties: list[PropertyDecl] = field(default_factory=list)
     children: list[NodeDecl] = field(default_factory=list)
+    overlays: list[OverlayNode] = field(default_factory=list)
     span: SourceSpan | None = None

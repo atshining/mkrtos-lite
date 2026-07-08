@@ -40,10 +40,16 @@
  * 默认 I2C 配置
  * ================================================================ */
 
-static const mk_i2c_config_t i2c_default_config = {
-    .speed      = I2C_SPEED_STANDARD,
-    .addressing = I2C_ADDRESSING_7BIT,
-};
+/*
+ * I2C 默认配置 — 时钟频率从设备树获取。
+ * 设备树: clock-frequency = <100000>; (100kHz=标准, 400000=快速)
+ */
+#define MK_I2C_PER_INST_CONFIG(_id) \
+    (mk_i2c_config_t){ \
+        .speed      = (MK_HT_DRIVER_PROP_ELEM_OR(_id, clock_frequency, 0, 0, 100000) <= 100000 \
+                        ? I2C_SPEED_STANDARD : I2C_SPEED_FAST), \
+        .addressing = I2C_ADDRESSING_7BIT, \
+    }
 
 /* ================================================================
  * I2C 引脚描述
@@ -956,12 +962,12 @@ MK_HT_DRIVER_FOREACH(MK_I2C_BUS_DECLARE);
  * @brief 初始化单个 I2C 总线实例并注册到核心层
  */
 static void i2c_bus_init_one(mk_i2c_bus_t *bus, int bus_id, const char *name,
-                              void *hw_base)
+                              void *hw_base, mk_i2c_config_t cfg)
 {
     bus->bus_id   = bus_id;
     bus->name     = name;
     bus->hw_base  = hw_base;
-    bus->config   = i2c_default_config;
+    bus->config   = cfg;
     bus->ops      = &stm32_i2c_ops;
     bus->irq_mode = 0;
 
@@ -984,7 +990,8 @@ static void i2c_stm32_init(void)
 #define MK_I2C_BUS_INIT(_id) \
     i2c_bus_init_one(&MK_CAT(i2c, _id, _bus), _id, \
                       "i2c" MK_STR(_id), \
-                      (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0));
+                      (void *)(uintptr_t)MK_HT_DRIVER_PROP_ELEM(_id, reg, 0, 0), \
+                      MK_I2C_PER_INST_CONFIG(_id));
     MK_HT_DRIVER_FOREACH(MK_I2C_BUS_INIT);
 }
 

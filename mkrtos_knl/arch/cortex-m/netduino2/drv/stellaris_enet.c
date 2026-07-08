@@ -49,8 +49,8 @@
  * 寄存器定义
  * ================================================================ */
 
-#define ENET_BASE              0x40028000
-#define ENET_IRQ               61
+#define ENET_BASE  ((uint32_t)MK_HT_NODE_PROP_ELEM(ENET_NODE, reg, 0, 0))
+#define ENET_IRQ   ((int)MK_HT_NODE_PROP_ELEM(ENET_NODE, irq, 0, 0))
 
 #define ENET_RIS               0x00
 #define ENET_IM                0x04
