@@ -35,6 +35,15 @@ config BOOTSTRAP_TEXT_SIZE
         Size of a single boot slot (boot_a or boot_b). The bootloader
         A/B alternation system uses two slots of this size. Default 12KB.
 
+config CFG_TEXT_SIZE
+    hex "upgrade config partition size (single cfg_a/cfg_b slot)."
+    default 0x1000
+    help
+        Size of a single升级配置分区 (cfg_a or cfg_b). 系统使用两个此大小的
+        分区。内核 FLASH 起始地址 = SYS_TEXT_ADDR + BOOTSEL + 2*BOOTSTRAP
+        + 2*CFG_TEXT_SIZE，链接脚本与分区表 CSV 共用此符号（单一真源）。
+        默认 4KB（对齐 flash 擦除页）。
+
 config KNL_TEXT_SIZE
     hex "knl text size (kernel partition)."
     default 0xC8000
@@ -448,6 +457,15 @@ menu "BLKDEV config"
             Exposes a portion of the on-chip flash as /dev/flash0
             for use with littlefs or other filesystems.
 
+    config DRV_FLASH_GD32
+        bool "GD32F5xx internal flash driver (FMC)"
+        depends on BLKDEV
+        default n
+        help
+            Block device driver for GD32F5xx (GD32F527) internal flash.
+            使用 GD32 FMC 的 4KB 页擦除 (fmc_page_erase) + 字编程
+            (fmc_word_program)，暴露为 /dev/flash0，逻辑块 4KB。
+
     config DRV_RAMBLK
         bool "RAM block device driver"
         depends on BLKDEV
@@ -605,6 +623,15 @@ menu "UART config"
             (printk, shell, Ymodem). Disable to reduce code size
             if no serial communication is needed.
 
+    config DRV_UART_GD32
+        bool "GD32F5xx USART driver"
+        depends on UART
+        default n
+        help
+            USART character device driver for GD32F5xx (GD32F527)。
+            RX 中断驱动 + 消息队列，波特率/校验/缓冲区来自设备树，
+            引脚经 GPIO 子系统配置。console 默认 USART0。
+
     config UART_INTERRUPT_TX
         bool "Enable interrupt-driven TX"
         depends on UART
@@ -661,6 +688,16 @@ menu "SPI config"
             subsystem (gpio_core). Supports configurable baud rate,
             data size (8/16-bit), CPOL/CPHA mode, bit order, and
             optional interrupt mode.
+
+    config DRV_SPI_GD32
+        bool "GD32F5xx SPI driver"
+        depends on SPI
+        depends on GPIO
+        default n
+        help
+            SPI bus driver for GD32F5xx (GD32F527) on-chip SPI
+            peripherals，暴露为 /dev/spi0../spiN。引脚经 GPIO 子系统
+            配置。用于板载外部 SPI Flash (GD25Qxx)。
 
     config SPI_INTERRUPT
         bool "Enable SPI interrupt-driven transfers"
@@ -751,6 +788,15 @@ menu "GPIO config"
             character device (/dev/gpioA, /dev/gpioB, ...).
             Supports pin mode configuration, read/write/toggle,
             pull-up/pull-down, and output speed settings.
+
+    config DRV_GPIO_GD32
+        bool "GD32F5xx GPIO driver"
+        depends on GPIO
+        default n
+        help
+            GPIO port driver for GD32F5xx (GD32F527) on-chip GPIO
+            ports (GPIOA..GPIOI)，暴露为 /dev/gpioA../gpioI。
+            端口→RCU 时钟位用静态查表映射 rcu_periph_enum。
 
 endmenu
 menu "Display config"

@@ -10,17 +10,22 @@ config BOARD_NETDUINO2
 config BOARD_ATS_STM32F4
     bool "ats_stm32f4_board"
 
+config BOARD_GD32F527Z_START
+    bool "gd32f527z_start"
+
 endchoice
 
 config BOARD_NAME
     string
     default "netduino2" if BOARD_NETDUINO2
     default "ats_stm32f4_board" if BOARD_ATS_STM32F4
+    default "gd32f527z_start" if BOARD_GD32F527Z_START
 
 config CPU_TYPE
     string "mkrtos set cpu type."
     default "stm32f205rft6" if BOARD_NETDUINO2
     default "stm32f407zet6" if BOARD_ATS_STM32F4
+    default "gd32f527zst7" if BOARD_GD32F527Z_START
     default "stm32f205rft6"
 
 config ARCH
@@ -28,18 +33,21 @@ config ARCH
     default "cortex-m4" if BOARD_ATS_STM32F4
     # default "cortex-m4" if CPU_HAS_FPU
     default "cortex-m4" if BOARD_NETDUINO2
+    default "cortex-m33" if BOARD_GD32F527Z_START
     default "cortex-m3"
 
 config CPU_HAS_FPU
     bool "CPU has hardware FPU"
     default y if BOARD_ATS_STM32F4
     default y if BOARD_NETDUINO2
+    default y if BOARD_GD32F527Z_START
     # BOARD_NETDUINO2 的 STM32F205 是 Cortex-M3，无硬件 FPU。
     # 若在 QEMU 上用 -cpu cortex-m4 模拟，请使用 netduino2_fpu_defconfig。
+    # BOARD_GD32F527Z_START 的 GD32F527 是 Cortex-M33，带单精度 FPU。
     default n
     help
         Automatically set based on the selected board/chip.
-        Cortex-M4/M7 typically have a single-precision FPU.
+        Cortex-M4/M7/M33 typically have a single-precision FPU.
         Enables MKRTOS_USE_FPU and hardware FPU context save/restore.
 
 config FLOAT_TYPE
@@ -51,10 +59,20 @@ config FLOAT_TYPE
         softfp: FPU instructions with integer-register ABI (kernel-safe)
         hard:   FPU instructions with FPU-register ABI (fastest, verify kernel has no float)
 
+config FPU_TYPE
+    string "FPU type (-mfpu)"
+    default "fpv5-sp-d16" if BOARD_GD32F527Z_START
+    default "fpv4-sp-d16"
+    help
+        GCC -mfpu value. Cortex-M4/M7 单精度用 fpv4-sp-d16；
+        Cortex-M33 (ARMv8-M, GD32F527) 单精度用 fpv5-sp-d16。
+        仅当 CONFIG_FLOAT_TYPE != "soft" 时生效。
+
 config MPU
     bool "MKRTOS MPU config"
     default y if BOARD_NETDUINO2
     default y if BOARD_ATS_STM32F4
+    default y if BOARD_GD32F527Z_START
     default n
     help
         Enable MPU (Memory Protection Unit) support.
@@ -62,9 +80,13 @@ config MPU
 if MPU
     config MPU_VERSION
         int "mpu version"
+        default 2 if BOARD_GD32F527Z_START
         default 1 if BOARD_NETDUINO2
         default 1 if BOARD_ATS_STM32F4
         default 1
+        help
+            1 = ARMv7-M MPU (Cortex-M3/M4/M7, RBAR/RASR + SRD 子区域 + 2 的幂次)
+            2 = ARMv8-M MPU (Cortex-M33, RBAR/RLAR base/limit + MAIR, 无子区域)
     config MPU_PAGE_FAULT_SUPPORT
         bool "mpu page falut sim support."
         default 0
@@ -77,6 +99,7 @@ if MPU
         int "Number of MPU regions"
         default 8 if BOARD_NETDUINO2
         default 8 if BOARD_ATS_STM32F4
+        default 8 if BOARD_GD32F527Z_START
         help
             Set the number of regions protected by MPU.
 endif
@@ -85,6 +108,7 @@ config USER_ISR_START_NO
     int "The starting point of the user mode interrupt number."
     default 16 if BOARD_NETDUINO2
     default 16 if BOARD_ATS_STM32F4
+    default 16 if BOARD_GD32F527Z_START
     default 16
     help
         This number indicates which interrupt number can be used for user status.
@@ -92,13 +116,14 @@ config USER_ISR_START_NO
 config IRQ_REG_TAB_SIZE
     int "The size of the interrupt registry in the kernel."
     default 80
-    help 
+    help
         The interruption of user registration will temporarily use this table.
 
 config CPU
     int "CPU Core number."
     default 1 if BOARD_NETDUINO2
     default 1 if BOARD_ATS_STM32F4
+    default 1 if BOARD_GD32F527Z_START
     default 1
 
 

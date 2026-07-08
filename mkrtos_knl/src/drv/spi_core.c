@@ -245,7 +245,7 @@ static int spi_validate_transfer(mk_spi_bus_t *bus, const uint8_t *tx,
     }
 
     /* 16 位数据模式下长度必须为偶数 */
-    if (bus->config.data_size == 0x0800) /* SPI_DataSize_16b */
+    if (bus->config.data_size == MK_SPI_DATASIZE_16)
     {
         if (len & 1)
         {
@@ -507,7 +507,7 @@ static int spi_chardev_ioctl(void *priv, int cmd, void *arg)
             return -EFAULT;
         cfg = (const mk_spi_config_t *)arg;
 
-        if (cfg->mode != 0x0104) return -EINVAL; /* SPI_Mode_Master */
+        if (cfg->mode != MK_SPI_MODE_MASTER) return -EINVAL;
 
         if (mk_mutex_trylock(&bus->lock))
             return -EBUSY;

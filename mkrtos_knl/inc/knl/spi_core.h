@@ -18,25 +18,76 @@
 #include <mutex.h>
 #include <ref.h>
 
+/* 前向声明 */
+typedef struct mk_spi_bus     mk_spi_bus_t;
+typedef struct mk_spi_bus_ops mk_spi_bus_ops_t;
+
 /* ================================================================
  * SPI 配置结构体
  * ================================================================ */
 
+/* ---- 平台无关的 SPI 配置枚举（MK_ 前缀避免与 BSP 头文件冲突）---- */
+
+#define MK_SPI_MODE_SLAVE   0   /*!< 从机模式 */
+#define MK_SPI_MODE_MASTER  1   /*!< 主机模式 */
+
+#define MK_SPI_DIR_2LINES   0   /*!< 全双工 */
+#define MK_SPI_DIR_2LINES_RXONLY 1 /*!< 单线接收 */
+#define MK_SPI_DIR_1LINE_RX 2   /*!< 单线接收 (简化) */
+#define MK_SPI_DIR_1LINE_TX 3   /*!< 单线发送 (简化) */
+
+#define MK_SPI_DATASIZE_8   0   /*!< 8 位数据帧 */
+#define MK_SPI_DATASIZE_16  1   /*!< 16 位数据帧 */
+
+#define MK_SPI_CPOL_LOW     0   /*!< 空闲时 SCK 低电平 */
+#define MK_SPI_CPOL_HIGH    1   /*!< 空闲时 SCK 高电平 */
+
+#define MK_SPI_CPHA_1EDGE   0   /*!< 第一个边沿采样 */
+#define MK_SPI_CPHA_2EDGE   1   /*!< 第二个边沿采样 */
+
+#define MK_SPI_FIRSTBIT_MSB 0   /*!< 高位先发 */
+#define MK_SPI_FIRSTBIT_LSB 1   /*!< 低位先发 */
+
+#define MK_SPI_NSS_SOFT     0   /*!< 软件 NSS */
+#define MK_SPI_NSS_HARD     1   /*!< 硬件 NSS */
+
+/* prescaler: 0=2分频, 1=4, 2=8, 3=16, 4=32, 5=64, 6=128, 7=256 */
+#define MK_SPI_PRESCALER_2   0
+#define MK_SPI_PRESCALER_4   1
+#define MK_SPI_PRESCALER_8   2
+#define MK_SPI_PRESCALER_16  3
+#define MK_SPI_PRESCALER_32  4
+#define MK_SPI_PRESCALER_64  5
+#define MK_SPI_PRESCALER_128 6
+#define MK_SPI_PRESCALER_256 7
+
 /**
- * @brief SPI 配置参数（字段值与 STM32 BSP 保持兼容）
+ * @brief SPI 配置参数（使用平台无关枚举值）
+ *
+ * 各板卡 SPI 驱动在 configure() 回调中将这些通用值映射到具体硬件寄存器。
+ * 驱动应校验不支持的值并返回错误。
  */
 typedef struct mk_spi_config
 {
-    uint16_t mode;       //!< 主/从模式 (SPI_Mode_Master / SPI_Mode_Slave)
-    uint16_t direction;  //!< 数据方向 (SPI_Direction_2Lines_FullDuplex 等)
-    uint16_t data_size;  //!< 数据位宽 (SPI_DataSize_8b / SPI_DataSize_16b)
-    uint16_t cpol;       //!< 时钟极性 (SPI_CPOL_Low / SPI_CPOL_High)
-    uint16_t cpha;       //!< 时钟相位 (SPI_CPHA_1Edge / SPI_CPHA_2Edge)
-    uint16_t first_bit;  //!< 位序 (SPI_FirstBit_MSB / SPI_FirstBit_LSB)
-    uint16_t prescaler;  //!< 波特率预分频 (SPI_BaudRatePrescaler_2 .. _256)
-    uint16_t nss;        //!< NSS 模式 (SPI_NSS_Soft / SPI_NSS_Hard)
+    uint16_t mode;       //!< MK_SPI_MODE_MASTER / MK_SPI_MODE_SLAVE
+    uint16_t direction;  //!< MK_SPI_DIR_2LINES 等
+    uint16_t data_size;  //!< MK_SPI_DATASIZE_8 / MK_SPI_DATASIZE_16
+    uint16_t cpol;       //!< MK_SPI_CPOL_LOW / MK_SPI_CPOL_HIGH
+    uint16_t cpha;       //!< MK_SPI_CPHA_1EDGE / MK_SPI_CPHA_2EDGE
+    uint16_t first_bit;  //!< MK_SPI_FIRSTBIT_MSB / MK_SPI_FIRSTBIT_LSB
+    uint16_t prescaler;  //!< MK_SPI_PRESCALER_2 .. MK_SPI_PRESCALER_256
+    uint16_t nss;        //!< MK_SPI_NSS_SOFT / MK_SPI_NSS_HARD
     uint16_t crc_poly;   //!< CRC 多项式 (0 = 禁用 CRC)
 } mk_spi_config_t;
+
+/**
+ * @brief CS 片选控制回调 (由 SPI 驱动提供，供上层设备驱动调用)
+ *
+ * 当设备树中未指定 cs-gpios 时，设备驱动通过此接口控制硬件 NSS/SSI。
+ * @param bus     SPI 总线
+ * @param assert  1=拉低选中, 0=拉高释放
+ */
+typedef void (*mk_spi_cs_control_fn)(mk_spi_bus_t *bus, int assert);
 
 /* ================================================================
  * SPI 传输描述符
@@ -74,10 +125,6 @@ typedef struct mk_spi_bus_info
 /* ================================================================
  * SPI 总线与驱动操作接口
  * ================================================================ */
-
-/* 前向声明 */
-typedef struct mk_spi_bus     mk_spi_bus_t;
-typedef struct mk_spi_bus_ops mk_spi_bus_ops_t;
 
 /**
  * @brief SPI 驱动必须实现的硬件操作接口
@@ -128,6 +175,17 @@ struct mk_spi_bus_ops
      * @return 0 成功，负值失败
      */
     int  (*set_mode)(mk_spi_bus_t *bus, int irq_mode);
+
+    /**
+     * @brief CS 片选控制（可选 — 硬件 NSS/SSI 操作）
+     *
+     * 当设备树未指定 cs-gpios 时，设备驱动通过此回调控制片选。
+     * 驱动若不支持（例如仅 GPIO CS），可设为 NULL。
+     *
+     * @param bus    SPI 总线
+     * @param assert 1=拉低选中, 0=拉高释放
+     */
+    void (*cs_control)(mk_spi_bus_t *bus, int assert);
 };
 
 /**

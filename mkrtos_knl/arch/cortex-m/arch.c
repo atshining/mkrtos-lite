@@ -89,15 +89,6 @@ uint32_t mk_arch_get_sys_clk(void)
 
     return SystemCoreClock;
 }
-void mk_arch_set_enable_irq_prio(int inx, int sub_prio, int pre_prio)
-{
-    NVIC_InitTypeDef NVIC_InitStructure;
-    NVIC_InitStructure.NVIC_IRQChannel = inx;
-    NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = pre_prio;
-    NVIC_InitStructure.NVIC_IRQChannelSubPriority = sub_prio;
-    NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;
-    NVIC_Init(&NVIC_InitStructure);
-}
 void mk_arch_set_boot_info(void *bi)
 {
     boot_info = *((mk_boot_info_t *)bi);
@@ -148,9 +139,6 @@ void mk_arch_init(void)
     mpu_init();
 
     cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
-
-    // RCC_ClocksTypeDef RCC_ClocksStatus;
-    // RCC_GetClocksFreq(&RCC_ClocksStatus);
 }
 // MK_INIT_LOW_HARD(mk_arch_init);
 

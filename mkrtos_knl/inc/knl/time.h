@@ -1,6 +1,12 @@
 #pragma once
 
 #include <types.h>
+/* ================================================================
+ * POSIX Clock IDs
+ * ================================================================ */
+
+#define CLOCK_REALTIME          0
+#define CLOCK_MONOTONIC         1
 
 /**
  * @brief 将毫秒转换为系统tick数

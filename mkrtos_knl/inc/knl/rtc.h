@@ -14,7 +14,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <types.h>
-
+#include <time.h>
 /**
  * @brief POSIX timespec — 用于 syscall 参数传递
  *
@@ -107,9 +107,3 @@ long long rtc_to_epoch(const mk_rtc_time_t *rt);
  */
 int epoch_to_rtc(long long t, mk_rtc_time_t *rt);
 
-/* ================================================================
- * POSIX Clock IDs
- * ================================================================ */
-
-#define CLOCK_REALTIME          0
-#define CLOCK_MONOTONIC         1

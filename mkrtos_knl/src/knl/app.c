@@ -173,7 +173,8 @@ int mk_app_lunch_ext(const char *name, int argc, char *argv[],
         umword_t protect_addr = text_addr & ~(MPU_ALIGN_SIZE - 1);
         size_t protect_size = text_size + (text_addr - protect_addr);
 
-        /* 向上取 power-of-2 */
+#if CONFIG_MPU_VERSION < 2
+        /* ARMv7-M: 向上取 power-of-2 (region size 必须为 2 的幂次) */
         if (protect_size < (size_t)MPU_ALIGN_SIZE)
             protect_size = MPU_ALIGN_SIZE;
         else
@@ -183,6 +184,12 @@ int mk_app_lunch_ext(const char *name, int argc, char *argv[],
                 p <<= 1;
             protect_size = p;
         }
+#else
+        /* ARMv8-M: 仅需 32B 向上对齐 (base/limit 模型, 无 2 幂次约束) */
+        protect_size = ALIGN(protect_size, (size_t)MPU_ALIGN_SIZE);
+        if (protect_size < (size_t)MPU_ALIGN_SIZE)
+            protect_size = MPU_ALIGN_SIZE;
+#endif
 
         ret = mk_mpu_region_protect(tk, protect_addr, protect_size,
                                  REGION_RO, text_regions, &text_count,
