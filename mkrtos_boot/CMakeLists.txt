@@ -13,7 +13,6 @@ include_directories(${CMAKE_SOURCE_DIR}/)
 include_directories(${CMAKE_SOURCE_DIR}/mkrtos_boot/inc)
 
 # bootstrap (boot_a/boot_b) 源文件 — 排除 boot_sel.c
-# flash_write & spi_read_min 已移至 bsp/stm32f205rft6/
 file(GLOB deps *.c lib/*.c src/*.c)
 list(REMOVE_ITEM deps ${CMAKE_CURRENT_SOURCE_DIR}/src/boot_sel.c)
 
@@ -48,25 +47,62 @@ if(${CONFIG_CPU_TYPE} STREQUAL "stm32f205rft6")
 
     add_subdirectory(bsp/${CONFIG_CPU_TYPE})
 
-    # 让 boot_bsp 能找到生成的 partition_table.inc
     target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
-
-    # 确保分区表在编译 boot_bsp 前已生成
     add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
     add_dependencies(boot_bsp gen_partition_table)
+    set(LINKS_FLAGS " --gc-section ")
+elseif(${CONFIG_CPU_TYPE} STREQUAL "gd32f527zst7")
+    set(GD32_SDK ${CMAKE_SOURCE_DIR}/mkrtos_bsp/GD32/GD32F527_Firmware_Library_V1.4.0/Firmware)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DGD32F527")
+    file(GLOB bsp_src
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_fmc.c
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_gpio.c
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_spi.c
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_rcu.c
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_syscfg.c
+        ${GD32_SDK}/GD32F527_standard_peripheral/Source/gd32f527_misc.c
+    )
+    list(APPEND deps ${bsp_src})
+    include_directories(
+        ${CMAKE_SOURCE_DIR}/mkrtos_boot/bsp/${CONFIG_CPU_TYPE}
+        ${GD32_SDK}/CMSIS
+        ${GD32_SDK}/CMSIS/GD/GD32F527/Include
+        ${GD32_SDK}/GD32F527_standard_peripheral/Include
+    )
 
+    # === 分区表代码生成 ===
+    set(PARTITION_CSV     ${CMAKE_SOURCE_DIR}/mkrtos_configs/${CONFIG_BOARD_NAME}_partitions.csv)
+    set(PARTITION_GEN_INC ${CMAKE_BINARY_DIR}/generated/partition_table.inc)
+    set(PARTITION_GEN_SH  ${CMAKE_BINARY_DIR}/generated/partition_vars.sh)
+    set(PARTITION_GEN_PY  ${CMAKE_SOURCE_DIR}/mkrtos_tool/partition_gen/gen_partition_table.py)
+
+    add_custom_command(
+        OUTPUT ${PARTITION_GEN_INC} ${PARTITION_GEN_SH}
+        COMMAND ${PYTHON_EXECUTABLE} ${PARTITION_GEN_PY}
+            --csv ${PARTITION_CSV}
+            --autoconf ${CMAKE_BINARY_DIR}/autoconf.h
+            --output-inc ${PARTITION_GEN_INC}
+            --output-sh ${PARTITION_GEN_SH}
+        DEPENDS ${PARTITION_CSV} ${PARTITION_GEN_PY} ${CMAKE_BINARY_DIR}/autoconf.h
+        COMMENT "Generating partition table from CSV..."
+    )
+
+    add_subdirectory(bsp/${CONFIG_CPU_TYPE})
+
+    target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
+    add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
+    add_dependencies(boot_bsp gen_partition_table)
     set(LINKS_FLAGS " --gc-section ")
 endif()
 
 # ================================================================
 # boot_sel (选择器) — CONFIG_BOOTSEL_TEXT_SIZE @ 0x08000000, 永不升级
 # ================================================================
-# 类似 boot_link_file_dump, 从 link_sel.lds.S 模板生成 link_sel.lds
 add_custom_target(
     boot_sel_link_file_dump ALL
     COMMAND
     ${CMAKE_C_COMPILER}
-    -include ${CMAKE_SOURCE_DIR}/build/autoconf.h
+    -include ${CMAKE_BINARY_DIR}/autoconf.h
     -E -P -<${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds.S>
     ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds
     DEPENDS ${CMAKE_BINARY_DIR}/autoconf.h
@@ -105,7 +141,7 @@ add_custom_target(
     boot_link_file_dump ALL
     COMMAND
     ${CMAKE_C_COMPILER}
-    -include ${CMAKE_SOURCE_DIR}/build/autoconf.h
+    -include ${CMAKE_BINARY_DIR}/autoconf.h
     -E -P -<${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link.lds.S>
     ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link.lds
 )
@@ -119,7 +155,6 @@ target_link_libraries(
 )
 
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output)
-
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output/cpio)
 
 add_custom_target(
@@ -134,12 +169,11 @@ add_custom_target(
     ${CMAKE_SIZE} bootstrap.elf
 )
 
-# execute_process( COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/build/include)
 add_dependencies(bootstrap_dump bootstrap.elf)
 add_dependencies(bootstrap.elf boot_bsp)
 add_dependencies(bootstrap.elf boot_link_file_dump)
 
-# install: 将 elf 和 bin 安装到 mkrtos_img/bin 目录
+# install
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/bootstrap.bin PROPERTIES GENERATED TRUE)
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/boot_sel.bin PROPERTIES GENERATED TRUE)
 install(FILES

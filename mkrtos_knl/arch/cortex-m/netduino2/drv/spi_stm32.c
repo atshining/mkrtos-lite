@@ -237,14 +237,32 @@ static void stm32_spi_apply_config(SPI_TypeDef *spi, const mk_spi_config_t *cfg)
     SPI_Cmd(spi, DISABLE);
 
     SPI_StructInit(&init);
-    init.SPI_Mode              = cfg->mode;
-    init.SPI_Direction         = cfg->direction;
-    init.SPI_DataSize          = cfg->data_size;
-    init.SPI_CPOL              = cfg->cpol;
-    init.SPI_CPHA              = cfg->cpha;
-    init.SPI_FirstBit          = cfg->first_bit;
-    init.SPI_BaudRatePrescaler = cfg->prescaler;
-    init.SPI_NSS               = cfg->nss;
+    /* 映射平台无关枚举 → STM32 BSP 值 */
+    init.SPI_Mode              = (cfg->mode == MK_SPI_MODE_MASTER)
+                                 ? SPI_Mode_Master : SPI_Mode_Slave;
+    init.SPI_Direction         = (cfg->direction == MK_SPI_DIR_2LINES)
+                                 ? SPI_Direction_2Lines_FullDuplex
+                                 : SPI_Direction_2Lines_RxOnly;
+    init.SPI_DataSize          = (cfg->data_size == MK_SPI_DATASIZE_16)
+                                 ? SPI_DataSize_16b : SPI_DataSize_8b;
+    init.SPI_CPOL              = (cfg->cpol == MK_SPI_CPOL_HIGH)
+                                 ? SPI_CPOL_High : SPI_CPOL_Low;
+    init.SPI_CPHA              = (cfg->cpha == MK_SPI_CPHA_2EDGE)
+                                 ? SPI_CPHA_2Edge : SPI_CPHA_1Edge;
+    init.SPI_FirstBit          = (cfg->first_bit == MK_SPI_FIRSTBIT_LSB)
+                                 ? SPI_FirstBit_LSB : SPI_FirstBit_MSB;
+    init.SPI_BaudRatePrescaler = (cfg->prescaler <= MK_SPI_PRESCALER_256)
+                                 ? (cfg->prescaler == 0 ? SPI_BaudRatePrescaler_2
+                                    : cfg->prescaler == 1 ? SPI_BaudRatePrescaler_4
+                                    : cfg->prescaler == 2 ? SPI_BaudRatePrescaler_8
+                                    : cfg->prescaler == 3 ? SPI_BaudRatePrescaler_16
+                                    : cfg->prescaler == 4 ? SPI_BaudRatePrescaler_32
+                                    : cfg->prescaler == 5 ? SPI_BaudRatePrescaler_64
+                                    : cfg->prescaler == 6 ? SPI_BaudRatePrescaler_128
+                                    : SPI_BaudRatePrescaler_256)
+                                 : SPI_BaudRatePrescaler_2;
+    init.SPI_NSS               = (cfg->nss == MK_SPI_NSS_HARD)
+                                 ? SPI_NSS_Hard : SPI_NSS_Soft;
     init.SPI_CRCPolynomial     = cfg->crc_poly;
     SPI_Init(spi, &init);
 
@@ -519,11 +537,27 @@ static int stm32_spi_set_mode(mk_spi_bus_t *bus, int irq_mode)
 /**
  * @brief STM32 SPI 驱动操作接口
  */
+/**
+ * @brief CS 片选控制 — SSI 位操作 (QEMU netduino2 兼容)
+ */
+static void stm32_spi_cs_control(mk_spi_bus_t *bus, int assert)
+{
+    SPI_TypeDef *spi = (SPI_TypeDef *)bus->hw_base;
+    if (assert) {
+        spi->CR1 |= (1 << 8);   /* SSI=1 → NSS 有效 */
+    } else {
+        while (SPI_I2S_GetFlagStatus(spi, SPI_I2S_FLAG_BSY) == SET)
+            ;
+        spi->CR1 &= ~(1 << 8);  /* SSI=0 → NSS 无效 */
+    }
+}
+
 static const mk_spi_bus_ops_t stm32_spi_ops = {
     .init           = stm32_spi_init,
     .deinit         = stm32_spi_deinit,
     .configure      = stm32_spi_configure,
     .transfer_poll  = stm32_spi_transfer_poll,
+    .cs_control     = stm32_spi_cs_control,
 #if IS_ENABLED(CONFIG_SPI_INTERRUPT)
     .transfer_start = stm32_spi_transfer_start,
     .set_mode       = stm32_spi_set_mode,

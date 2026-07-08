@@ -31,9 +31,13 @@ typedef struct mk_region_info
 #if IS_ENABLED(CONFIG_MPU)
     umword_t block_start_addr; //!< 块申请的开始地址
     umword_t block_size;       //!< 保护的块大小
-    umword_t rbar;             //!< mpu保护寄存器信息
-    umword_t rasr;             //!< mpu保护寄存器信息
-    uint8_t region;            //!< 子区域禁止位图（SRD, Sub-Region Disable）
+    umword_t rbar;             //!< mpu保护寄存器信息 (RBAR)
+    union
+    {
+        umword_t rasr;         //!< ARMv7-M: MPU_RASR (size/AP/TEX/SRD)
+        umword_t rlar;         //!< ARMv8-M: MPU_RLAR (limit/AttrIndx/EN)
+    };
+    uint8_t region;            //!< ARMv7-M 子区域禁止位图（SRD）；ARMv8-M 不使用
     uint8_t slot;              //!< region 槽位索引（0 ~ CONFIG_REGION_NUM-1）
 #endif
 } mk_region_info_t;

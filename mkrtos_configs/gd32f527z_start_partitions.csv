@@ -1,0 +1,47 @@
+#
+# mkrtos Partition Table Configuration
+# Board: gd32f527z_start (GD32F527ZST7, Cortex-M33)
+#
+# Syntax:
+#   ${CONFIG_XXX}      - Kconfig macro reference (resolved from build/autoconf.h)
+#   expr1/expr2        - arithmetic: + - * / ( ) supported
+#   auto               - auto-computed from previous row (start_block only)
+#   FILL               - fill remaining device space (block_count only)
+#   DRIVER             - use driver-detected geometry (device block_count only)
+#   0x...              - hex literal
+#
+# GD32F527 内部 Flash 支持 4KB 页擦除 (fmc_page_erase)，逻辑块统一 4KB。
+#
+#===DEVICES===
+# name, block_size, block_count, read_size, write_size, dev_idx
+flash0, 4096, ${CONFIG_SYS_TEXT_SIZE}/4096, 1, 4, 0
+flash-spi1, 4096, DRIVER, 1, 256, 1
+
+#===PARTITIONS===
+# 内部 Flash (7.5MB)
+# boot_sel: CONFIG_BOOTSEL_TEXT_SIZE   选择器(永不升级, 出厂烧录)  4KB
+# boot_a:   CONFIG_BOOTSTRAP_TEXT_SIZE boot 槽位 A                 12KB
+# boot_b:   CONFIG_BOOTSTRAP_TEXT_SIZE boot 槽位 B                 12KB
+# cfg_a:    CONFIG_CFG_TEXT_SIZE       升级配置 A                  4KB
+# cfg_b:    CONFIG_CFG_TEXT_SIZE       升级配置 B                  4KB
+# kernel:   CONFIG_KNL_TEXT_SIZE       内核                        1MB
+# appfs:    FILL 填满剩余                                          ~6.5MB
+# name, dev, start_block, block_count
+boot_sel,      flash0, 0,    ${CONFIG_BOOTSEL_TEXT_SIZE}/4096
+boot_a,        flash0, auto, ${CONFIG_BOOTSTRAP_TEXT_SIZE}/4096
+boot_b,        flash0, auto, ${CONFIG_BOOTSTRAP_TEXT_SIZE}/4096
+cfg_a,         flash0, auto, ${CONFIG_CFG_TEXT_SIZE}/4096
+cfg_b,         flash0, auto, ${CONFIG_CFG_TEXT_SIZE}/4096
+kernel,        flash0, auto, ${CONFIG_KNL_TEXT_SIZE}/4096
+appfs,         flash0, auto, FILL
+
+# 外部 SPI Flash (GD25Qxx, 型号/引脚待 Z-START 原理图确认)
+# 双层内核保护: kernel_bak(升级前自动备份) + kernel_golden(upgrade confirm 确认)
+# kernel_bak:    当前内核自动备份 (= kernel 分区大小)
+# kernel_golden: 确认过的金内核   (= kernel 分区大小)
+# res:           预留
+# gd25q_fs:      LittleFS (/upgrade/ 等)
+kernel_bak,    flash-spi1, 0,    ${CONFIG_KNL_TEXT_SIZE}/4096
+kernel_golden, flash-spi1, auto, ${CONFIG_KNL_TEXT_SIZE}/4096
+res,           flash-spi1, auto, 256
+gd25q_fs,      flash-spi1, auto, FILL

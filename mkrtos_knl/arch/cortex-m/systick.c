@@ -22,8 +22,10 @@
  */
 #define TIME_FP_SHIFT 22
 
-/* DWT 寄存器基址 */
+/* DWT 寄存器基址 (若 gd32f527.h 已定义则跳过) */
+#ifndef DWT_BASE
 #define DWT_BASE 0xE0001000UL
+#endif
 #define DWT_CYCCNT  (*(volatile uint32_t *)(DWT_BASE + 0x04))
 #define DWT_CTRL    (*(volatile uint32_t *)(DWT_BASE + 0x00))
 

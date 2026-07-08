@@ -157,14 +157,14 @@ static void mock_bus_reset(void)
     mock_bus.cur_rx = NULL;
     mock_bus.cur_len = 0;
     mock_bus.cur_pos = 0;
-    mock_bus.config.mode       = 0x0104; /* SPI_Mode_Master */
-    mock_bus.config.direction  = 0x0000; /* SPI_Direction_2Lines_FullDuplex */
-    mock_bus.config.data_size  = 0x0000; /* SPI_DataSize_8b */
-    mock_bus.config.cpol       = 0x0000; /* SPI_CPOL_Low */
-    mock_bus.config.cpha       = 0x0000; /* SPI_CPHA_1Edge */
-    mock_bus.config.first_bit  = 0x0000; /* SPI_FirstBit_MSB */
-    mock_bus.config.prescaler  = 0x0038; /* SPI_BaudRatePrescaler_256 */
-    mock_bus.config.nss        = 0x0200; /* SPI_NSS_Soft */
+    mock_bus.config.mode       = MK_SPI_MODE_MASTER;
+    mock_bus.config.direction  = MK_SPI_DIR_2LINES;
+    mock_bus.config.data_size  = MK_SPI_DATASIZE_8;
+    mock_bus.config.cpol       = MK_SPI_CPOL_LOW;
+    mock_bus.config.cpha       = MK_SPI_CPHA_1EDGE;
+    mock_bus.config.first_bit  = MK_SPI_FIRSTBIT_MSB;
+    mock_bus.config.prescaler  = MK_SPI_PRESCALER_256;
+    mock_bus.config.nss        = MK_SPI_NSS_SOFT;
     mock_bus.config.crc_poly   = 0;
 
     mock_saved_config = mock_bus.config;
@@ -183,14 +183,14 @@ static void mock_bus_ensure_registered(void)
         mock_bus.hw_base  = NULL;
         mock_bus.ops      = &mock_ops;
         mock_bus.config   = (mk_spi_config_t){
-            .mode       = 0x0104,
-            .direction  = 0x0000,
-            .data_size  = 0x0000,
-            .cpol       = 0x0000,
-            .cpha       = 0x0000,
-            .first_bit  = 0x0000,
-            .prescaler  = 0x0038,
-            .nss        = 0x0200,
+            .mode       = MK_SPI_MODE_MASTER,
+            .direction  = MK_SPI_DIR_2LINES,
+            .data_size  = MK_SPI_DATASIZE_8,
+            .cpol       = MK_SPI_CPOL_LOW,
+            .cpha       = MK_SPI_CPHA_1EDGE,
+            .first_bit  = MK_SPI_FIRSTBIT_MSB,
+            .prescaler  = MK_SPI_PRESCALER_256,
+            .nss        = MK_SPI_NSS_SOFT,
             .crc_poly   = 0,
         };
 
@@ -404,9 +404,9 @@ static int test_spi_ioctl_set_get_config(void)
 
     /* 准备新配置 */
     cfg = mock_bus.config;
-    cfg.prescaler = 0x0010; /* SPI_BaudRatePrescaler_8 */
-    cfg.cpol      = 0x0002; /* SPI_CPOL_High */
-    cfg.cpha      = 0x0001; /* SPI_CPHA_2Edge */
+    cfg.prescaler = MK_SPI_PRESCALER_8;
+    cfg.cpol      = MK_SPI_CPOL_HIGH;
+    cfg.cpha      = MK_SPI_CPHA_2EDGE;
 
     /* 设置配置 */
     ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
@@ -566,7 +566,7 @@ static int test_spi_ioctl_set_get_speed(void)
     mock_bus_ensure_registered();
 
     /* 设置速度 */
-    prescaler = 0x0008; /* SPI_BaudRatePrescaler_4 */
+    prescaler = MK_SPI_PRESCALER_4;
     ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_SPEED, &prescaler);
     TEST_ASSERT(ret == 0, "MK_SPI_IOC_SET_SPEED should succeed");
 
@@ -574,7 +574,7 @@ static int test_spi_ioctl_set_get_speed(void)
     prescaler = 0;
     ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_GET_SPEED, &prescaler);
     TEST_ASSERT(ret == 0, "MK_SPI_IOC_GET_SPEED should succeed");
-    TEST_ASSERT(prescaler == 0x0008,
+    TEST_ASSERT(prescaler == MK_SPI_PRESCALER_4,
                 "prescaler should round-trip via speed ioctl");
 
     /* NULL arg 应失败 */
@@ -818,7 +818,7 @@ static int test_spi_16bit_data_validation(void)
 
     /* 切换到 16 位数据模式 */
     cfg = mock_bus.config;
-    cfg.data_size = 0x0800; /* SPI_DataSize_16b */
+    cfg.data_size = MK_SPI_DATASIZE_16;
     ret = mk_chardev_ioctl(&mock_bus.dev, MK_SPI_IOC_SET_CONFIG, &cfg);
     TEST_ASSERT(ret == 0, "set 16-bit data size should succeed");
 
@@ -944,19 +944,19 @@ static int test_spi_default_config(void)
 {
     mock_bus_ensure_registered();
 
-    TEST_ASSERT(mock_bus.config.mode == 0x0104,
+    TEST_ASSERT(mock_bus.config.mode == MK_SPI_MODE_MASTER,
                 "default mode should be Master");
-    TEST_ASSERT(mock_bus.config.data_size == 0x0000,
+    TEST_ASSERT(mock_bus.config.data_size == MK_SPI_DATASIZE_8,
                 "default data_size should be 8b");
-    TEST_ASSERT(mock_bus.config.first_bit == 0x0000,
+    TEST_ASSERT(mock_bus.config.first_bit == MK_SPI_FIRSTBIT_MSB,
                 "default first_bit should be MSB");
-    TEST_ASSERT(mock_bus.config.cpol == 0x0000,
+    TEST_ASSERT(mock_bus.config.cpol == MK_SPI_CPOL_LOW,
                 "default cpol should be Low");
-    TEST_ASSERT(mock_bus.config.cpha == 0x0000,
+    TEST_ASSERT(mock_bus.config.cpha == MK_SPI_CPHA_1EDGE,
                 "default cpha should be 1Edge");
-    TEST_ASSERT(mock_bus.config.nss == 0x0200,
+    TEST_ASSERT(mock_bus.config.nss == MK_SPI_NSS_SOFT,
                 "default nss should be Soft");
-    TEST_ASSERT(mock_bus.config.prescaler == 0x0038,
+    TEST_ASSERT(mock_bus.config.prescaler == MK_SPI_PRESCALER_256,
                 "default prescaler should be 256");
     TEST_ASSERT(!mock_bus.in_progress,
                 "default in_progress should be FALSE");

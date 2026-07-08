@@ -1,0 +1,156 @@
+//
+// GD32F5xx (GD32F527) SoC 设备树模板
+//
+// 所有外设默认 status = "disabled"，板级设备树用 &label { status="okay"; } 覆盖使能。
+// compatible 采用 gd,gd32-* 与 STM32 驱动隔离。
+//
+// 基址 (与 STM32F4 内存映射一致):
+//   APB1 = 0x40000000, APB2 = 0x40010000, AHB1 = 0x40020000
+//   GPIO_BASE = 0x40020000 (GPIOA..GPIOI, +0x400 步进)
+//   USART0 = 0x40011000(APB2), USART1 = 0x40004400, USART2 = 0x40004800(APB1)
+//   SPI0 = 0x40013000(APB2), SPI1 = 0x40003800, SPI2 = 0x40003C00(APB1)
+//
+
+// ============================================================
+// GPIO 端口 (AHB1, 0x40020000 + n*0x400)
+// port-source = 端口索引 (0=A..8=I)，驱动据此查 RCU 时钟位与 EXTI 源
+// ============================================================
+
+gpioa: gpio@0x40020000 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40020000>;
+    label = "gpioA";
+    ngpios = <16>;
+    port-source = <0x00>;
+    status = "disabled";
+}
+
+gpiob: gpio@0x40020400 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40020400>;
+    label = "gpioB";
+    ngpios = <16>;
+    port-source = <0x01>;
+    status = "disabled";
+}
+
+gpioc: gpio@0x40020800 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40020800>;
+    label = "gpioC";
+    ngpios = <16>;
+    port-source = <0x02>;
+    status = "disabled";
+}
+
+gpiod: gpio@0x40020C00 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40020C00>;
+    label = "gpioD";
+    ngpios = <16>;
+    port-source = <0x03>;
+    status = "disabled";
+}
+
+gpioe: gpio@0x40021000 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40021000>;
+    label = "gpioE";
+    ngpios = <16>;
+    port-source = <0x04>;
+    status = "disabled";
+}
+
+gpiof: gpio@0x40021400 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40021400>;
+    label = "gpioF";
+    ngpios = <16>;
+    port-source = <0x05>;
+    status = "disabled";
+}
+
+gpiog: gpio@0x40021800 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40021800>;
+    label = "gpioG";
+    ngpios = <16>;
+    port-source = <0x06>;
+    status = "disabled";
+}
+
+gpioh: gpio@0x40021C00 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40021C00>;
+    label = "gpioH";
+    ngpios = <16>;
+    port-source = <0x07>;
+    status = "disabled";
+}
+
+gpioi: gpio@0x40022000 {
+    compatible = "gd,gd32-gpio";
+    reg = <0x40022000>;
+    label = "gpioI";
+    ngpios = <16>;
+    port-source = <0x08>;
+    status = "disabled";
+}
+
+// ============================================================
+// USART / UART
+// USART0: APB2 (irq 37); USART1/2: APB1 (irq 38/39)
+// ============================================================
+
+usart0: serial@0x40011000 {
+    compatible = "gd,gd32-usart";
+    reg = <0x40011000>;
+    irq = <37>;
+    bus = "apb2";
+    status = "disabled";
+}
+
+usart1: serial@0x40004400 {
+    compatible = "gd,gd32-usart";
+    reg = <0x40004400>;
+    irq = <38>;
+    bus = "apb1";
+    status = "disabled";
+}
+
+usart2: serial@0x40004800 {
+    compatible = "gd,gd32-usart";
+    reg = <0x40004800>;
+    irq = <39>;
+    bus = "apb1";
+    status = "disabled";
+}
+
+// ============================================================
+// SPI
+// SPI0: APB2 (irq 35); SPI1/2: APB1 (irq 36/51)
+// ============================================================
+
+spi0: spi@0x40013000 {
+    compatible = "gd,gd32-spi";
+    reg = <0x40013000>;
+    irq = <35>;
+    bus = "apb2";
+    status = "disabled";
+}
+
+spi1: spi@0x40003800 {
+    compatible = "gd,gd32-spi";
+    reg = <0x40003800>;
+    irq = <36>;
+    bus = "apb1";
+    status = "disabled";
+}
+
+spi2: spi@0x40003C00 {
+    compatible = "gd,gd32-spi";
+    reg = <0x40003C00>;
+    irq = <51>;
+    bus = "apb1";
+    status = "disabled";
+}

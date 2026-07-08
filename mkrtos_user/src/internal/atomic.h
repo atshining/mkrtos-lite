@@ -15,7 +15,7 @@
 #include <stdint.h>
 
 /* ARMv7-M / ARMv6T2+ 使用 ldrex/strex */
-#if __ARM_ARCH_7M__ || __ARM_ARCH_7EM__ || __ARM_ARCH >= 7 || __ARM_ARCH_6T2__
+#if __ARM_ARCH_7M__ || __ARM_ARCH_7EM__ || __ARM_ARCH >= 7 || __ARM_ARCH_6T2__ || __ARM_ARCH_8M_MAIN__
 
 #define a_ll a_ll
 static inline int a_ll(volatile int *p)
@@ -72,7 +72,7 @@ static inline int a_clz_32(uint32_t x)
 }
 
 /* RBIT + CLZ = CTZ (ARMv6T2+) */
-#if __ARM_ARCH_7M__ || __ARM_ARCH_7EM__ || __ARM_ARCH >= 7 || __ARM_ARCH_6T2__
+#if __ARM_ARCH_7M__ || __ARM_ARCH_7EM__ || __ARM_ARCH >= 7 || __ARM_ARCH_6T2__ || __ARM_ARCH_8M_MAIN__
 #define a_ctz_32 a_ctz_32
 static inline int a_ctz_32(uint32_t x)
 {

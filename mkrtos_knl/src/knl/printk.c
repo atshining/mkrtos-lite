@@ -19,8 +19,8 @@
 #include <string.h>
 #if IS_ENABLED(CONFIG_KLOG)
 #include <klog.h>
-#include <export_sym.h>
 #endif
+#include <export_sym.h>
 
 static mk_spinlock_t lock;
 

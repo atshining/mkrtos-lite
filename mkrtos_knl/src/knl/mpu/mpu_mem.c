@@ -34,7 +34,12 @@
 /* ================================================================
  * 调试开关：设为 1 开启 mk_mpu_mem_alloc 可视化调试输出
  * ================================================================ */
+/* ARMv7-M 调试输出（展示 SRD、power-of-2 region），v8 无此概念故关闭 */
+#if CONFIG_MPU_VERSION < 2
 #define MPU_MEM_DEBUG 1
+#else
+#define MPU_MEM_DEBUG 0
+#endif
 
 /* ================================================================
  * 算法常量
@@ -62,6 +67,8 @@ _Static_assert(MK_MPU_COVER_MAX_REGIONS >= 3,
  * 线程安全：mpu_decompose_n 仅在单线程上下文（task 创建/exec）
  * 中调用，且递归是深度优先的，同一深度仅有一个活跃调用。
  */
+#if CONFIG_MPU_VERSION < 2
+/* ---- 以下为 ARMv7-M 专用：2的幂次分解 + SRD 子区域算法 ---- */
 static mk_mpu_cover_region_t decomp_best[MPU_DECOMPOSE_MAX_DEPTH + 1][MK_MPU_COVER_MAX_REGIONS];
 static mk_mpu_cover_region_t decomp_tmp[MPU_DECOMPOSE_MAX_DEPTH + 1][MK_MPU_COVER_MAX_REGIONS];
 
@@ -730,6 +737,7 @@ static void mpu_mem_dump_scan(uint32_t data_addr, umword_t predict_addr,
 }
 
 #endif /* MPU_MEM_DEBUG */
+#endif /* CONFIG_MPU_VERSION < 2 */
 
 /* ================================================================
  * 公共接口：mk_mpu_decompose
@@ -762,6 +770,26 @@ int mk_mpu_decompose(umword_t addr, umword_t size,
         max_regions = MK_MPU_COVER_MAX_REGIONS;
     }
 
+#if CONFIG_MPU_VERSION >= 2
+    /*
+     * ARMv8-M：region 为 [base, limit]，粒度 32B，无 2 的幂次约束、无 SRD。
+     * 一段连续内存恒为单个 region：base 向下 32B 对齐，end 向上 32B 对齐。
+     * 绝不能走 ARMv7-M 的 SRD 分解（v8 无子区域，被 SRD 禁用的部分会变成
+     * 可访问，造成越权）。
+     */
+    {
+        umword_t base = addr & ~((umword_t)MPU_ALIGN_SIZE - 1U);
+        umword_t end  = ALIGN(addr + size, (umword_t)MPU_ALIGN_SIZE);
+
+        (void)max_regions; /* v8 单 region 恒足够 */
+        out->count            = 1;
+        out->regions[0].base  = base;
+        out->regions[0].size  = end - base;
+        out->regions[0].srd   = 0;
+        out->waste            = (uint32_t)((end - base) - size);
+        return 1;
+    }
+#else
     ret = mpu_decompose_n(addr, size, max_regions, 0,
                           addr, addr + size, out->regions);
     if (ret > 0)
@@ -788,6 +816,7 @@ int mk_mpu_decompose(umword_t addr, umword_t size,
         }
     }
     return ret;
+#endif
 }
 
 /* ================================================================
@@ -902,6 +931,52 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
         max_regions = (uint8_t)free_slots;
     }
 
+#if CONFIG_MPU_VERSION >= 2
+    /*
+     * ARMv8-M 简化路径：一段连续内存恒为单个 region（base/limit 模型，
+     * 32B 粒度，无 2 幂次约束、无 SRD）。直接申请 32B 对齐内存，
+     * 用 1 个 region 保护即可，无需堆扫描与 waste 最小化。
+     */
+    {
+        int slot;
+        mk_region_info_t *ri;
+        umword_t base, limit;
+
+        ptr = mk_kmem_alloc_align(size, (size_t)MPU_ALIGN_SIZE);
+        if (!ptr)
+        {
+            return NULL;
+        }
+
+        slot = mk_mpu_alloc_region_slot(&task->mem);
+        if (slot < 0)
+        {
+            mk_kmem_free_align(ptr);
+            return NULL;
+        }
+
+        ri = &task->mem.pt_regions[slot];
+
+        base  = (umword_t)ptr;
+        limit = ALIGN(base + (umword_t)size, (umword_t)MPU_ALIGN_SIZE) - 1U;
+
+        mpu_calc_regs(ri, base, limit - base + 1U, attrs, (uint8_t)slot, 0);
+
+        ri->start_addr       = (umword_t)ptr;
+        ri->size             = (umword_t)size;
+        ri->block_start_addr = base;
+        ri->block_size       = limit - base + 1U;
+        ri->region           = 0;
+        ri->slot             = (uint8_t)slot;
+
+        mpu_region_set(slot, ri->rbar, ri->rlar);
+
+        regions_out[0] = *ri;
+        *count_out = 1;
+
+        return ptr;
+    }
+#else /* CONFIG_MPU_VERSION < 2 — ARMv7-M 堆扫描 + waste 最小化 */
     /*
      * 扫描空闲块 → 靶向分配 → MPU 覆盖验证。
      *
@@ -1066,8 +1141,13 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
                 for (ck = 0; ck < cover.count; ck++)
                 {
                     const mk_mpu_cover_region_t *cr = &cover.regions[ck];
+#if CONFIG_MPU_VERSION < 2
                     assert(is_power_of_2(cr->size));
                     assert(cr->base % cr->size == 0);
+#else
+                    assert((cr->size % MPU_ALIGN_SIZE) == 0);
+                    assert((cr->base % MPU_ALIGN_SIZE) == 0);
+#endif
                     assert(cr->srd <= 0xFF);
                     assert(cr->base + cr->size > (umword_t)ptr);
                     assert(cr->base < (umword_t)ptr + (umword_t)size);
@@ -1110,7 +1190,7 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
         ri->size             = (umword_t)size;
         ri->block_start_addr = cover.regions[i].base;
         ri->block_size       = cover.regions[i].size;
-        ri->region           = cover.regions[i].srd; /* SRD 子区域禁止位图 */
+        ri->region           = cover.regions[i].srd; /* ARMv7-M SRD；v8 不使用 */
         ri->slot             = (uint8_t)slot;        /* region 槽位索引 */
 
         /* 输出（暂存到输出数组，用于批量写入硬件） */
@@ -1145,8 +1225,14 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
             }
             assert(regions_out[ck].start_addr == (umword_t)ptr);
             assert(regions_out[ck].size == (umword_t)size);
+#if CONFIG_MPU_VERSION < 2
             assert(is_power_of_2(regions_out[ck].block_size));
             assert(regions_out[ck].block_start_addr % regions_out[ck].block_size == 0);
+#else
+            /* ARMv8-M: block_size 为 32B 倍数(非2幂次)，base 仅需 32B 对齐 */
+            assert((regions_out[ck].block_size % MPU_ALIGN_SIZE) == 0);
+            assert((regions_out[ck].block_start_addr % MPU_ALIGN_SIZE) == 0);
+#endif
             assert(regions_out[ck].slot < CONFIG_REGION_NUM);
         }
     }
@@ -1156,6 +1242,7 @@ void *mk_mpu_mem_alloc(struct mk_task *task, size_t size, uint8_t attrs,
 #endif
 
     return ptr;
+#endif /* CONFIG_MPU_VERSION < 2 — ARMv7-M 堆扫描路径结束 */
 }
 
 /**
@@ -1298,8 +1385,13 @@ int mk_mpu_region_protect(struct mk_task *task, umword_t addr, size_t size,
             }
             assert(regions_out[ck].start_addr == addr);
             assert(regions_out[ck].size == (umword_t)size);
+#if CONFIG_MPU_VERSION < 2
             assert(is_power_of_2(regions_out[ck].block_size));
             assert(regions_out[ck].block_start_addr % regions_out[ck].block_size == 0);
+#else
+            assert((regions_out[ck].block_size % MPU_ALIGN_SIZE) == 0);
+            assert((regions_out[ck].block_start_addr % MPU_ALIGN_SIZE) == 0);
+#endif
             assert(regions_out[ck].slot < CONFIG_REGION_NUM);
         }
     }

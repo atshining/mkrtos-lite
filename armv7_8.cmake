@@ -8,26 +8,36 @@ else()
     set(MKRTOS_DBG_FLAGS "-g3 -fstack-usage")
 endif()
 
+#
+# ISA 宏 — Cortex-M33 是 ARMv8-M Mainline，其余 Cortex-M3/M4/M7 是 ARMv7-M。
+# 该宏用于选择 CMSIS 核心头（core_cm3.h vs core_cm33.h）与 MPU 版本。
+#
+if(${CONFIG_ARCH} STREQUAL "cortex-m33")
+    set(MKRTOS_ARCH_DEFINE "-D__ARM_ARCH_8M_MAIN__")
+else()
+    set(MKRTOS_ARCH_DEFINE "-D__ARM_ARCH_7M__")
+endif()
+
 set(CMAKE_C_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb  -DMKRTOS \
 -std=gnu11 -ffunction-sections -fdata-sections -fno-builtin -Wall \
 -nostartfiles -nodefaultlibs -nostdlib -nostdinc \
 -fno-stack-protector -Wno-unused-but-set-variable -Wno-unused-function -Wno-parentheses -Wno-volatile-register-var -Wno-unused-variable -Wno-maybe-uninitialized \
--Wl,--gc-section -D__ARM_ARCH_7M__ -Werror \
--include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
+-Wl,--gc-section ${MKRTOS_ARCH_DEFINE} -Werror \
+-include ${CMAKE_BINARY_DIR}/autoconf.h \
 " CACHE STRING "" FORCE)
 
 set(CMAKE_CXX_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS -std=c++11 \
 -fmessage-length=0 -Xlinker --print-map -Wall -W -fno-stack-protector -Wall \
-   -D__ARM_ARCH_7M__  \
+   ${MKRTOS_ARCH_DEFINE}  \
 -ffunction-sections -fdata-sections -fno-builtin -nostartfiles -nodefaultlibs -nostdlib -nostdinc -Xlinker \
--include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
+-include ${CMAKE_BINARY_DIR}/autoconf.h \
 " CACHE STRING "" FORCE)
 
 set(CMAKE_ASM_FLAGS "-mcpu=${CONFIG_ARCH} ${MKRTOS_OPT_FLAGS} ${MKRTOS_DBG_FLAGS} -mfloat-abi=${CONFIG_FLOAT_TYPE} -mthumb -DMKRTOS \
 -std=gnu11 -ffunction-sections -fdata-sections -fno-builtin -Wall \
--nostartfiles -nodefaultlibs -nostdlib -nostdinc -Xlinker  -fno-stack-protector  -D__ARM_ARCH_7M__ \
+-nostartfiles -nodefaultlibs -nostdlib -nostdinc -Xlinker  -fno-stack-protector  ${MKRTOS_ARCH_DEFINE} \
         -Wa,-mimplicit-it=thumb \
--include ${CMAKE_SOURCE_DIR}/build/autoconf.h \
+-include ${CMAKE_BINARY_DIR}/autoconf.h \
 " CACHE STRING "" FORCE)
 
 #

@@ -172,7 +172,7 @@ add_custom_target(
     link_file_dump ALL
     COMMAND
     ${CMAKE_C_COMPILER}
-    -include ${CMAKE_SOURCE_DIR}/build/autoconf.h
+    -include ${CMAKE_BINARY_DIR}/autoconf.h
     -E -P -<${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds.S> 
     ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds
 )
