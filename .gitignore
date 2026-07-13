@@ -4,6 +4,7 @@ build/generated/*
 .config.old
 .cache
 mkrtos_knl/stm32_link.lds
+mkrtos_knl/arch/cortex-m/link.lds
 benos
 .vscode
 mkrtos_tool/kconfig/__pycache__

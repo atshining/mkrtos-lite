@@ -21,7 +21,6 @@
 #else
 #define THREAD_INIT_STACK_SIZE (CONFIG_KNL_STACK_SIZE - 1024)
 #endif
-#define REG0_ADDR 0xE000ED22
 #define REG1_ADDR 0xE000ED04
 
 /*

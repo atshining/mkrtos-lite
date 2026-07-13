@@ -249,7 +249,7 @@ void shell_thread(void *arg)
     (void)arg;
 
     /* 查找 UART 设备并设置为阻塞模式 */
-    shell_uart = mk_chardev_find("uart0");
+    shell_uart = mk_chardev_find(CONFIG_CONSOLE_DEV);
     if (!shell_uart)
         return;
 

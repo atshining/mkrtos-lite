@@ -165,16 +165,32 @@ add_dependencies(mkrtos.elf test_knl)
 endif()
 # add_dependencies(mkrtos.elf test)
 
-set_target_properties(mkrtos.elf PROPERTIES 
-LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds -z max-page-size=0x1000 --gc-section ")
+# ================================================================
+# 链接脚本选择 — board-specific 优先，不存在则使用共享模板
+# ================================================================
+set(LINK_LDS_SRC_DEFAULT ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds.S)
+set(LINK_LDS_SRC_BOARD   ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/${CONFIG_BOARD_NAME}/link.lds.S)
+set(LINK_LDS_OUT         ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds)
+
+if(EXISTS ${LINK_LDS_SRC_BOARD})
+    set(LINK_LDS_SRC ${LINK_LDS_SRC_BOARD})
+    message(STATUS "Link script: board-specific (${CONFIG_BOARD_NAME}/link.lds.S)")
+else()
+    set(LINK_LDS_SRC ${LINK_LDS_SRC_DEFAULT})
+    message(STATUS "Link script: shared (arch/${CONFIG_ARCH_STRIP}/link.lds.S)")
+endif()
+
+set_target_properties(mkrtos.elf PROPERTIES
+LINK_FLAGS "-T ${LINK_LDS_OUT} -z max-page-size=0x1000 --gc-section ")
 
 add_custom_target(
     link_file_dump ALL
     COMMAND
     ${CMAKE_C_COMPILER}
     -include ${CMAKE_BINARY_DIR}/autoconf.h
-    -E -P -<${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds.S> 
-    ${CMAKE_CURRENT_LIST_DIR}/arch/${CONFIG_ARCH_STRIP}/link.lds
+    -E -P -<${LINK_LDS_SRC}>
+    ${LINK_LDS_OUT}
+    DEPENDS ${CMAKE_BINARY_DIR}/autoconf.h
 )
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output)
 file(MAKE_DIRECTORY ${CMAKE_SOURCE_DIR}/build/output/cpio)

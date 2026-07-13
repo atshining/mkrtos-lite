@@ -195,9 +195,23 @@ void mpu_enable(void)
 }
 void mpu_calc_regs(mk_region_info_t *region, umword_t addr, umword_t size, uint8_t attrs, uint8_t region_inx, uint8_t regions_bits)
 {
+    uint8_t ap = attrs & 0x0FU;  /* 低 4 位 = AP */
+
     region->rbar = ARM_MPU_RBAR(region_inx, addr);
-    region->rasr = ARM_MPU_RASR(0, attrs, 0UL, 0UL,
-                                1UL, 1UL, regions_bits, ffs(size) - 1);
+
+    if (attrs & REGION_DEVICE) {
+        /*
+         * 设备内存: 不缓存、不缓冲、不可共享 → TEX=2, C=0, B=0, S=0
+         */
+        region->rasr = ARM_MPU_RASR(0, ap, 2UL, 0UL, 0UL, 0UL,
+                                    regions_bits, ffs(size) - 1);
+    } else {
+        /*
+         * 普通可缓存内存: Write-Back, Write-Allocate → TEX=0, C=1, B=1, S=0
+         */
+        region->rasr = ARM_MPU_RASR(0, ap, 0UL, 0UL, 1UL, 1UL,
+                                    regions_bits, ffs(size) - 1);
+    }
 }
 void mpu_region_set(int inx, umword_t rbar, umword_t rasr)
 {

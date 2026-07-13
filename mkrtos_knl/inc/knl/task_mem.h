@@ -24,6 +24,16 @@ enum region_rights
     REGION_RWX = 3,
 };
 
+/*
+ * 内存类型标志 — 可 OR 到 region_rights 值上传递给 mpu_calc_regs():
+ *
+ * REGION_DEVICE: 设备内存 (非缓存, Device-nGnRnE 或等效)
+ *   不设置时默认为 Normal 可缓存内存 (Write-Back Write-Allocate)
+ *
+ * 用法: REGION_RWX | REGION_DEVICE — 可读写执行但不缓存的区域（外设寄存器）
+ */
+#define REGION_DEVICE   (1U << 7)
+
 typedef struct mk_region_info
 {
     umword_t start_addr; //!< 内存申请的开始地址
@@ -74,3 +84,13 @@ typedef struct mk_task_mem
 
 void mk_task_mem_init(mk_task_mem_t *mem);
 void mk_task_mem_deinit(mk_task_mem_t *mem);
+
+/*
+ * 板级 hook: 为每个 task 添加默认 MPU 区域（如 SRAM non-cacheable 等基线配置）。
+ *
+ * 由 mk_task_mem_init() 调用，各板级代码可通过重定义此弱符号注入默认区域。
+ * 默认实现为空（无操作）。
+ *
+ * @param mem  刚初始化（已 zero）的 task memory 结构体
+ */
+void mpu_task_add_default_regions(mk_task_mem_t *mem);

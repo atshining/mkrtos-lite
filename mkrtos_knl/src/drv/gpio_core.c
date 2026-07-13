@@ -830,7 +830,11 @@ static int gpio_chardev_ioctl(void *priv, int cmd, void *arg)
         break;
 
     default:
-        ret = -ENOSYS;
+        /* 透传给驱动厂商自定义 ioctl (如 MK_GPIO_IOC_SET_PIN_FUNC) */
+        if (chip->ops && chip->ops->ioctl)
+            ret = chip->ops->ioctl(chip, cmd, arg);
+        else
+            ret = -ENOSYS;
         break;
     }
 

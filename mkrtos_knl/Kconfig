@@ -71,6 +71,39 @@ config APPFS_TEXT_SIZE
 
 endmenu
 
+menu "PSRAM config"
+    config PSRAM
+        bool "Enable PSRAM support"
+        default y if BOARD_ATS_HMI_80480_001
+        default n
+        help
+            Enable external PSRAM (Pseudo-SRAM) support. When enabled,
+            .psram.text, .psram.data, and .psram.bss sections are added
+            to the linker script for performance-critical code and data.
+
+            Currently only CCM4211 (ats_hmi_80480_001) has PSRAM.
+
+    if PSRAM
+    config PSRAM_BASE_ADDR
+        hex "PSRAM base address"
+        default 0x1C000000 if BOARD_ATS_HMI_80480_001
+        default 0x60000000
+        help
+            Physical base address of the external PSRAM device.
+            CCM4211 PSRAM: 0x1C000000.
+            FSMC bank 1 (common): 0x60000000.
+
+    config PSRAM_SIZE
+        hex "PSRAM size (bytes)"
+        default 0x01000000 if BOARD_ATS_HMI_80480_001
+        default 0x00800000
+        help
+            Total size of the external PSRAM device.
+            CCM4211: 16 MB (0x01000000).
+            Common: 8 MB (0x00800000).
+    endif
+endmenu
+
 config MUTEX
     bool "Enable mutex support"
     default y
@@ -272,6 +305,14 @@ config HW_STACK_GUARD
 
         Requires Cortex-M4 or Cortex-M7. If unsure, say N.
 
+config CONSOLE_DEV
+    string "Console device name"
+    default "uart0"
+    help
+        chardev 名称，console 层通过此名称查找 UART 设备。
+        多 UART 时可通过板级 defconfig 覆盖:
+          CONFIG_CONSOLE_DEV="uart1"  → 使用 UART2 作为 console
+
 config PRINTK_CACHE_SIZE
     int "The cache size of printk."
     default 128
@@ -466,6 +507,17 @@ menu "BLKDEV config"
             使用 GD32 FMC 的 4KB 页擦除 (fmc_page_erase) + 字编程
             (fmc_word_program)，暴露为 /dev/flash0，逻辑块 4KB。
 
+    config DRV_FLASH_CCM4211
+        bool "CCM4211 SPI NOR Flash driver (SSI3 XIP)"
+        depends on BLKDEV
+        default n
+        help
+            Block device driver for CCM4211 external SPI NOR Flash
+            (W25Q128 compatible) accessed via SSI3 controller in
+            XIP mode. Uses CCM SDK's SSI HAL API directly.
+
+            Exposes the 16MB flash as /dev/flash0 with 4KB blocks.
+
     config DRV_RAMBLK
         bool "RAM block device driver"
         depends on BLKDEV
@@ -632,6 +684,15 @@ menu "UART config"
             RX 中断驱动 + 消息队列，波特率/校验/缓冲区来自设备树，
             引脚经 GPIO 子系统配置。console 默认 USART0。
 
+    config DRV_UART_CCM4211
+        bool "CCM4211 UART driver"
+        depends on UART
+        default n
+        help
+            UART character device driver for CCM4211 (Cortex-M7)。
+            RX 中断驱动 + 消息队列 (drv_uart_* 驱动层 API)。
+            支持 UART1-UART6, console 默认 UART1。
+
     config UART_INTERRUPT_TX
         bool "Enable interrupt-driven TX"
         depends on UART
@@ -797,6 +858,16 @@ menu "GPIO config"
             GPIO port driver for GD32F5xx (GD32F527) on-chip GPIO
             ports (GPIOA..GPIOI)，暴露为 /dev/gpioA../gpioI。
             端口→RCU 时钟位用静态查表映射 rcu_periph_enum。
+
+    config DRV_GPIO_CCM4211
+        bool "CCM4211 GPIO (EPORT) driver"
+        depends on GPIO
+        default n
+        help
+            GPIO (EPORT) port driver for CCM4211 (Cortex-M7)。
+            10 个 EPORT 端口 (EPORT0~EPORT9)，每端口 8 pin。
+            暴露为 /dev/gpioEPORT0../dev/gpioEPORT9。
+            不支持 per-pin AF 模式 (引脚复用通过全局 SwitchPinFunction)。
 
 endmenu
 menu "Display config"

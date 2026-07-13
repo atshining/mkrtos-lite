@@ -10,3 +10,9 @@ void mk_arch_set_enable_irq_prio(int inx, int sub_prio, int pre_prio)
     /* GD32 标准外设库用 nvic_irq_enable(irq, pre, sub) */
     nvic_irq_enable((uint8_t)inx, (uint8_t)pre_prio, (uint8_t)sub_prio);
 }
+
+void mk_sys_reset(void)
+{
+    __set_FAULTMASK(1); // 关闭所有中端
+    NVIC_SystemReset(); // 复位
+}

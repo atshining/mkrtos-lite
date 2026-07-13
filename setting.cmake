@@ -38,7 +38,8 @@ set(PROJECT_BINARY_DIR ${CMAKE_SOURCE_DIR}/build)
 include(mkrtos_cmake/top.cmake)
 if (${CONFIG_ARCH} STREQUAL "cortex-m3" OR
     ${CONFIG_ARCH} STREQUAL "cortex-m4" OR
-    ${CONFIG_ARCH} STREQUAL "cortex-m33"
+    ${CONFIG_ARCH} STREQUAL "cortex-m33" OR
+    ${CONFIG_ARCH} STREQUAL "cortex-m7"
     )
     include(armv7_8.cmake)
 endif()
@@ -74,8 +75,18 @@ if (NOT "$ENV{TOOLCHAIN_LIB}" STREQUAL "")
     endif()
 endif()
 
+execute_process(
+    COMMAND ${_gcc} -mcpu=${_arch} -mthumb
+            -mfloat-abi=${_float_type} -print-file-name=include
+    OUTPUT_VARIABLE _auto_include_path
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+
+
 set(GCC_LIB_PATH "${_auto_lib_path}")
+set(GCC_INCLUDE_PATH "${_auto_include_path}")
 message(STATUS "GCC_LIB_PATH: ${GCC_LIB_PATH}")
+message(STATUS "GCC_INCLUDE_PATH: ${GCC_INCLUDE_PATH}")
 
 set(CMAKE_C_LINK_EXECUTABLE "${CMAKE_LINKER} <OBJECTS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> --start-group <LINK_LIBRARIES> --end-group -o <TARGET>" CACHE INTERNAL " " FORCE)
 set(CMAKE_CXX_LINK_EXECUTABLE "${CMAKE_LINKER} <OBJECTS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> --start-group <LINK_LIBRARIES> --end-group -o <TARGET>" CACHE INTERNAL " " FORCE)

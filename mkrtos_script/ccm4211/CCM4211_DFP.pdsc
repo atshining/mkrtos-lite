@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CCM4211 Device Family Pack (DFP) for pyOCD
+  适配 ats_hmi_80480_001 开发板，使用 SPI Flash 外部算法
+-->
+<package schemaVersion="1.7.0"
+         xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+         xs:noNamespaceSchemaLocation="PACK.xsd">
+  <vendor>ATS_Chip</vendor>
+  <name>CCM4211_DFP</name>
+  <description>CCM4211 Cortex-M7 Device Family Pack — SPI Flash (16MB)</description>
+  <url>https://www.atschip.com/</url>
+  <releases>
+    <release version="1.0.0">
+      CCM4211 initial device support
+      - External SPI Flash (SSI3) @ 0x14000000 (16 MB)
+      - RAM @ 0x20000000 (96 KB)
+      - PSRAM @ 0x1C000000 (16 MB)
+    </release>
+  </releases>
+
+  <!-- 设备定义 -->
+  <devices>
+    <family Dfamily="CCM4211" Dvendor="ATS_Chip:11">
+      <description>CCM4211 — Cortex-M7 with external SPI Flash</description>
+
+      <!-- 处理器: Cortex-M7, FPU + MPU, 200 MHz -->
+      <device Dname="CCM4211">
+        <processor Dcore="Cortex-M7"
+                   Dfpu="1"
+                   Dmpu="1"
+                   Dendian="Little-endian"
+                   Dclock="200000000"/>
+
+        <!-- 调试端口匹配：DPIDR = 0x0BD11477 (DESIGNER=0xBD, PARTNO=0x477) -->
+        <debugconfig default="0x0" clock="10000000">
+          <debugport>
+            <dpidr mask="0x0FF00FFF" value="0x0BD00477"/>
+          </debugport>
+        </debugconfig>
+
+        <!-- SPI Flash (SSI3 XIP): 0x14000000 ~ 0x14FFFFFF (16 MB) -->
+        <memory id="SPI_Flash"
+                start="0x14000000"
+                size="0x01000000"
+                default="1"
+                access="rx"
+                startup="1"/>
+
+        <!-- RAM: 0x20000000 ~ 0x20017FFF (96 KB) -->
+        <memory id="RAM"
+                start="0x20000000"
+                size="0x00018000"
+                default="1"
+                access="rw"/>
+
+        <!-- PSRAM: 0x1C000000 ~ 0x1CFFFFFF (16 MB) -->
+        <memory id="PSRAM"
+                start="0x1C000000"
+                size="0x01000000"
+                default="1"
+                access="rw"/>
+
+        <!-- Flash 烧录算法 (SSI3, 0x14000000, 16MB) -->
+        <algorithm name="Flash/ccm4211_spi_flash6_16M.FLM"
+                   start="0x14000000"
+                   size="0x01000000"
+                   default="1"
+                   RAMstart="0x20000000"
+                   RAMsize="0x10000"/>
+      </device>
+    </family>
+  </devices>
+</package>

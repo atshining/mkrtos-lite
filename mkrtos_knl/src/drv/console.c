@@ -194,7 +194,7 @@ static void console_init(void)
     mk_spinlock_init(&console_lock);
 
     /* 查找 UART 设备并设置为阻塞模式 */
-    console_uart = mk_chardev_find("uart0");
+    console_uart = mk_chardev_find(CONFIG_CONSOLE_DEV);
     if (console_uart)
     {
         int ret = mk_chardev_open(console_uart, 0);
