@@ -5,9 +5,21 @@
 #include <mpu_mem.h>
 #endif
 
+/*
+ * 弱符号 — 板级代码可重定义以注入基线 MPU 区域（如 SRAM non-cacheable）
+ */
+__attribute__((weak)) void mpu_task_add_default_regions(mk_task_mem_t *mem)
+{
+    (void)mem;
+    /* 默认无操作 */
+}
+
 void mk_task_mem_init(mk_task_mem_t *mem)
 {
     memset(mem, 0, sizeof(mk_task_mem_t));
+#if IS_ENABLED(CONFIG_MPU)
+    mpu_task_add_default_regions(mem);
+#endif
 }
 
 /**

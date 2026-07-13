@@ -40,7 +40,7 @@ typedef int pid_t;
 #endif
 
 #ifndef TRUE
-#define TRUE (!(FALSE))
+#define TRUE 1
 #endif
 
 #define WORD_BYTES (sizeof(void *))

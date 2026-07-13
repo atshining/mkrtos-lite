@@ -28,29 +28,7 @@ if(${CONFIG_CPU_TYPE} STREQUAL "stm32f205rft6")
         ${CMAKE_SOURCE_DIR}/mkrtos_bsp/STM32/STM32F2xx_StdPeriph_Lib_V1.1.0/Libraries/CMSIS/Device/ST/STM32F2xx/Include
     )
 
-    # === 分区表代码生成 ===
-    set(PARTITION_CSV     ${CMAKE_SOURCE_DIR}/mkrtos_configs/${CONFIG_BOARD_NAME}_partitions.csv)
-    set(PARTITION_GEN_INC ${CMAKE_BINARY_DIR}/generated/partition_table.inc)
-    set(PARTITION_GEN_SH  ${CMAKE_BINARY_DIR}/generated/partition_vars.sh)
-    set(PARTITION_GEN_PY  ${CMAKE_SOURCE_DIR}/mkrtos_tool/partition_gen/gen_partition_table.py)
 
-    add_custom_command(
-        OUTPUT ${PARTITION_GEN_INC} ${PARTITION_GEN_SH}
-        COMMAND ${PYTHON_EXECUTABLE} ${PARTITION_GEN_PY}
-            --csv ${PARTITION_CSV}
-            --autoconf ${CMAKE_BINARY_DIR}/autoconf.h
-            --output-inc ${PARTITION_GEN_INC}
-            --output-sh ${PARTITION_GEN_SH}
-        DEPENDS ${PARTITION_CSV} ${PARTITION_GEN_PY} ${CMAKE_BINARY_DIR}/autoconf.h
-        COMMENT "Generating partition table from CSV..."
-    )
-
-    add_subdirectory(bsp/${CONFIG_CPU_TYPE})
-
-    target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
-    add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
-    add_dependencies(boot_bsp gen_partition_table)
-    set(LINKS_FLAGS " --gc-section ")
 elseif(${CONFIG_CPU_TYPE} STREQUAL "gd32f527zst7")
     set(GD32_SDK ${CMAKE_SOURCE_DIR}/mkrtos_bsp/GD32/GD32F527_Firmware_Library_V1.4.0/Firmware)
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DGD32F527")
@@ -69,31 +47,58 @@ elseif(${CONFIG_CPU_TYPE} STREQUAL "gd32f527zst7")
         ${GD32_SDK}/CMSIS/GD/GD32F527/Include
         ${GD32_SDK}/GD32F527_standard_peripheral/Include
     )
+elseif(${CONFIG_CPU_TYPE} STREQUAL "ccm4211_88b")
+    set(CCM4211_SDK ${CMAKE_SOURCE_DIR}/mkrtos_bsp/CCM/CCM4211_SDK/Src)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D__VTOR_PRESENT=1 ")
+    file(GLOB bsp_src
+        ${CCM4211_SDK}/src/bsp/*.c
+        ${CCM4211_SDK}/src/drv/*.c
+        ${CCM4211_SDK}/src/sys/*.c
+    )
+    list(APPEND deps ${bsp_src})
 
-    # === 分区表代码生成 ===
-    set(PARTITION_CSV     ${CMAKE_SOURCE_DIR}/mkrtos_configs/${CONFIG_BOARD_NAME}_partitions.csv)
-    set(PARTITION_GEN_INC ${CMAKE_BINARY_DIR}/generated/partition_table.inc)
-    set(PARTITION_GEN_SH  ${CMAKE_BINARY_DIR}/generated/partition_vars.sh)
-    set(PARTITION_GEN_PY  ${CMAKE_SOURCE_DIR}/mkrtos_tool/partition_gen/gen_partition_table.py)
+    list(REMOVE_ITEM deps ${CCM4211_SDK}/src/sys/usr_delay.c)
+    list(REMOVE_ITEM deps ${CCM4211_SDK}/src/sys/bootconfig.c)
+    list(REMOVE_ITEM deps ${CCM4211_SDK}/src/sys/sys.c)
+    list(REMOVE_ITEM deps ${CCM4211_SDK}/src/sys/vectors.c)
 
-    add_custom_command(
-        OUTPUT ${PARTITION_GEN_INC} ${PARTITION_GEN_SH}
-        COMMAND ${PYTHON_EXECUTABLE} ${PARTITION_GEN_PY}
-            --csv ${PARTITION_CSV}
-            --autoconf ${CMAKE_BINARY_DIR}/autoconf.h
-            --output-inc ${PARTITION_GEN_INC}
-            --output-sh ${PARTITION_GEN_SH}
-        DEPENDS ${PARTITION_CSV} ${PARTITION_GEN_PY} ${CMAKE_BINARY_DIR}/autoconf.h
-        COMMENT "Generating partition table from CSV..."
+    include_directories(
+        ${CMAKE_SOURCE_DIR}/mkrtos_boot/bsp/${CONFIG_CPU_TYPE}
+        ${CCM4211_SDK}/src/bsp/
+        ${CCM4211_SDK}/src/drv/inc/
+        ${CCM4211_SDK}/src/sys/inc/
+        ${CCM4211_SDK}/inc
+        ${CCM4211_SDK}/core/inc
+        ${CCM4211_SDK}/src/drv/lib/inc
+        ${GCC_INCLUDE_PATH}
+        ${CCM4211_SDK}/components/dac_audio
+        # ${CCM4211_SDK}/core/
     )
 
-    add_subdirectory(bsp/${CONFIG_CPU_TYPE})
-
-    target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
-    add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
-    add_dependencies(boot_bsp gen_partition_table)
-    set(LINKS_FLAGS " --gc-section ")
 endif()
+# === 分区表代码生成 ===
+set(PARTITION_CSV     ${CMAKE_SOURCE_DIR}/mkrtos_configs/${CONFIG_BOARD_NAME}_partitions.csv)
+set(PARTITION_GEN_INC ${CMAKE_BINARY_DIR}/generated/partition_table.inc)
+set(PARTITION_GEN_SH  ${CMAKE_BINARY_DIR}/generated/partition_vars.sh)
+set(PARTITION_GEN_PY  ${CMAKE_SOURCE_DIR}/mkrtos_tool/partition_gen/gen_partition_table.py)
+
+add_custom_command(
+    OUTPUT ${PARTITION_GEN_INC} ${PARTITION_GEN_SH}
+    COMMAND ${PYTHON_EXECUTABLE} ${PARTITION_GEN_PY}
+        --csv ${PARTITION_CSV}
+        --autoconf ${CMAKE_BINARY_DIR}/autoconf.h
+        --output-inc ${PARTITION_GEN_INC}
+        --output-sh ${PARTITION_GEN_SH}
+    DEPENDS ${PARTITION_CSV} ${PARTITION_GEN_PY} ${CMAKE_BINARY_DIR}/autoconf.h
+    COMMENT "Generating partition table from CSV..."
+)
+
+add_subdirectory(bsp/${CONFIG_CPU_TYPE})
+
+target_include_directories(boot_bsp PRIVATE ${CMAKE_BINARY_DIR}/generated)
+add_custom_target(gen_partition_table DEPENDS ${PARTITION_GEN_INC} ${PARTITION_GEN_SH})
+add_dependencies(boot_bsp gen_partition_table)
+set(LINKS_FLAGS " --gc-section ")
 
 # ================================================================
 # boot_sel (选择器) — CONFIG_BOOTSEL_TEXT_SIZE @ 0x08000000, 永不升级
@@ -111,6 +116,7 @@ add_custom_target(
 add_executable(boot_sel.elf
     ${CMAKE_CURRENT_SOURCE_DIR}/src/boot_sel.c
     ${CMAKE_CURRENT_SOURCE_DIR}/bsp/${CONFIG_CPU_TYPE}/startup_sel.S
+    ${CMAKE_CURRENT_SOURCE_DIR}/bsp/${CONFIG_CPU_TYPE}/bootconfig.c
 )
 set_target_properties(boot_sel.elf PROPERTIES
     LINK_FLAGS "-T ${CMAKE_CURRENT_LIST_DIR}/bsp/${CONFIG_CPU_TYPE}/link_sel.lds ${LINKS_FLAGS}"

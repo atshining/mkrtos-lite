@@ -202,6 +202,19 @@ struct mk_gpio_chip_ops
      * @return 0 成功，负值失败
      */
     int  (*set_fast_mode)(mk_gpio_chip_t *chip, int enabled);
+
+    /**
+     * @brief 厂商自定义 ioctl（可选实现）
+     *
+     * gpio_core 未识别的 ioctl 命令会透传到此回调。
+     * 若驱动无需自定义 ioctl，设为 NULL 即可（返回 -ENOSYS）。
+     *
+     * @param chip GPIO 芯片
+     * @param cmd  ioctl 命令号（>= 0x60 建议作为厂商扩展区）
+     * @param arg  用户态参数指针
+     * @return >=0 成功，负值失败（-ENOSYS 表示不支持该命令）
+     */
+    int  (*ioctl)(mk_gpio_chip_t *chip, int cmd, void *arg);
 };
 
 /**

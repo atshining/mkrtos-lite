@@ -5,7 +5,6 @@ file(GLOB deps
     *.c
     *.S
 )
-list(REMOVE_ITEM deps ${CMAKE_CURRENT_LIST_DIR}/link.lds.S)
 
 add_library(knl STATIC ${deps})
 target_include_directories(knl

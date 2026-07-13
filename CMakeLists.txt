@@ -53,7 +53,6 @@ message(=======compile_time :${compile_time})
 
 add_subdirectory(mkrtos_boot)
 add_subdirectory(mkrtos_knl)
-#     add_subdirectory(mkrtos_img)
 add_subdirectory(mkrtos_user)
 add_subdirectory(mkrtos_modules)
 

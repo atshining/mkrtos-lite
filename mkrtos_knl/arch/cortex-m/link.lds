@@ -1,8 +1,8 @@
 ENTRY(Reset_Handler)
 MEMORY
 {
-  RAM (arw) : ORIGIN = 0x20000000, LENGTH = 0x80000
-  FLASH (arx) : ORIGIN = 0x8000000 + 0x1000 + 0x3000 * 2 + 0x1000 * 2, LENGTH = 0x100000
+  RAM (arw) : ORIGIN = 0x20000000, LENGTH = 0x100000
+  FLASH (arx) : ORIGIN = 0x8000000 + 0x1000 + 0x3000 * 2 + 0x1000 * 2, LENGTH = 0xC8000
 }
 SECTIONS
 {
@@ -76,10 +76,13 @@ SECTIONS
     _sdata = .;
     *(.data)
     *(.data*)
+    . = ALIGN(32);
+    KEEP(*(.sram.text))
+    KEEP(*(.sram.text.*))
     . = ALIGN(0x4);
-  _pre_cpu_data_start = .;
-  KEEP (*(.data.per_cpu))
-  _pre_cpu_data_end = .;
+    _pre_cpu_data_start = .;
+    KEEP (*(.data.per_cpu))
+    _pre_cpu_data_end = .;
     . = ALIGN(4);
     _edata = .;
   } >RAM AT> FLASH

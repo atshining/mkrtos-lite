@@ -1,0 +1,38 @@
+#
+# mkrtos Partition Table Configuration
+# Board: gd32f527z_start (GD32F527ZST7, Cortex-M33)
+#
+# Syntax:
+#   ${CONFIG_XXX}      - Kconfig macro reference (resolved from build/autoconf.h)
+#   expr1/expr2        - arithmetic: + - * / ( ) supported
+#   auto               - auto-computed from previous row (start_block only)
+#   FILL               - fill remaining device space (block_count only)
+#   DRIVER             - use driver-detected geometry (device block_count only)
+#   0x...              - hex literal
+#
+# CCM421 4KB。
+#
+#===DEVICES===
+# name, block_size, block_count, read_size, write_size, dev_idx
+flash0, 4096, 4096, 1, 4, 0
+
+#===PARTITIONS===
+#  Flash (16MB)
+# boot_sel: CONFIG_BOOTSEL_TEXT_SIZE   选择器(永不升级, 出厂烧录)  8KB
+# boot_a:   CONFIG_BOOTSTRAP_TEXT_SIZE boot 槽位 A                 12KB
+# boot_b:   CONFIG_BOOTSTRAP_TEXT_SIZE boot 槽位 B                 12KB
+# cfg_a:    CONFIG_CFG_TEXT_SIZE       升级配置 A                  4KB
+# cfg_b:    CONFIG_CFG_TEXT_SIZE       升级配置 B                  4KB
+# kernel:   CONFIG_KNL_TEXT_SIZE       内核                        1MB
+# appfs:    FILL 填满剩余                                          2MB
+# resouces (剩余空间)                                               14MB
+# name, dev, start_block, block_count
+boot_sel,      flash0, 0,    ${CONFIG_BOOTSEL_TEXT_SIZE}/4096
+boot_a,        flash0, auto, ${CONFIG_BOOTSTRAP_TEXT_SIZE}/4096
+boot_b,        flash0, auto, ${CONFIG_BOOTSTRAP_TEXT_SIZE}/4096
+cfg_a,         flash0, auto, ${CONFIG_CFG_TEXT_SIZE}/4096
+cfg_b,         flash0, auto, ${CONFIG_CFG_TEXT_SIZE}/4096
+kernel,        flash0, auto, ${CONFIG_KNL_TEXT_SIZE}/4096
+appfs,         flash0, auto, ${CONFIG_APPFS_TEXT_SIZE}/4096
+resouces,      flash0, auto, FILL
+

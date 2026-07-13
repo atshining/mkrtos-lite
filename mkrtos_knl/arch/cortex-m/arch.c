@@ -44,8 +44,22 @@ void mk_sys_startup(void)
     #define SCB_CCR (*(volatile uint32_t *)0xE000ED14)
     SCB_CCR &= ~(1UL << 9);
 
-    // 设置 systick 与 pendsv优先级为最低
-    write_reg(REG0_ADDR, MASK_LSB(read_reg(REG0_ADDR), 16) | 0xffffUL);
+    /*
+     * 设置 SysTick 与 PendSV 为最低优先级。
+     *
+     * 原写法 write_reg(REG0_ADDR=0xE000ED22, ...) 存在两个问题：
+     * 1. REG0_ADDR 不是 4 字节对齐（0xE000ED22 % 4 = 2），对 SCS
+     *    (0xE000E000-0xE000EFFF) 的非对齐 32-bit 访问在 ARMv7-M 上是
+     *    UNPREDICTABLE，会直接导致 BusFault / 内核挂死。
+     * 2. 32-bit 访问跨越 SHPR3[23:16] (PendSV) + SHPR3[31:24] (SysTick)
+     *    和 SHCSR 低 16-bit (fault 状态位)，读-改-写会意外污染 SHCSR。
+     *
+     * 修复为字对齐访问 SHPR3 (0xE000ED20)，用 OR 只修改高 16-bit。
+     * SHPR3[23:16]=PRI_14 PendSV, SHPR3[31:24]=PRI_15 SysTick。
+     * CCM4211 __NVIC_PRIO_BITS=3，0xFF → bits[7:5]=111 → 最低优先级(7)。
+     */
+    #define SCB_SHPR3 (*(volatile uint32_t *)0xE000ED20)
+    SCB_SHPR3 |= (0xFFUL << 16) | (0xFFUL << 24);
     // 清空psp寄存器
     write_sysreg(0, psp);
     // 初始化systick时钟
@@ -70,11 +84,7 @@ void mk_sys_startup(void)
     /* 初始化高精度时间基准（依赖已使能的 DWT CYCCNT） */
     mk_time_init_ns();
 }
-void mk_sys_reset(void)
-{
-    __set_FAULTMASK(1); // 关闭所有中端
-    NVIC_SystemReset(); // 复位
-}
+
 void mk_arch_disable_irq(int inx)
 {
     NVIC_DisableIRQ(inx);
@@ -140,7 +150,6 @@ void mk_arch_init(void)
 
     cm_backtrace_init("mkrtos", HARDWARE_VERSION, SOFTWARE_VERSION);
 }
-// MK_INIT_LOW_HARD(mk_arch_init);
 
 /**
  * @brief Unified system panic entry.
